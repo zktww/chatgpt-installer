@@ -4,24 +4,24 @@
   "version": "1.3.0",
   "identifier": "com.github.chatgpt-installer",
   "build": {
-    "beforeBuildCommand": "",
-    "beforeDevCommand": "",
-    "frontendDist": "../src"
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
   },
   "app": {
-    "withGlobalTauri": true,
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'"
     },
     "windows": [
       {
         "label": "main",
         "title": "ChatGPT 安装助手",
-        "width": 780,
-        "height": 560,
+        "width": 1120,
+        "height": 760,
+        "minWidth": 720,
+        "minHeight": 560,
         "center": true,
-        "resizable": false,
-        "maximizable": false,
         "decorations": true,
         "visible": false
       }
@@ -40,6 +40,8 @@
     ],
     "windows": {
       "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
         "installerHooks": "windows/hooks.nsh",
         "installMode": "currentUser"
       }

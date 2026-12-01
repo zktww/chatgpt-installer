@@ -2,7 +2,7 @@
 
 直连 OpenAI 官方源，在 Windows 上一键**下载、验签、安装与更新**官方 ChatGPT 桌面客户端的开源小工具——**无需打开微软商店，告别区域限制与商店版本滞后**。
 
-![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6MB%20单文件-10a37f)
+![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Tauri](https://img.shields.io/badge/Tauri-v2-blue)
 
 ![应用截图](docs/screenshot-home.png)
 
@@ -44,10 +44,10 @@
   - 仅在系统禁用旁加载（`0x80073CFD`）或策略受限时，才请求一次管理员提权，自动开启系统旁加载策略并完成整机预置（`Add-AppxProvisionedPackage`）；
   - **支持企业/标准用户跨账号提权**：当普通用户借用另一个管理员账号通过 UAC 提权时，自动透传原用户的包路径与 `%LOCALAPPDATA%`，避免在管理员账户下重复下载 1 GB 安装包。
 - **一键干净卸载**：内置卸载功能，可自由选择「仅卸载程序（保留登录态与聊天记录）」或「彻底卸载并清理 `%LOCALAPPDATA%` 下的应用数据」。
-- **轻量原生体验**：便携版约 6 MB 单文件 `.exe`（安装版约 2 MB），零前端框架依赖；管理员检测、CPU 架构、磁盘空间查询全部调用原生 Win32 API 毫秒级完成，并完美适配 Windows 11 浅色 / 深色主题与高清任务栏图标。
+- **Windows 桌面体验**：安装向导使用 Fluent 2 Web 组件，跟随系统的浅色和深色主题。管理员检测、CPU 架构和磁盘空间查询由 Rust 调用原生 Win32 API。
 
 ### 5. 可选的定时自动更新（默认关闭）
-欢迎页点击「自动更新」即可选择：
+打开「设置」，在「自动更新」中选择模式：
 - **关闭**：只在打开本程序时检查；
 - **有新版时提醒我**：每天检查一次官方版本，发现新版时弹出安装助手，由你决定是否更新；
 - **自动下载并安装**：发现新版后在后台下载、四重校验并为当前用户安装；**ChatGPT 正在运行、需要管理员权限或磁盘空间不足时，不会强行处理，而是弹窗提醒**。
@@ -66,7 +66,7 @@
      ```powershell
      curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"
      ```
-2. 双击运行，跟随向导走完 **环境检测 → 下载 → 安全校验 → 安装** 即可；后续想升级最新版时，再次打开点击底部「检查更新 / 开始更新」即可。
+2. 双击运行，按向导完成环境检测、下载、安全校验和安装。后续可在首页检查更新，或通过「设置」管理下载目录、自动更新和卸载。
 
 > **💡 关于首次运行 Windows SmartScreen 提示**：
 > 由于本项目为免费个人开源项目，暂未购买昂贵的商业 EV 代码签名证书，首次双击时 Windows 可能会弹出蓝框提示“Windows 已保护你的电脑”。你可以任选以下一种方式运行：
@@ -77,21 +77,30 @@
 
 ## 开发者构建
 
-在 Windows 10 / 11 机器上：
+在 Windows 10 / 11 上安装 Rust stable、MSVC C++ 构建工具、WebView2 和 Node.js 24。依赖要求见 [Tauri v2 文档](https://v2.tauri.app/start/prerequisites/)。
 
 ```powershell
-# 1. 安装 Rust（https://rustup.rs）与 Node.js（用于免编译调用预编译 Tauri CLI）
+npm ci
+```
 
-# 2. 编译打包
-npx @tauri-apps/cli@^2 build
+### 启动开发环境
+
+```powershell
+npm run tauri dev
+```
+
+### 构建发布包
+
+```powershell
+npm run tauri -- build -- --locked
 ```
 
 构建产物：
 - `src-tauri/target/release/chatgpt-installer.exe` — 单文件免安装版（Windows 10/11 自带 WebView2 运行时）
 - `src-tauri/target/release/bundle/nsis/*.exe` — NSIS 安装向导版
 
-> - 前端可直接用浏览器打开 `src/index.html` 进入**演示模式**预览全部交互流程。
-> - 在 macOS / Linux 上可通过 `cargo clippy --target x86_64-pc-windows-gnu` 进行交叉静态检查与单元测试。
+> - 运行 `npm run dev` 后，在浏览器打开 [本地演示](http://127.0.0.1:1420) 可使用模拟数据预览向导。
+> - 运行 `npm run build` 检查 TypeScript 并生成 `dist/`。Windows 原生检查使用 `cargo test --locked --manifest-path src-tauri/Cargo.toml`。
 > - 诊断日志保存在 `%LOCALAPPDATA%\com.github.chatgpt-installer\installer.log`（安装失败页点击「复制诊断日志」即可一键复制）。
 
 ---
@@ -100,10 +109,14 @@ npx @tauri-apps/cli@^2 build
 
 ```text
 chatgpt-installer/
-├── src/                      # 前端：Fluent 风格向导 UI（原生 HTML/CSS/JS，零第三方依赖）
-│   ├── index.html            # 页面结构与内联 SVG 图标集
-│   ├── style.css             # 响应式布局与浅色/深色主题变量
-│   └── app.js                # 6 步状态机、Tauri IPC 与浏览器演示模式
+├── index.html                # Vite 页面入口
+├── src/                      # React + TypeScript + Fluent UI v9
+│   ├── App.tsx               # 应用布局、步骤导航和操作栏
+│   ├── Screens.tsx           # 安装、校验、下载与结果页面
+│   ├── SettingsDialog.tsx    # 下载目录、自动更新、卸载与诊断日志
+│   ├── installer.ts          # 安装向导状态与异步流程
+│   ├── backend.ts            # 类型化的 Tauri 命令与事件
+│   └── demo.ts               # 浏览器演示的模拟后端
 └── src-tauri/
     ├── src/
     │   ├── main.rs           # Tauri 入口、跨账号提权参数透传、单实例锁
@@ -154,3 +167,7 @@ chatgpt-installer/
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源，可自由使用、修改与分发。
+
+ChatGPT 图标用于标识要安装的应用，商标归 OpenAI 所有。图标来自 [OpenAI 帮助中心](https://help.openai.com/en/articles/20001723-using-the-new-experience-in-the-chatgpt-mobile-app)，使用遵循 [OpenAI 品牌指南](https://openai.com/brand/)。
+
+安装助手和界面的 Fluent 图标来自 Microsoft，采用 [Fluent UI System Icons MIT 许可证](https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE)。

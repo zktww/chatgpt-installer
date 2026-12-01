@@ -48,6 +48,9 @@ fn main() {
             }
         }
     }
+    if auto_update {
+        autoupdate::mark_running();
+    }
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();

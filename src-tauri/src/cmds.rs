@@ -227,6 +227,7 @@ pub struct AppInfo {
     pub version: &'static str,
     pub arch: &'static str,
     pub admin: bool,
+    pub auto_update_running: bool,
 }
 
 #[tauri::command]
@@ -235,6 +236,7 @@ pub fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         arch: crate::sys::native_arch(),
         admin: is_admin(),
+        auto_update_running: crate::autoupdate::is_running(),
     }
 }
 

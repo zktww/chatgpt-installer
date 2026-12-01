@@ -3,9 +3,9 @@
 src-tauri/target/
 Cargo.lock.bak
 
-# 前端（本项目为零依赖单文件 HTML，如后续引入 npm 再取消注释）
-# node_modules/
-# src/dist/
+# 前端依赖与构建产物
+/node_modules/
+/dist/
 
 # 系统文件
 .DS_Store
