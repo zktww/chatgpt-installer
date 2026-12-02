@@ -16,6 +16,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Build and type-check frontend
+        run: |
+          npm ci
+          npm run build
+
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -32,11 +43,11 @@ jobs:
 
       - name: Clippy
         working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Unit tests
         working-directory: src-tauri
-        run: cargo test
+        run: cargo test --locked
 
   build-windows:
     needs: check
@@ -47,6 +58,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -64,14 +84,15 @@ jobs:
           $tag = '${{ github.ref_name }}'.TrimStart('v')
           $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          if ($tag -ne $conf -or $tag -ne $cargo) {
-            Write-Error "版本不一致：tag=$tag tauri.conf.json=$conf Cargo.toml=$cargo"
+          $npm = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($tag -ne $conf -or $tag -ne $cargo -or $tag -ne $npm) {
+            Write-Error "版本不一致：tag=$tag tauri.conf.json=$conf Cargo.toml=$cargo package.json=$npm"
             exit 1
           }
 
       # 用 npm 上的预编译 CLI，省掉每次 cargo install tauri-cli 的数分钟源码编译
       - name: Build Tauri app
-        run: npx --yes @tauri-apps/cli@^2 build
+        run: npm run tauri -- build -- --locked
 
       # 统一安装包文件名：产品名含中文，Tauri 生成的文件名会变成「ChatGPT._x.y.z_x64-setup.exe」，
       # 不便于 winget 等渠道引用固定格式的下载地址

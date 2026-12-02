@@ -27,6 +27,15 @@ const DAILY_AT: &str = "12:00:00";
 
 /// 自动模式下界面是否已经弹出（弹出后不再自动退出进程）
 static UI_SHOWN: AtomicBool = AtomicBool::new(false);
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+pub fn mark_running() {
+    RUNNING.store(true, Ordering::SeqCst);
+}
+
+pub fn is_running() -> bool {
+    RUNNING.load(Ordering::SeqCst)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AutoUpdateInfo {
@@ -52,9 +61,17 @@ pub fn show_main(app: &AppHandle) {
 
 fn finish_silently(app: &AppHandle, reason: &str) {
     push_log(app, &format!("[auto] {reason}"));
-    if !UI_SHOWN.load(Ordering::SeqCst) {
+    RUNNING.store(false, Ordering::SeqCst);
+    if UI_SHOWN.load(Ordering::SeqCst) {
+        let _ = app.emit("auto-update-show", serde_json::json!({}));
+    } else {
         app.exit(0);
     }
+}
+
+fn finish_with_window(app: &AppHandle) {
+    RUNNING.store(false, Ordering::SeqCst);
+    show_main(app);
 }
 
 /* ---------------- 计划任务 ---------------- */
@@ -280,7 +297,7 @@ pub fn run(app: &AppHandle) {
     push_log(app, &format!("[auto] {}", check.note));
 
     if mode == "notify" {
-        return show_main(app);
+        return finish_with_window(app);
     }
 
     // auto：后台下载并安装
@@ -289,12 +306,12 @@ pub fn run(app: &AppHandle) {
             app,
             "[auto] ChatGPT is running, ask user instead of force closing",
         );
-        return show_main(app);
+        return finish_with_window(app);
     }
     if let Ok(dir) = pkg_dir(app) {
         if crate::sys::free_bytes(&dir).is_some_and(|free| free < REQUIRED_DISK_BYTES) {
             push_log(app, "[auto] not enough disk space");
-            return show_main(app);
+            return finish_with_window(app);
         }
     }
 
@@ -321,7 +338,7 @@ pub fn run(app: &AppHandle) {
         Ok(()) => finish_silently(app, "updated successfully"),
         Err(e) => {
             push_log(app, &format!("[auto] install failed: {e} {}", e.hint));
-            show_main(app);
+            finish_with_window(app);
         }
     }
 }
