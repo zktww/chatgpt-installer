@@ -21,7 +21,7 @@ OpenAI 早就推出了 Windows 原生桌面版 ChatGPT（支持 `Alt + Space` �
 4. **第三方网盘搬运包不敢装**  
    网上有很多人分享所谓“网盘离线安装包 / 绿色版”，但对于涉及账号和隐私的 AI 客户端来说，没有经过数字签名校验的搬运包谁也不敢轻易双击。
 
-为了彻底解决这些问题，我用 **Rust + Tauri v2** 开发并开源了这款 **「ChatGPT 桌面版安装助手」**。这个便携工具可以双击运行，从 OpenAI 官方 CDN 下载、验签、安装和更新 ChatGPT 桌面版。
+为了彻底解决这些问题，我用 **Rust + Tauri v2** 开发并开源了这款 **「ChatGPT 桌面版安装助手」** —— 单文件便携版约 **5.9 MB**（安装向导版约 **2.1 MB**），双击即用，帮你直接从 OpenAI 官方 CDN 下载、验签、安装并随时更新到最新官方桌面版。
 
 ![ChatGPT 桌面版安装助手界面](screenshot-home.png)
 
@@ -56,7 +56,7 @@ OpenAI 早就推出了 Windows 原生桌面版 ChatGPT（支持 `Alt + Space` �
 - **可选清理数据**：打开首页的「设置」卸载 ChatGPT，可选择是否清理 `%LOCALAPPDATA%` 下的应用数据。
 
 ### 5. 极速轻量，原生 Windows 11 Fluent 体验
-- **Fluent 2 Web 界面**：安装向导采用 Fluent UI React v9 和 Microsoft Fluent 图标，后端基于 Rust 和 Tauri v2。
+- **Fluent 2 原生质感界面**：向导界面基于 Fluent UI React v9 构建，后端采用 Rust + Tauri v2，单文件便携版仅约 5.9 MB，一屏紧凑呈现全部安装步骤。
 - **毫秒级环境响应**：管理员身份检测（`IsUserAnAdmin`）、CPU 原生架构（`IsWow64Process2`）、磁盘剩余空间（`GetDiskFreeSpaceExW`）全部直接调用 Win32 API，彻底告别连开多个 PowerShell 进程带来的 1～2 秒黑框/冷启动卡顿。
 - **自适应浅色 / 深色模式**：自动跟随 Windows 系统主题切换，内置常见错误码中文排障提示与一键复制诊断日志功能。
 
@@ -81,7 +81,7 @@ winget install zktww.ChatGPTInstaller
 > 由于这是个人免费开源项目，暂未购买昂贵的商业 EV 代码签名证书，首次从浏览器下载双击时若弹出 Windows SmartScreen 蓝框，点 **「更多信息 → 仍要运行」** 即可；或者右键 `chatgpt-installer.exe` → **属性** → 勾选底部 **「解除锁定 (Unblock)」** 后确定，即可零弹窗运行。
 
 ### 方式二：PowerShell 一行命令启动（天然无 SmartScreen 弹窗）
-在 Windows 终端（PowerShell）中复制粘贴以下任一命令回车，即可自动拉取并启动安装助手（不会触发浏览器下载标记弹窗）：
+在 Windows 终端（PowerShell）中复制粘贴以下命令回车，即可自动拉取并启动安装助手（不会触发浏览器下载标记弹窗）：
 
 ```powershell
 curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"

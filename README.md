@@ -1,8 +1,8 @@
-# ChatGPT 桌面版安装助手 (ChatGPT Desktop Installer)
+# <img src="src-tauri/icons/icon.png" width="34" height="34" align="top" alt="" /> ChatGPT 桌面版安装助手 (ChatGPT Desktop Installer)
 
 直连 OpenAI 官方源，在 Windows 上一键**下载、验签、安装与更新**官方 ChatGPT 桌面客户端的开源小工具——**无需打开微软商店，告别区域限制与商店版本滞后**。
 
-![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Tauri](https://img.shields.io/badge/Tauri-v2-blue)
+[![Release](https://img.shields.io/github/v/release/zktww/chatgpt-installer?color=0f8f6e&label=release)](../../releases) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.9MB%20单文件-0f8f6e)
 
 ![应用截图](docs/screenshot-home.png)
 
@@ -28,7 +28,7 @@
 ### 2. 1 GB+ 大包断点续传 + `If-Range` 防串包
 - **随时暂停与续传**：支持手动暂停、断网重连、关闭软件后下次接着下载，实时显示下载速度与预计剩余时间（ETA）。
 - **跨版本续传保护**：续传时自动携带上次记录的 `If-Range: <ETag>`。若续传期间 OpenAI 恰好发布了新版本，自动识别并重新拉取完整新版，**绝不会把新旧两个版本的分片拼成损坏包**。
-- **自定义缓存目录**：支持将 1 GB+ 的安装包缓存改到 D 盘等非系统盘，避免占用 C 盘空间。
+- **自定义缓存目录**：可在右上角「设置 → 下载目录」或下载暂停后点击「更改目录」，将 1 GB+ 的安装包缓存改到 D 盘等非系统盘，避免占用 C 盘空间。
 
 ### 3. 安装前四重本地安全验签
 安装前强制在本地完成四项核验，任一不通过立即拦截并拒绝安装：
@@ -43,8 +43,8 @@
   - 默认以普通用户权限安装，不弹 UAC；
   - 仅在系统禁用旁加载（`0x80073CFD`）或策略受限时，才请求一次管理员提权，自动开启系统旁加载策略并完成整机预置（`Add-AppxProvisionedPackage`）；
   - **支持企业/标准用户跨账号提权**：当普通用户借用另一个管理员账号通过 UAC 提权时，自动透传原用户的包路径与 `%LOCALAPPDATA%`，避免在管理员账户下重复下载 1 GB 安装包。
-- **一键干净卸载**：内置卸载功能，可自由选择「仅卸载程序（保留登录态与聊天记录）」或「彻底卸载并清理 `%LOCALAPPDATA%` 下的应用数据」。
-- **Windows 桌面体验**：安装向导使用 Fluent 2 Web 组件，跟随系统的浅色和深色主题。管理员检测、CPU 架构和磁盘空间查询由 Rust 调用原生 Win32 API。
+- **一键干净卸载**：打开右上角「设置 → 卸载 ChatGPT」，可自由选择「仅卸载程序（保留登录态与聊天记录）」或「彻底卸载并清理 `%LOCALAPPDATA%` 下的应用数据」。
+- **轻量 Windows 11 Fluent 2 体验**：采用 Fluent UI React v9 构建，便携单文件版约 5.9 MB（安装向导版约 2.1 MB），自适应系统浅色 / 深色主题与主流笔记本屏幕尺寸；管理员检测、CPU 架构和磁盘空间查询均由 Rust 直接调用原生 Win32 API 毫秒级完成。
 
 ### 5. 可选的定时自动更新（默认关闭）
 打开「设置」，在「自动更新」中选择模式：
@@ -77,7 +77,7 @@
 
 ## 开发者构建
 
-在 Windows 10 / 11 上安装 Rust stable、MSVC C++ 构建工具、WebView2 和 Node.js 24。依赖要求见 [Tauri v2 文档](https://v2.tauri.app/start/prerequisites/)。
+在 Windows 10 / 11 上安装 Rust stable、MSVC C++ 构建工具、WebView2 和 Node.js 20.19+（推荐 22 / 24 LTS）。依赖要求见 [Tauri v2 文档](https://v2.tauri.app/start/prerequisites/)。
 
 ```powershell
 npm ci
@@ -170,4 +170,4 @@ chatgpt-installer/
 
 ChatGPT 图标用于标识要安装的应用，商标归 OpenAI 所有。图标来自 [OpenAI 帮助中心](https://help.openai.com/en/articles/20001723-using-the-new-experience-in-the-chatgpt-mobile-app)，使用遵循 [OpenAI 品牌指南](https://openai.com/brand/)。
 
-安装助手和界面的 Fluent 图标来自 Microsoft，采用 [Fluent UI System Icons MIT 许可证](https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE)。
+界面内的操作图标来自 Microsoft，采用 [Fluent UI System Icons MIT 许可证](https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE)。
