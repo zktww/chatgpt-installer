@@ -35,7 +35,7 @@ export function createDemoBackend(): InstallerBackend {
       return [
         { id: 'os', title: '操作系统', detail: 'Windows 11 24H2 (Build 26100)', status: 'ok' },
         { id: 'arch', title: 'CPU 架构', detail: 'x64 · ChatGPT-x64.msix', status: 'ok' },
-        { id: 'disk', title: '磁盘空间', detail: '可用 128.4 GB，需要至少 3 GB', status: 'ok' },
+        { id: 'disk', title: '磁盘空间', detail: '可用 128.4 GB，需要至少 4 GB', status: 'ok' },
         { id: 'net', title: '网络连通', detail: '官方 CDN 可达，延迟约 86 ms', status: 'ok' },
         { id: 'admin', title: '管理员权限', detail: '当前为普通权限，必要时将请求管理员权限', status: 'warn' },
       ];

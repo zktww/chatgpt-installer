@@ -1,6 +1,8 @@
 import {
-  Badge, Button, FluentProvider, MessageBar, MessageBarActions, MessageBarBody, useRestoreFocusTarget, webDarkTheme, webLightTheme,
+  Badge, Button, createDarkTheme, createLightTheme, FluentProvider, MessageBar, MessageBarActions, MessageBarBody,
+  useRestoreFocusTarget,
 } from '@fluentui/react-components';
+import type { BrandVariants } from '@fluentui/react-components';
 import {
   ArrowClockwise20Regular, ArrowLeft20Regular, ArrowRight20Regular, Checkmark16Regular, Copy20Regular,
   Dismiss16Regular, LockClosed20Regular, Open20Regular, Pause20Regular, Play20Regular, Settings20Regular,
@@ -14,6 +16,27 @@ import { SettingsDialog } from './SettingsDialog';
 import type { DialogEntry } from './SettingsDialog';
 import { environmentPassed } from './installer';
 import type { Installer, InstallerState } from './installer';
+
+const emeraldBrand: BrandVariants = {
+  10: '#041f18',
+  20: '#062f24',
+  30: '#084032',
+  40: '#0a5240',
+  50: '#0c654e',
+  60: '#0d795e',
+  70: '#0e8567',
+  80: '#0f8f6e',
+  90: '#1aa07e',
+  100: '#2bb08e',
+  110: '#46bf9f',
+  120: '#65ceb1',
+  130: '#87dcc4',
+  140: '#aae8d6',
+  150: '#cef3e8',
+  160: '#ebfbf6',
+};
+const lightTheme = createLightTheme(emeraldBrand);
+const darkTheme = createDarkTheme(emeraldBrand);
 
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
 const subscribeTheme = (change: () => void) => {
@@ -204,12 +227,28 @@ export function App({ installer }: { installer: Installer }) {
     }
   }
 
+  useEffect(() => {
+    if (installer.demo) return;
+    const onContextMenu = (event: MouseEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, .selectable, .error-card, .file-directory p, .check-copy p')) {
+        return;
+      }
+      event.preventDefault();
+    };
+    document.addEventListener('contextmenu', onContextMenu);
+    return () => document.removeEventListener('contextmenu', onContextMenu);
+  }, [installer.demo]);
+
   return (
-    <FluentProvider theme={dark ? webDarkTheme : webLightTheme} className="installer" data-theme={dark ? 'dark' : 'light'}>
+    <FluentProvider theme={dark ? darkTheme : lightTheme} className="installer" data-theme={dark ? 'dark' : 'light'}>
       <header className="app-bar">
         <div className="brand">
-          <img src={appIcon} width="36" height="36" alt="" />
-          <span>ChatGPT 安装助手</span>
+          <img src={appIcon} width="32" height="32" alt="" />
+          <div className="brand-lockup">
+            <strong>ChatGPT</strong>
+            <span>Installer · 安装助手</span>
+          </div>
         </div>
         <div className="app-bar-actions">
           {installer.demo && <Badge appearance="tint" color="informative">演示模式</Badge>}
