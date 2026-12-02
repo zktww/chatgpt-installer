@@ -2,7 +2,7 @@
 
 直连 OpenAI 官方源，在 Windows 上一键**下载、验签、安装与更新**官方 ChatGPT 桌面客户端的开源小工具——**无需打开微软商店，告别区域限制与商店版本滞后**。
 
-[![Release](https://img.shields.io/github/v/release/zktww/chatgpt-installer?color=0f8f6e&label=release)](../../releases) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.9MB%20单文件-0f8f6e)
+[![Release](https://img.shields.io/github/v/release/zktww/chatgpt-installer?color=0f8f6e&label=release)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pr/482214.svg)](https://winget.zktww.cn/pr/482214) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.9MB%20单文件-0f8f6e)
 
 ![应用截图](docs/screenshot-home.png)
 
@@ -59,7 +59,7 @@
 ## 快速开始（普通用户）
 
 1. 任选一种方式获取：
-   - **winget**（审核通过后可用）：`winget install zktww.ChatGPTInstaller`
+   - **winget**（[查看审核进度](https://winget.zktww.cn/pr/482214)，通过后可用）：`winget install zktww.ChatGPTInstaller`
    - **便携版（推荐）**：到 [Releases](../../releases) 下载 `chatgpt-installer.exe`，双击即用，无需安装
    - **安装版**：到 [Releases](../../releases) 下载 `chatgpt-installer_x.x.x_x64-setup.exe`（会创建开始菜单快捷方式）
    - **PowerShell 一行启动**（用命令行下载的文件不带浏览器的下载标记，不会触发 SmartScreen 提示）：
