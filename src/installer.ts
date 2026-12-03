@@ -358,8 +358,11 @@ export class Installer {
       }
     } catch (error) {
       const problem = appError(error, 'INSTALL_FAILED');
-      const { screen } = this.getSnapshot();
-      if (problem.code === 'NEED_ELEVATION' && screen.step === 'install') {
+      const { screen, verified } = this.getSnapshot();
+      if (problem.code === 'INSTALL_CANCELLED' && screen.step === 'install') {
+        if (verified) this.show({ step: 'verify', checking: false });
+        else this.home();
+      } else if (problem.code === 'NEED_ELEVATION' && screen.step === 'install') {
         this.patch({ screen: { ...screen, elevation: 'needed' } });
       } else {
         this.fail(problem, 'install', () => this.install());
