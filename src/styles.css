@@ -257,6 +257,116 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p {
   font-size: 12px;
 }
 
+.app-meta-links, .settings-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.meta-text-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: color .14s ease;
+}
+
+.meta-text-link:hover {
+  color: var(--brand-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.meta-text-link:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.appbar-update-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 11px;
+  border: 1px solid var(--hero-border);
+  border-radius: 999px;
+  background: var(--brand-tint);
+  color: var(--hero-ink);
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.update-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--colorBrandBackground);
+  flex: 0 0 auto;
+}
+
+.update-pill-text strong {
+  color: var(--brand-ink);
+  font-weight: 700;
+}
+
+.update-pill-cta {
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--colorBrandBackground);
+  color: var(--colorNeutralForegroundOnBrand);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+  cursor: pointer;
+  transition: background-color .14s ease;
+}
+
+.update-pill-cta:hover {
+  background: var(--colorBrandBackgroundHover);
+}
+
+.update-pill-cta:active {
+  background: var(--colorBrandBackgroundPressed);
+}
+
+.update-pill-close {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--quiet);
+  cursor: pointer;
+}
+
+.update-pill-close:hover {
+  background: #00000012;
+  color: var(--hero-ink);
+}
+
+@media (prefers-color-scheme: dark) {
+  .update-pill-close:hover {
+    background: #ffffff16;
+  }
+}
+
+.update-pill-cta:focus-visible,
+.update-pill-close:focus-visible {
+  outline: 2px solid var(--colorStrokeFocus2);
+  outline-offset: 2px;
+}
+
 .workspace {
   display: flex;
   flex-direction: column;
@@ -754,6 +864,49 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p {
 
 .settings-list .setting-row {
   padding-inline: 0;
+}
+
+.setting-title-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.setting-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setting-inline-actions .fui-Switch {
+  margin: -6px -8px -6px 0;
+}
+
+.settings-custom-footer {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--surface-border);
+}
+
+.settings-footer-links {
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+.settings-custom-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-custom-footer-right .fui-Button {
+  min-width: 84px;
 }
 
 .settings-content > button {

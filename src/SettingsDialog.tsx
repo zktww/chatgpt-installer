@@ -1,8 +1,8 @@
 import {
-  Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field,
-  Input, MessageBar, MessageBarBody, Radio, RadioGroup, Spinner, Textarea,
+  Badge, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field,
+  Input, MessageBar, MessageBarBody, Radio, RadioGroup, Spinner, Switch, Textarea,
 } from '@fluentui/react-components';
-import { ArrowClockwise24Regular, Delete24Regular, FolderOpen24Regular } from '@fluentui/react-icons';
+import { Alert24Regular, ArrowClockwise24Regular, Delete24Regular, FolderOpen24Regular } from '@fluentui/react-icons';
 import { useEffect, useState } from 'react';
 import { appError } from './backend';
 import type { AutoMode } from './backend';
@@ -12,7 +12,7 @@ type SettingsPage = 'settings' | 'directory' | 'autoUpdate' | 'uninstall' | 'log
 export type DialogEntry = Extract<SettingsPage, 'settings' | 'directory' | 'log'>;
 
 const titles: Record<SettingsPage, string> = {
-  settings: '设置', directory: '更改下载目录', autoUpdate: '定时自动更新', uninstall: '卸载 ChatGPT 桌面版', log: '诊断日志',
+  settings: '设置', directory: '更改下载目录', autoUpdate: 'ChatGPT 定时自动更新', uninstall: '卸载 ChatGPT 桌面版', log: '诊断日志',
 };
 
 const modes = [
@@ -102,8 +102,24 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
     }
   }
 
+  async function toggleSelfUpdate(enabled: boolean) {
+    setError('');
+    setBusy(true);
+    try {
+      await installer.toggleSelfUpdateCheck(enabled);
+    } catch (problem) {
+      const fault = appError(problem);
+      setError([fault.message, fault.hint].filter(Boolean).join(' '));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const autoLabel = state.autoUpdate && modes.find((option) => option.value === state.autoUpdate?.mode)?.name;
   const brokenTask = state.autoUpdate && state.autoUpdate.mode !== 'off' && !state.autoUpdate.task_ok;
+  const selfEnabled = state.selfUpdate?.enabled ?? state.app?.check_self_update ?? true;
+  const selfHasUpdate = selfEnabled && !!state.selfUpdate?.has_update && !!state.selfUpdate.latest_version;
+  const selfLatest = state.selfUpdate?.latest_version;
 
   return (
     <DialogBody>
@@ -118,8 +134,35 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
             </div>
             <div className="setting-row">
               <span className="item-icon" data-tone="brand"><ArrowClockwise24Regular aria-hidden="true" /></span>
-              <div><h3>自动更新</h3><p>{loadingAuto ? '正在读取…' : (autoLabel ?? '设置计划任务')}{brokenTask ? ' · 计划任务缺失' : ''}</p></div>
+              <div><h3>ChatGPT 自动更新</h3><p>{loadingAuto ? '正在读取…' : (autoLabel ?? '设置计划任务')}{brokenTask ? ' · 计划任务缺失' : ''}</p></div>
               <Button size="small" disabled={loadingAuto} onClick={() => navigate('autoUpdate')}>更改模式</Button>
+            </div>
+            <div className="setting-row">
+              <span className="item-icon" data-tone="brand"><Alert24Regular aria-hidden="true" /></span>
+              <div>
+                <div className="setting-title-inline">
+                  <h3>安装助手新版提醒</h3>
+                  {selfHasUpdate && selfLatest && (
+                    <Badge appearance="tint" color="brand" size="small" className="digits">v{selfLatest} 可用</Badge>
+                  )}
+                </div>
+                <p className="digits">
+                  {selfEnabled
+                    ? `启动时静默检查 GitHub 新版本${state.app?.version ? `（当前 v${state.app.version}）` : ''}`
+                    : '已关闭启动时的版本检查'}
+                </p>
+              </div>
+              <div className="setting-inline-actions">
+                {selfHasUpdate && (
+                  <Button size="small" onClick={() => void installer.openRepoUrl('releases')}>前往下载</Button>
+                )}
+                <Switch
+                  aria-label="安装助手新版提醒"
+                  checked={selfEnabled}
+                  disabled={busy}
+                  onChange={(_, data) => void toggleSelfUpdate(data.checked)}
+                />
+              </div>
             </div>
             <div className="setting-row">
               <span className="item-icon" data-tone="danger"><Delete24Regular aria-hidden="true" /></span>
@@ -170,29 +213,53 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
         )}
         {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
       </DialogContent>
-      <DialogActions>
-        {busy && <Spinner size="extra-tiny" aria-label="正在保存" />}
-        {(page === 'settings' || page === 'log') ? (
-          <Button appearance="primary" onClick={onClose}>完成</Button>
-        ) : (
-          <>
-            <Button appearance="secondary" disabled={busy} onClick={back}>{entry === 'settings' ? '返回' : '取消'}</Button>
-            {page === 'directory' && (
-              <Button appearance="primary" type="submit" form="directory-form" disabled={busy || !path.trim()}>保存</Button>
+      {page === 'settings' ? (
+        <div className="settings-custom-footer">
+          <div className="settings-footer-links">
+            {state.app?.version && (
+              <>
+                <span className="digits">v{state.app.version}</span>
+                <span aria-hidden="true">·</span>
+              </>
             )}
-            {page === 'autoUpdate' && (
-              <Button appearance="primary" disabled={busy || (mode === state.autoUpdate?.mode && !brokenTask)}
-                onClick={() => void saveAutoUpdate()}>保存</Button>
-            )}
-            {page === 'uninstall' && (
-              <Button appearance="primary" className="danger-button" onClick={() => {
-                onClose();
-                void installer.uninstall(removeData);
-              }}>卸载</Button>
-            )}
-          </>
-        )}
-      </DialogActions>
+            <button type="button" className="meta-text-link" onClick={() => void installer.openRepoUrl('repo')}>
+              GitHub 仓库
+            </button>
+            <span aria-hidden="true">·</span>
+            <button type="button" className="meta-text-link" onClick={() => void installer.openRepoUrl('issues')}>
+              问题反馈
+            </button>
+          </div>
+          <div className="settings-custom-footer-right">
+            {busy && <Spinner size="extra-tiny" aria-label="正在保存" />}
+            <Button appearance="primary" onClick={onClose}>完成</Button>
+          </div>
+        </div>
+      ) : (
+        <DialogActions>
+          {busy && <Spinner size="extra-tiny" aria-label="正在保存" />}
+          {page === 'log' ? (
+            <Button appearance="primary" onClick={onClose}>完成</Button>
+          ) : (
+            <>
+              <Button appearance="secondary" disabled={busy} onClick={back}>{entry === 'settings' ? '返回' : '取消'}</Button>
+              {page === 'directory' && (
+                <Button appearance="primary" type="submit" form="directory-form" disabled={busy || !path.trim()}>保存</Button>
+              )}
+              {page === 'autoUpdate' && (
+                <Button appearance="primary" disabled={busy || (mode === state.autoUpdate?.mode && !brokenTask)}
+                  onClick={() => void saveAutoUpdate()}>保存</Button>
+              )}
+              {page === 'uninstall' && (
+                <Button appearance="primary" className="danger-button" onClick={() => {
+                  onClose();
+                  void installer.uninstall(removeData);
+                }}>卸载</Button>
+              )}
+            </>
+          )}
+        </DialogActions>
+      )}
     </DialogBody>
   );
 }

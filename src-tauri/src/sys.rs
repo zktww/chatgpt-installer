@@ -147,3 +147,53 @@ pub fn apply_window_icon(window: &tauri::WebviewWindow) {
 
 #[cfg(not(windows))]
 pub fn apply_window_icon(_window: &tauri::WebviewWindow) {}
+
+/// 用系统默认浏览器打开受信任的 HTTPS 链接（直接调 Win32 `ShellExecuteW`，无黑框、零额外进程开销）。
+#[cfg(windows)]
+pub fn open_https_url(url: &str) -> Result<(), crate::errors::AppError> {
+    use crate::errors::AppError;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    if !url.starts_with("https://") {
+        return Err(AppError::new("BAD_URL", "仅允许打开 HTTPS 链接", url));
+    }
+    let op: Vec<u16> = std::ffi::OsStr::new("open")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let target: Vec<u16> = std::ffi::OsStr::new(url)
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    // SAFETY: op 与 target 均以 NUL 结尾；无父窗口句柄与额外参数时传空指针（API 允许）
+    let ret = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (ret as isize) <= 32 {
+        return Err(AppError::new(
+            "OPEN_URL_FAILED",
+            "无法打开系统浏览器",
+            format!("ShellExecuteW code {}", ret as isize),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn open_https_url(url: &str) -> Result<(), crate::errors::AppError> {
+    let _ = url;
+    Err(crate::errors::AppError::new(
+        "UNSUPPORTED_OS",
+        "仅支持在 Windows 上打开外部链接",
+        "",
+    ))
+}

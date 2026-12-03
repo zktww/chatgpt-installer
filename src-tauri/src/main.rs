@@ -97,6 +97,9 @@ fn main() {
             check_update,
             get_auto_update,
             set_auto_update,
+            check_self_update,
+            set_self_update_check,
+            open_repo_url,
         ])
         .setup(move |app| {
             if let Some(ctx) = app.try_state::<AppCtx>() {

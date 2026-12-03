@@ -14,9 +14,16 @@ export function createDemoBackend(): InstallerBackend {
   let directory = 'C:\\Users\\demo\\AppData\\Local\\com.github.chatgpt-installer';
   let installedVersion: string | null = '1.2025.301.0';
   let autoMode: AutoMode = 'off';
+  let selfUpdateEnabled = true;
 
   const handlers: CommandHandlers = {
-    app_info: () => ({ version: import.meta.env.PACKAGE_VERSION, arch: 'x86_64', admin: false, auto_update_running: false }),
+    app_info: () => ({
+      version: import.meta.env.PACKAGE_VERSION,
+      arch: 'x86_64',
+      admin: false,
+      auto_update_running: false,
+      check_self_update: selfUpdateEnabled,
+    }),
     take_resume_action: () => null,
     check_update: async () => {
       await wait(300);
@@ -107,6 +114,28 @@ export function createDemoBackend(): InstallerBackend {
     set_auto_update: ({ mode }) => {
       autoMode = mode;
       return { mode, task_ok: mode !== 'off' };
+    },
+    check_self_update: async () => {
+      await wait(180);
+      const current = import.meta.env.PACKAGE_VERSION;
+      const demoLatest = new URLSearchParams(window.location.search).get('self_update') === '0' ? current : '1.5.0';
+      return {
+        enabled: selfUpdateEnabled,
+        current_version: current,
+        latest_version: selfUpdateEnabled ? demoLatest : null,
+        has_update: selfUpdateEnabled && demoLatest !== current,
+      };
+    },
+    set_self_update_check: ({ enabled }) => {
+      selfUpdateEnabled = enabled;
+    },
+    open_repo_url: ({ target }) => {
+      const urls = {
+        repo: 'https://github.com/zktww/chatgpt-installer',
+        releases: 'https://github.com/zktww/chatgpt-installer/releases/latest',
+        issues: 'https://github.com/zktww/chatgpt-installer/issues',
+      } as const;
+      window.open(urls[target], '_blank', 'noopener,noreferrer');
     },
     get_last_log: () => '[demo] ChatGPT 安装助手 · 浏览器演示模式',
     launch_app: () => {},

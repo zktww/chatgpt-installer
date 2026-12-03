@@ -3,10 +3,23 @@ import type { InvokeArgs } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 export type AppError = { code: string; message: string; hint: string };
-export type AppInfo = { version: string; arch: string; admin: boolean; auto_update_running: boolean };
+export type AppInfo = {
+  version: string;
+  arch: string;
+  admin: boolean;
+  auto_update_running: boolean;
+  check_self_update: boolean;
+};
 export type ResumeAction = 'install' | 'uninstall' | 'uninstall-data';
 export type AutoMode = 'off' | 'notify' | 'auto';
 export type AutoUpdateInfo = { mode: AutoMode; task_ok: boolean };
+export type RepoTarget = 'repo' | 'releases' | 'issues';
+export type SelfUpdateInfo = {
+  enabled: boolean;
+  current_version: string;
+  latest_version: string | null;
+  has_update: boolean;
+};
 export type CheckStatus = 'ok' | 'warn' | 'fail';
 
 export type EnvironmentCheck = {
@@ -61,6 +74,9 @@ type Commands = {
   uninstall_package_cmd: [string[], { removeData: boolean }];
   get_auto_update: [AutoUpdateInfo];
   set_auto_update: [AutoUpdateInfo, { mode: AutoMode }];
+  check_self_update: [SelfUpdateInfo];
+  set_self_update_check: [void, { enabled: boolean }];
+  open_repo_url: [void, { target: RepoTarget }];
   get_last_log: [string];
   launch_app: [void];
   exit_app: [void];

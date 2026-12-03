@@ -152,3 +152,17 @@ pub fn save_auto_update(app: &AppHandle, mode: &str) -> Result<(), AppError> {
     v["auto_update"] = serde_json::json!(mode);
     write_settings(app, &v)
 }
+
+/// 启动时是否检查安装助手自身的新版本（默认开启）。
+pub fn load_check_self_update(app: &AppHandle) -> bool {
+    let v = read_settings(app);
+    v.get("check_self_update")
+        .and_then(|b| b.as_bool())
+        .unwrap_or(true)
+}
+
+pub fn save_check_self_update(app: &AppHandle, enabled: bool) -> Result<(), AppError> {
+    let mut v = read_settings(app);
+    v["check_self_update"] = serde_json::json!(enabled);
+    write_settings(app, &v)
+}

@@ -44,7 +44,7 @@ const subscribeTheme = (change: () => void) => {
   return () => colorScheme.removeEventListener('change', change);
 };
 
-function Sidebar({ state }: { state: InstallerState }) {
+function Sidebar({ state, installer }: { state: InstallerState; installer: Installer }) {
   const { screen, app } = state;
   const current = screen.step === 'error' ? screen.source
     : screen.step === 'uninstall' || screen.step === 'uninstalled' ? 'welcome' : screen.step;
@@ -71,8 +71,16 @@ function Sidebar({ state }: { state: InstallerState }) {
         </ol>
       </nav>
       <div className="app-meta">
-        <span>独立开源工具</span>
-        <span className="digits">{app?.version ? `v${app.version} · ` : ''}MIT License</span>
+        <span className="digits">{app?.version ? `v${app.version} · ` : ''}MIT 开源</span>
+        <div className="app-meta-links">
+          <button type="button" className="meta-text-link" onClick={() => void installer.openRepoUrl('repo')}>
+            GitHub 仓库
+          </button>
+          <span aria-hidden="true">·</span>
+          <button type="button" className="meta-text-link" onClick={() => void installer.openRepoUrl('issues')}>
+            问题反馈
+          </button>
+        </div>
       </div>
     </aside>
   );
@@ -204,6 +212,8 @@ export function App({ installer }: { installer: Installer }) {
     state.screen.step === 'welcome' || state.screen.step === 'environment' ||
     (state.screen.step === 'download' && state.download.status === 'paused')
   );
+  const showSelfUpdate = !!state.selfUpdate?.enabled && state.selfUpdate.has_update &&
+    !!state.selfUpdate.latest_version && !state.selfUpdateDismissed && !state.app?.auto_update_running;
 
   useEffect(() => {
     if (previousStep.current === state.screen.step) return;
@@ -251,13 +261,28 @@ export function App({ installer }: { installer: Installer }) {
           </div>
         </div>
         <div className="app-bar-actions">
+          {showSelfUpdate && state.selfUpdate?.latest_version && (
+            <div className="appbar-update-pill" role="status">
+              <span className="update-pill-dot" aria-hidden="true" />
+              <span className="update-pill-text">
+                助手有新版 <strong className="digits">v{state.selfUpdate.latest_version}</strong>
+              </span>
+              <button type="button" className="update-pill-cta" onClick={() => void installer.openRepoUrl('releases')}>
+                前往下载
+              </button>
+              <button type="button" className="update-pill-close" aria-label="本次关闭新版提醒"
+                onClick={() => installer.dismissSelfUpdate()}>
+                <Dismiss16Regular />
+              </button>
+            </div>
+          )}
           {installer.demo && <Badge appearance="tint" color="informative">演示模式</Badge>}
           <Button {...restoreFocus} appearance="subtle" icon={<Settings20Regular />} disabled={!canOpenSettings}
             onClick={() => setDialog({ entry: 'settings', open: true })}>设置</Button>
         </div>
       </header>
       <div className="app-layout">
-        <Sidebar state={state} />
+        <Sidebar state={state} installer={installer} />
         <main className="workspace">
           <div className="workspace-scroll" ref={scroll}>
             <div className="workspace-content">

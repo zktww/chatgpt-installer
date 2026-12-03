@@ -228,15 +228,17 @@ pub struct AppInfo {
     pub arch: &'static str,
     pub admin: bool,
     pub auto_update_running: bool,
+    pub check_self_update: bool,
 }
 
 #[tauri::command]
-pub fn app_info() -> AppInfo {
+pub fn app_info(app: AppHandle) -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         arch: crate::sys::native_arch(),
         admin: is_admin(),
         auto_update_running: crate::autoupdate::is_running(),
+        check_self_update: crate::settings::load_check_self_update(&app),
     }
 }
 
@@ -710,6 +712,107 @@ pub async fn set_auto_update(
     blocking(move || crate::autoupdate::set(&app, &mode)).await
 }
 
+/* ---------------- 安装助手自身版本提醒与开源仓库 ---------------- */
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SelfUpdateInfo {
+    pub enabled: bool,
+    pub current_version: &'static str,
+    pub latest_version: Option<String>,
+    pub has_update: bool,
+}
+
+/// 从 GitHub `/releases/latest` 的 302 `Location` 头中提取正式版本号（去掉前导 `v`/`V`）。
+pub(crate) fn parse_release_tag(location: &str) -> Option<String> {
+    let (_, tail) = location.trim().split_once("/releases/tag/")?;
+    let raw_tag = tail
+        .split(['?', '#', '/'])
+        .next()?
+        .trim()
+        .trim_start_matches(['v', 'V']);
+    if raw_tag.is_empty() {
+        return None;
+    }
+    cmp_versions(raw_tag, "0.0.0")?;
+    Some(raw_tag.to_string())
+}
+
+fn fetch_latest_self_version() -> Option<String> {
+    let client = reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(6))
+        .user_agent(concat!("chatgpt-installer/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .ok()?;
+    let resp = client.head(REPO_RELEASES_LATEST_URL).send().ok()?;
+    if !resp.status().is_redirection() {
+        return None;
+    }
+    let loc = resp
+        .headers()
+        .get(reqwest::header::LOCATION)?
+        .to_str()
+        .ok()?;
+    parse_release_tag(loc)
+}
+
+#[tauri::command]
+pub async fn check_self_update(app: AppHandle) -> Result<SelfUpdateInfo, AppError> {
+    blocking(move || {
+        let enabled = crate::settings::load_check_self_update(&app);
+        let current_version = env!("CARGO_PKG_VERSION");
+        if !enabled {
+            return Ok(SelfUpdateInfo {
+                enabled: false,
+                current_version,
+                latest_version: None,
+                has_update: false,
+            });
+        }
+        let latest_version = fetch_latest_self_version();
+        let has_update = latest_version
+            .as_deref()
+            .and_then(|latest| cmp_versions(latest, current_version))
+            .is_some_and(|ord| ord == std::cmp::Ordering::Greater);
+        if let Some(ref latest) = latest_version {
+            push_log(
+                &app,
+                &format!(
+                    "[self-update] latest=v{latest} current=v{current_version} has_update={has_update}"
+                ),
+            );
+        }
+        Ok(SelfUpdateInfo {
+            enabled: true,
+            current_version,
+            latest_version,
+            has_update,
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn set_self_update_check(app: AppHandle, enabled: bool) -> Result<(), AppError> {
+    crate::settings::save_check_self_update(&app, enabled)?;
+    push_log(&app, &format!("[settings] check_self_update -> {enabled}"));
+    Ok(())
+}
+
+/// 打开本项目 GitHub 仓库相关页面（白名单：`"repo"` | `"releases"` | `"issues"`）。
+#[tauri::command]
+pub async fn open_repo_url(app: AppHandle, target: String) -> Result<(), AppError> {
+    let url = match target.as_str() {
+        "repo" => REPO_URL,
+        "releases" => REPO_RELEASES_LATEST_URL,
+        "issues" => REPO_ISSUES_URL,
+        _ => return Err(AppError::new("BAD_URL", "未知的链接类型", target)),
+    };
+    push_log(&app, &format!("[app] open url: {url}"));
+    blocking(move || crate::sys::open_https_url(url)).await
+}
+
 /* ---------------- 其他 ---------------- */
 
 #[tauri::command]
@@ -748,4 +851,37 @@ pub fn get_last_log(app: AppHandle) -> Result<String, AppError> {
 pub fn exit_app(app: AppHandle) {
     push_log(&app, "[app] exit");
     app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_release_tag;
+
+    #[test]
+    fn parse_github_release_location() {
+        assert_eq!(
+            parse_release_tag("https://github.com/zktww/chatgpt-installer/releases/tag/v1.4.0"),
+            Some("1.4.0".into())
+        );
+        assert_eq!(
+            parse_release_tag("/zktww/chatgpt-installer/releases/tag/V1.12.3?foo=1#bar"),
+            Some("1.12.3".into())
+        );
+        assert_eq!(
+            parse_release_tag("https://github.com/zktww/chatgpt-installer/releases/tag/1.5.0"),
+            Some("1.5.0".into())
+        );
+        assert_eq!(
+            parse_release_tag("https://github.com/zktww/chatgpt-installer/releases"),
+            None
+        );
+        assert_eq!(
+            parse_release_tag("https://github.com/zktww/chatgpt-installer/releases/tag/v1.5.0-rc1"),
+            None
+        );
+        assert_eq!(
+            parse_release_tag("https://github.com/zktww/chatgpt-installer/releases/tag/"),
+            None
+        );
+    }
 }

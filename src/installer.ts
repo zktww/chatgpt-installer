@@ -1,7 +1,7 @@
 import { appError } from './backend';
 import type {
   AppError, AppInfo, AutoMode, AutoUpdateInfo, DownloadProgress, EnvironmentCheck,
-  InstallerBackend, InstallProgress, ResumeAction, UpdateCheck, VerifiedPackage,
+  InstallerBackend, InstallProgress, RepoTarget, ResumeAction, SelfUpdateInfo, UpdateCheck, VerifiedPackage,
 } from './backend';
 
 export type Step = 'welcome' | 'environment' | 'download' | 'verify' | 'install' | 'complete';
@@ -38,6 +38,8 @@ export type InstallerState = {
   screen: Screen;
   app: AppInfo | null;
   update: UpdateState;
+  selfUpdate: SelfUpdateInfo | null;
+  selfUpdateDismissed: boolean;
   download: DownloadState;
   verified: VerifiedPackage | null;
   directory: string | null;
@@ -63,6 +65,8 @@ export class Installer {
     screen: { step: 'welcome' },
     app: null,
     update: { status: 'checking' },
+    selfUpdate: null,
+    selfUpdateDismissed: false,
     download: emptyDownload,
     verified: null,
     directory: null,
@@ -75,6 +79,7 @@ export class Installer {
   private starting = false;
   private autoRefreshPending = false;
   private updateRequest = 0;
+  private selfUpdateRequest = 0;
   private downloadRequest = 0;
   private samples: { time: number; bytes: number }[] = [];
 
@@ -150,12 +155,24 @@ export class Installer {
       if (!this.listeners.length) await this.subscribeToBackend();
       const app = await this.backend.invoke('app_info');
       const resume = await this.backend.invoke('take_resume_action');
-      this.patch({ app, ready: true });
+      this.patch({
+        app,
+        ready: true,
+        selfUpdate: {
+          enabled: app.check_self_update,
+          current_version: app.version,
+          latest_version: null,
+          has_update: false,
+        },
+      });
       void this.refreshDirectory();
       if (resume === 'install') void this.install();
       else if (resume === 'uninstall' || resume === 'uninstall-data') void this.uninstall(resume === 'uninstall-data');
       if (this.autoRefreshPending) void this.refreshAfterAutoUpdate();
-      else if (!app.auto_update_running) void this.checkUpdate(true);
+      else if (!app.auto_update_running) {
+        void this.checkUpdate(true);
+        if (app.check_self_update) void this.checkSelfUpdate();
+      }
     } catch (error) {
       this.fail(error, 'welcome', () => this.start(), 'STARTUP_FAILED');
     } finally {
@@ -170,8 +187,10 @@ export class Installer {
     }
     this.autoRefreshPending = false;
     try {
-      this.patch({ app: await this.backend.invoke('app_info') });
-      if (this.state.screen.step === 'welcome' && !this.state.app?.auto_update_running) {
+      const app = await this.backend.invoke('app_info');
+      this.patch({ app });
+      if (this.state.screen.step === 'welcome' && !app.auto_update_running) {
+        if (app.check_self_update && !this.state.selfUpdate?.latest_version) void this.checkSelfUpdate();
         await this.checkUpdate(true);
       }
     } catch (error) {
@@ -416,6 +435,47 @@ export class Installer {
   async saveAutoUpdate(mode: AutoMode) {
     this.patch({ autoUpdate: await this.backend.invoke('set_auto_update', { mode }) });
     this.notify('success', mode === 'off' ? '已关闭定时检查' : '已保存自动更新设置');
+  }
+
+  async checkSelfUpdate() {
+    if (!this.state.ready || this.state.app?.auto_update_running) return;
+    const request = ++this.selfUpdateRequest;
+    try {
+      const selfUpdate = await this.backend.invoke('check_self_update');
+      if (request === this.selfUpdateRequest) this.patch({ selfUpdate });
+    } catch {
+      // 安装助手自身更新检查失败时静默忽略，不影响主流程。
+    }
+  }
+
+  async toggleSelfUpdateCheck(enabled: boolean) {
+    const request = ++this.selfUpdateRequest;
+    await this.backend.invoke('set_self_update_check', { enabled });
+    const currentVersion = this.state.app?.version ?? '';
+    this.patch({
+      selfUpdateDismissed: enabled ? false : this.state.selfUpdateDismissed,
+      selfUpdate: {
+        enabled,
+        current_version: currentVersion,
+        latest_version: enabled ? (this.state.selfUpdate?.latest_version ?? null) : null,
+        has_update: enabled ? (this.state.selfUpdate?.has_update ?? false) : false,
+      },
+    });
+    if (enabled && request === this.selfUpdateRequest) {
+      void this.checkSelfUpdate();
+    }
+  }
+
+  dismissSelfUpdate() {
+    this.patch({ selfUpdateDismissed: true });
+  }
+
+  async openRepoUrl(target: RepoTarget) {
+    try {
+      await this.backend.invoke('open_repo_url', { target });
+    } catch (error) {
+      this.reportError(error);
+    }
   }
 
   readLog() {

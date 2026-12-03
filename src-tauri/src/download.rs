@@ -116,10 +116,14 @@ pub fn head_cdn_info(url: &str) -> Option<CdnInfo> {
     Some(CdnInfo { version, etag })
 }
 
-/// 比较四段版本号（如 26.1007.2314.0）；解析失败返回 None。
+/// 比较点分数字版本号（如 `26.1007.2314.0` 或 `v1.4.0`）；解析失败返回 None。
 pub fn cmp_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     let parse = |s: &str| -> Option<Vec<u64>> {
-        s.trim().split('.').map(|p| p.parse::<u64>().ok()).collect()
+        s.trim()
+            .trim_start_matches(['v', 'V'])
+            .split('.')
+            .map(|p| p.parse::<u64>().ok())
+            .collect()
     };
     let mut va = parse(a)?;
     let mut vb = parse(b)?;
@@ -362,7 +366,10 @@ mod tests {
             Some(Greater)
         );
         assert_eq!(cmp_versions("1.2.0", "1.2.0.0"), Some(Equal));
+        assert_eq!(cmp_versions("v1.5.0", "1.4.0"), Some(Greater));
+        assert_eq!(cmp_versions("V1.4.0", "v1.4.0"), Some(Equal));
         assert_eq!(cmp_versions("1.2.3.4", "1.2.10.0"), Some(Less));
         assert_eq!(cmp_versions("1.x", "1.0"), None);
+        assert_eq!(cmp_versions("v", "1.0.0"), None);
     }
 }

@@ -47,7 +47,7 @@
 - **轻量 Windows 11 Fluent 2 体验**：采用 Fluent UI React v9 构建，便携单文件版约 5.9 MB（安装向导版约 2.1 MB），自适应系统浅色 / 深色主题与主流笔记本屏幕尺寸；管理员检测、CPU 架构和磁盘空间查询均由 Rust 直接调用原生 Win32 API 毫秒级完成。
 
 ### 5. 可选的定时自动更新（默认关闭）
-打开「设置」，在「自动更新」中选择模式：
+打开「设置」，在「ChatGPT 自动更新」中选择模式：
 - **关闭**：只在打开本程序时检查；
 - **有新版时提醒我**：每天检查一次官方版本，发现新版时弹出安装助手，由你决定是否更新；
 - **自动下载并安装**：发现新版后在后台下载、四重校验并为当前用户安装；**ChatGPT 正在运行、需要管理员权限或磁盘空间不足时，不会强行处理，而是弹窗提醒**。
@@ -159,7 +159,7 @@ chatgpt-installer/
 *(This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.)*
 
 - **纯本地运行**：本工具无任何后端服务器、无账号体系、无统计埋点、无遥测回传。
-- **网络请求完全透明**：程序仅在用户触发「检查更新」、「环境检测」或「下载安装包」时，直接连接 OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置时另取 `ChatGPT-License.xml`）。开启「定时自动更新」后，计划任务每天会做一次同样的版本检查。
+- **网络请求完全透明**：程序仅在用户触发「检查更新」、「环境检测」或「下载安装包」时，直接连接 OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置时另取 `ChatGPT-License.xml`）；开启「ChatGPT 自动更新」后，计划任务每天会做一次同样的版本检查。此外，窗口启动时会向本项目 GitHub 发布页（`https://github.com/zktww/chatgpt-installer/releases/latest`）发送一次不跟随跳转的 `HEAD` 请求以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。
 - **非官方声明**：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属关系；安装完成后使用 ChatGPT 仍需登录你自己的 OpenAI 账号。
 
 ---

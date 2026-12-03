@@ -22,6 +22,12 @@ pub const PACKAGE_FAMILY: &str = "OpenAI.Codex_2p2nqsd0c76g0";
 /// 应用用户模型 ID，用于启动已安装的应用
 pub const APP_AUMID: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
 
+/// 本项目 GitHub 开源仓库与固定页面地址（仅允许打开此白名单内的链接）
+pub const REPO_URL: &str = "https://github.com/zktww/chatgpt-installer";
+pub const REPO_RELEASES_LATEST_URL: &str =
+    "https://github.com/zktww/chatgpt-installer/releases/latest";
+pub const REPO_ISSUES_URL: &str = "https://github.com/zktww/chatgpt-installer/issues";
+
 /// 最低系统版本（Windows 10 2004）
 pub const MIN_BUILD_NUMBER: u32 = 19041;
 /// 下载目录所在盘的空间要求。2026-11 实测安装包 x64 约 1.06GB、ARM64 约 1.17GB，
