@@ -2,7 +2,7 @@
 
 直连 OpenAI 官方源，在 Windows 上一键**下载、验签、安装与更新**官方 ChatGPT 桌面客户端的开源小工具——**无需打开微软商店，告别区域限制与商店版本滞后**。
 
-[![Release](https://img.shields.io/github/v/release/zktww/chatgpt-installer?color=0f8f6e&label=release)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pr/482214.svg)](https://winget.zktww.cn/pr/482214) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.9MB%20单文件-0f8f6e)
+[![Release](https://img.shields.io/github/v/release/zktww/chatgpt-installer?color=0f8f6e&label=release)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pr/482214.svg)](https://winget.zktww.cn/pr/482214) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.9MB%20单文件-0f8f6e)
 
 ![应用截图](docs/screenshot-home.png)
 
@@ -171,3 +171,15 @@ chatgpt-installer/
 ChatGPT 图标用于标识要安装的应用，商标归 OpenAI 所有。图标来自 [OpenAI 帮助中心](https://help.openai.com/en/articles/20001723-using-the-new-experience-in-the-chatgpt-mobile-app)，使用遵循 [OpenAI 品牌指南](https://openai.com/brand/)。
 
 界面内的操作图标来自 Microsoft，采用 [Fluent UI System Icons MIT 许可证](https://github.com/microsoft/fluentui-system-icons/blob/main/LICENSE)。
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/#zktww/chatgpt-installer&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=zktww/chatgpt-installer&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=zktww/chatgpt-installer&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=zktww/chatgpt-installer&type=Date" width="100%" />
+  </picture>
+</a>
