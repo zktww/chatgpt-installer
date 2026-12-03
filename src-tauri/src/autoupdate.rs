@@ -17,6 +17,7 @@ use crate::cmds::{install_flow, pkg_dir, prepare_download, push_log, run_check_u
 use crate::constants::REQUIRED_DISK_BYTES;
 use crate::download::{self, DownloadState};
 use crate::errors::AppError;
+use crate::install::chatgpt_running;
 
 /// 计划任务启动本程序时携带的参数
 pub const ARG: &str = "--auto-update";
@@ -256,24 +257,6 @@ pub fn refresh_on_startup(app: &AppHandle) {
 
 /* ---------------- 计划任务触发的后台流程 ---------------- */
 
-/// ChatGPT 是否正在运行（自动安装前检查，避免强制关掉用户正在用的窗口）。
-#[cfg(windows)]
-fn chatgpt_running() -> bool {
-    crate::ps::text(
-        "@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\\WindowsApps\\OpenAI.Codex_*' }).Count",
-    )
-    .ok()
-    .and_then(|s| s.trim().parse::<u32>().ok())
-    .map(|n| n > 0)
-    // 判断不了时按"正在运行"处理，宁可提醒也不强关
-    .unwrap_or(true)
-}
-
-#[cfg(not(windows))]
-fn chatgpt_running() -> bool {
-    true
-}
-
 /// 计划任务触发：在后台线程中调用，窗口保持隐藏。
 pub fn run(app: &AppHandle) {
     let mode = crate::settings::load_auto_update(app);
@@ -301,7 +284,8 @@ pub fn run(app: &AppHandle) {
     }
 
     // auto：后台下载并安装
-    if chatgpt_running() {
+    // 判断不了时按"正在运行"处理，宁可提醒也不强关
+    if chatgpt_running().unwrap_or(true) {
         push_log(
             app,
             "[auto] ChatGPT is running, ask user instead of force closing",
@@ -334,7 +318,7 @@ pub fn run(app: &AppHandle) {
         return finish_silently(app, &format!("download failed: {e} {}", e.hint));
     }
 
-    match install_flow(app) {
+    match install_flow(app, false) {
         Ok(()) => finish_silently(app, "updated successfully"),
         Err(e) => {
             push_log(app, &format!("[auto] install failed: {e} {}", e.hint));

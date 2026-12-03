@@ -18,8 +18,8 @@ use crate::elevate::restart_elevated;
 use crate::env_check::{check_env as run_env_check, EnvItem};
 use crate::errors::AppError;
 use crate::install::{
-    emit_stage, emit_stage_ex, ensure_license, install_for_user, installed_app_version,
-    provision_all_users, uninstall_package, LICENSE_FILE,
+    chatgpt_running, emit_stage, emit_stage_ex, ensure_license, install_for_user,
+    installed_app_version, provision_all_users, uninstall_package, LICENSE_FILE,
 };
 use crate::sys::is_admin;
 use crate::verify::{verify_package as run_verify_package, VerifyInfo};
@@ -458,11 +458,49 @@ fn record_install(app: &AppHandle, msix: &Path, version: &str) {
     );
 }
 
+fn confirm_chatgpt_shutdown(app: &AppHandle) -> Result<(), AppError> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+    let confirmed = app.get_webview_window("main").is_some_and(|window| {
+        app.dialog()
+            .message("安装将关闭正在运行的 ChatGPT。请先保存工作，再继续安装。")
+            .title("ChatGPT 正在运行")
+            .parent(&window)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "关闭 ChatGPT 并安装".into(),
+                "取消".into(),
+            ))
+            .blocking_show()
+    });
+    if !confirmed {
+        return Err(AppError::new("INSTALL_CANCELLED", "已取消安装", ""));
+    }
+    Ok(())
+}
+
+fn register_package(app: &AppHandle, msix: &Path, interactive: bool) -> Result<(), AppError> {
+    let force_shutdown = interactive && chatgpt_running() == Some(true);
+    if force_shutdown {
+        confirm_chatgpt_shutdown(app)?;
+    }
+
+    emit_stage(app, 1, "正在为当前用户注册应用包…");
+    match install_for_user(msix, force_shutdown) {
+        // 进程可能在检测后启动，或检测时无法读取进程路径。
+        Err(e) if interactive && !force_shutdown && e.code == "0x80073D02" => {
+            confirm_chatgpt_shutdown(app)?;
+            install_for_user(msix, true)
+        }
+        result => result,
+    }
+}
+
 /// 安装主流程（后台线程执行）：
 /// 1. 强制安全校验（签名/发布者/包身份），任何入口都必须通过；
 /// 2. 已提权：当前用户注册 + 整机预置；
 /// 3. 未提权：先尝试免提权为当前用户安装，失败且疑似权限问题时才要求提权。
-pub(crate) fn install_flow(app: &AppHandle) -> Result<(), AppError> {
+pub(crate) fn install_flow(app: &AppHandle, interactive: bool) -> Result<(), AppError> {
     let msix = msix_path(app)?;
     if !msix.exists() {
         return Err(AppError::new(
@@ -480,9 +518,9 @@ pub(crate) fn install_flow(app: &AppHandle) -> Result<(), AppError> {
         ),
     );
 
+    let registered = register_package(app, &msix, interactive);
     if is_admin() {
-        emit_stage(app, 1, "正在为当前用户注册应用包…");
-        install_for_user(&msix)?;
+        registered?;
         emit_stage(app, 2, "正在为所有用户预置…");
         let dir = pkg_dir(app)?;
         match ensure_license(app, &dir) {
@@ -507,8 +545,7 @@ pub(crate) fn install_flow(app: &AppHandle) -> Result<(), AppError> {
     }
 
     // 未提权：先尝试直接为当前用户安装（通常无需管理员权限）
-    emit_stage(app, 1, "正在为当前用户注册应用包…");
-    match install_for_user(&msix) {
+    match registered {
         Ok(()) => {
             emit_stage_ex(app, 2, "普通权限下跳过整机预置（不影响使用）", true);
             emit_stage(app, 3, "安装完成");
@@ -531,11 +568,13 @@ pub(crate) fn install_flow(app: &AppHandle) -> Result<(), AppError> {
 #[tauri::command]
 pub async fn install_package(app: AppHandle) -> Result<(), AppError> {
     blocking(move || {
-        let r = install_flow(&app);
-        if let Err(e) = &r {
-            push_log(&app, &format!("[install] failed: {} {}", e, e.hint));
+        let result = install_flow(&app, true);
+        match &result {
+            Err(e) if e.code == "INSTALL_CANCELLED" => push_log(&app, "[install] cancelled"),
+            Err(e) => push_log(&app, &format!("[install] failed: {} {}", e, e.hint)),
+            Ok(()) => {}
         }
-        r
+        result
     })
     .await
 }

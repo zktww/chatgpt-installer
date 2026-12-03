@@ -50,13 +50,29 @@ pub fn ensure_license(app: &AppHandle, dir: &Path) -> Result<PathBuf, AppError> 
     Ok(lic)
 }
 
+/// ChatGPT 是否正在运行（自动安装前检查，避免强制关掉用户正在用的窗口）。
+pub fn chatgpt_running() -> Option<bool> {
+    crate::ps::text(
+        r"@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\WindowsApps\OpenAI.Codex_*' }).Count",
+    )
+    .ok()?
+    .parse::<u32>()
+    .ok()
+    .map(|count| count > 0)
+}
+
 /// 为当前用户注册应用包（一般不需要管理员权限）。
 /// 返回的错误已经过 from_deploy_output 映射，可直接展示。
 #[cfg(windows)]
-pub fn install_for_user(msix: &Path) -> Result<(), AppError> {
+pub fn install_for_user(msix: &Path, force_shutdown: bool) -> Result<(), AppError> {
+    let shutdown_option = if force_shutdown {
+        " -ForceTargetApplicationShutdown"
+    } else {
+        ""
+    };
     // 路径用通配符安全引用：Add-AppxPackage -Path 会解释 [ ] 为通配符
     let script = format!(
-        "Add-AppxPackage -Path {} -ForceTargetApplicationShutdown",
+        "Add-AppxPackage -Path {}{shutdown_option}",
         ps::quote_literal(&msix.to_string_lossy())
     );
     let out = ps::run(&script)?;
@@ -90,7 +106,7 @@ pub fn provision_all_users(msix: &Path, license: &Path) -> Vec<String> {
 }
 
 #[cfg(not(windows))]
-pub fn install_for_user(_msix: &Path) -> Result<(), AppError> {
+pub fn install_for_user(_msix: &Path, _force_shutdown: bool) -> Result<(), AppError> {
     Err(AppError::new("UNSUPPORTED_OS", "安装仅支持 Windows", ""))
 }
 
