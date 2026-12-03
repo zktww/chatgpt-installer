@@ -18,8 +18,8 @@ use crate::elevate::restart_elevated;
 use crate::env_check::{check_env as run_env_check, EnvItem};
 use crate::errors::AppError;
 use crate::install::{
-    chatgpt_running, emit_stage, emit_stage_ex, ensure_license, install_for_user,
-    installed_app_version, provision_all_users, uninstall_package, LICENSE_FILE,
+    chatgpt_running, emit_stage, emit_stage_ex, enable_sideloading, ensure_license,
+    install_for_user, installed_app_version, provision_all_users, uninstall_package, LICENSE_FILE,
 };
 use crate::sys::is_admin;
 use crate::verify::{verify_package as run_verify_package, VerifyInfo};
@@ -480,20 +480,44 @@ fn confirm_chatgpt_shutdown(app: &AppHandle) -> Result<(), AppError> {
 }
 
 fn register_package(app: &AppHandle, msix: &Path, interactive: bool) -> Result<(), AppError> {
-    let force_shutdown = interactive && chatgpt_running() == Some(true);
+    let mut force_shutdown = interactive && chatgpt_running() == Some(true);
     if force_shutdown {
+        emit_stage(app, 0, "等待确认关闭运行中的 ChatGPT…");
         confirm_chatgpt_shutdown(app)?;
     }
 
     emit_stage(app, 1, "正在为当前用户注册应用包…");
-    match install_for_user(msix, force_shutdown) {
-        // 进程可能在检测后启动，或检测时无法读取进程路径。
-        Err(e) if interactive && !force_shutdown && e.code == "0x80073D02" => {
-            confirm_chatgpt_shutdown(app)?;
-            install_for_user(msix, true)
+    let mut result = install_for_user(msix, force_shutdown);
+
+    // 若因系统禁用旁加载（0x80073CFD）失败且当前已提权，自动开启旁加载策略后重试一次
+    if matches!(&result, Err(e) if e.code == "0x80073CFD") && is_admin() {
+        match enable_sideloading() {
+            Ok(()) => {
+                push_log(
+                    app,
+                    "[install] enabled AppModelUnlock AllowAllTrustedApps=1, retrying",
+                );
+                result = install_for_user(msix, force_shutdown);
+            }
+            Err(unlock_err) => {
+                push_log(
+                    app,
+                    &format!("[install] enable sideloading failed: {unlock_err}"),
+                );
+            }
         }
-        result => result,
     }
+
+    // 进程可能在检测后启动（或放行旁加载后才走到占用检查），捕获 0x80073D02 二次确认
+    if matches!(&result, Err(e) if interactive && !force_shutdown && e.code == "0x80073D02") {
+        emit_stage(app, 0, "等待确认关闭运行中的 ChatGPT…");
+        confirm_chatgpt_shutdown(app)?;
+        force_shutdown = true;
+        emit_stage(app, 1, "正在为当前用户注册应用包…");
+        result = install_for_user(msix, force_shutdown);
+    }
+
+    result
 }
 
 /// 安装主流程（后台线程执行）：

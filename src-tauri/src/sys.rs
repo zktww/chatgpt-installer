@@ -197,3 +197,99 @@ pub fn open_https_url(url: &str) -> Result<(), crate::errors::AppError> {
         "",
     ))
 }
+
+#[cfg(any(windows, test))]
+pub(crate) fn is_chatgpt_package_path(path: &str) -> bool {
+    path.to_ascii_lowercase()
+        .contains("\\windowsapps\\openai.codex_")
+}
+
+/// 原生枚举系统进程路径，判断官方 ChatGPT (`OpenAI.Codex_*`) 是否正在运行（约 1ms，避免 PowerShell 冷启动）。
+/// 快照创建失败返回 `None`，由调用方回退处理。
+#[cfg(windows)]
+pub fn is_chatgpt_running() -> Option<bool> {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    struct HandleGuard(HANDLE);
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            // SAFETY: 仅包裹有效句柄，作用域结束自动释放
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    // SAFETY: TH32CS_SNAPPROCESS 获取进程快照，第二个参数对进程快照忽略传 0
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap.is_null() || snap == INVALID_HANDLE_VALUE {
+        return None;
+    }
+    let _snap_guard = HandleGuard(snap);
+
+    // SAFETY: POD 结构体清零后按要求填入 dwSize
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+
+    // SAFETY: snap 有效且 entry.dwSize 已正确初始化
+    if unsafe { Process32FirstW(snap, &mut entry) } == 0 {
+        return None;
+    }
+
+    let mut buf = [0u16; 1024];
+    loop {
+        let pid = entry.th32ProcessID;
+        if pid > 4 {
+            // SAFETY: 以最小只读权限打开进程以读取可执行文件路径
+            let hproc = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if !hproc.is_null() {
+                let _proc_guard = HandleGuard(hproc);
+                let mut len = buf.len() as u32;
+                // SAFETY: hproc 有效，buf 容量通过 len 传入并接收实际字符数
+                let ok =
+                    unsafe { QueryFullProcessImageNameW(hproc, 0, buf.as_mut_ptr(), &mut len) };
+                if ok != 0 && (len as usize) <= buf.len() {
+                    let path = String::from_utf16_lossy(&buf[..len as usize]);
+                    if is_chatgpt_package_path(&path) {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        // SAFETY: 继续读取下一条进程记录
+        if unsafe { Process32NextW(snap, &mut entry) } == 0 {
+            break;
+        }
+    }
+    Some(false)
+}
+
+#[cfg(not(windows))]
+pub fn is_chatgpt_running() -> Option<bool> {
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_chatgpt_package_path;
+
+    #[test]
+    fn matches_windowsapps_package_path() {
+        assert!(is_chatgpt_package_path(
+            r"C:\Program Files\WindowsApps\OpenAI.Codex_1.2025.301.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe"
+        ));
+        assert!(is_chatgpt_package_path(
+            r"D:\WindowsApps\openai.codex_26.1007.2314.0_arm64__2p2nqsd0c76g0\app\codex.exe"
+        ));
+        assert!(!is_chatgpt_package_path(
+            r"C:\Users\demo\Downloads\chatgpt-installer.exe"
+        ));
+    }
+}

@@ -71,7 +71,7 @@ impl AppError {
             Self::new(
                 "0x80073CFD",
                 "系统禁止安装本地应用包（旁加载被禁用）",
-                "请以管理员身份重新运行本程序，程序会自动放行；或手动到「设置 → 系统 → 开发者选项」开启旁加载。",
+                "可能受企业组策略限制，请手动前往「设置 → 系统 → 开发者选项」检查，或联系系统管理员开启应用旁加载。",
             )
         } else if o.contains("0X800B0109") {
             Self::new(
@@ -131,7 +131,10 @@ impl AppError {
     /// 该错误是否暗示“换管理员身份重试可能成功”。
     /// 注意：已提权仍报此类错误时，应直接返回原始错误，避免提权死循环。
     pub fn is_elevation_error(&self) -> bool {
-        matches!(self.code.as_str(), "0x80073D28" | "0x80070005")
+        matches!(
+            self.code.as_str(),
+            "0x80073CFD" | "0x80073D28" | "0x80070005"
+        )
     }
 }
 
@@ -170,6 +173,7 @@ mod tests {
 
     #[test]
     fn elevation_errors() {
+        assert!(AppError::from_deploy_output("0x80073CFD").is_elevation_error());
         assert!(AppError::from_deploy_output("0x80073D28").is_elevation_error());
         assert!(AppError::from_deploy_output("0x80070005").is_elevation_error());
         assert!(!AppError::from_deploy_output("0x80073D02").is_elevation_error());

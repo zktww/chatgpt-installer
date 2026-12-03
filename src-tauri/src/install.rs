@@ -50,8 +50,12 @@ pub fn ensure_license(app: &AppHandle, dir: &Path) -> Result<PathBuf, AppError> 
     Ok(lic)
 }
 
-/// ChatGPT 是否正在运行（自动安装前检查，避免强制关掉用户正在用的窗口）。
+/// ChatGPT 是否正在运行（安装前检查，避免无提示强关用户正在使用的窗口）。
+/// 优先走原生 Win32 快照查询（约 1ms），失败时回退 PowerShell。
 pub fn chatgpt_running() -> Option<bool> {
+    if let Some(running) = crate::sys::is_chatgpt_running() {
+        return Some(running);
+    }
     crate::ps::text(
         r"@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*\WindowsApps\OpenAI.Codex_*' }).Count",
     )
@@ -59,6 +63,36 @@ pub fn chatgpt_running() -> Option<bool> {
     .parse::<u32>()
     .ok()
     .map(|count| count > 0)
+}
+
+/// 开启系统应用旁加载策略（需要管理员权限）：
+/// 写入 `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock\AllowAllTrustedApps = 1`；
+/// 若本机策略项 `HKLM\SOFTWARE\Policies\Microsoft\Windows\Appx\AllowAllTrustedApps` 显式设为 `0`，一并改为 `1`。
+#[cfg(windows)]
+pub fn enable_sideloading() -> Result<(), AppError> {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
+    let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
+    let (unlock_key, _) = hklm
+        .create_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock")
+        .map_err(|e| AppError::new("UNLOCK_FAILED", "无法打开旁加载注册表项", e.to_string()))?;
+    unlock_key
+        .set_value("AllowAllTrustedApps", &1u32)
+        .map_err(|e| AppError::new("UNLOCK_FAILED", "无法写入旁加载策略", e.to_string()))?;
+
+    if let Ok(policy_key) = hklm.open_subkey_with_flags(
+        "SOFTWARE\\Policies\\Microsoft\\Windows\\Appx",
+        KEY_READ | KEY_WRITE,
+    ) {
+        if policy_key.get_value::<u32, _>("AllowAllTrustedApps").ok() == Some(0) {
+            let _ = policy_key.set_value("AllowAllTrustedApps", &1u32);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn enable_sideloading() -> Result<(), AppError> {
+    Err(AppError::new("UNSUPPORTED_OS", "仅支持 Windows", ""))
 }
 
 /// 为当前用户注册应用包（一般不需要管理员权限）。

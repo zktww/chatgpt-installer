@@ -1,4 +1,4 @@
-//! 可选的定时自动更新（默认关闭，由用户在欢迎页选择）。
+//! 可选的定时自动更新（默认关闭，由用户在「设置」中选择）。
 //!
 //! - 开启时：把本程序复制到固定位置（`<数据目录>\bin\`），再用「任务计划程序」
 //!   为**当前用户**注册每日任务（普通权限、仅登录时运行、错过时间开机后补跑）；
@@ -124,7 +124,7 @@ fn task_xml(exe: &Path, user: Option<&str>) -> String {
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>每天检查 OpenAI 官方 ChatGPT 桌面版更新（ChatGPT 安装助手，可在程序欢迎页关闭）</Description>
+    <Description>每天检查 OpenAI 官方 ChatGPT 桌面版更新（ChatGPT 安装助手，可在程序右上角「设置」中关闭）</Description>
   </RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
