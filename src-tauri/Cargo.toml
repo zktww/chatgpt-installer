@@ -5,6 +5,8 @@ edition = "2021"
 rust-version = "1.90"
 description = "ChatGPT Windows 桌面版一键安装助手（开源、纯客户端）"
 license = "MIT"
+homepage = "https://github.com/zktww/chatgpt-installer"
+repository = "https://github.com/zktww/chatgpt-installer"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

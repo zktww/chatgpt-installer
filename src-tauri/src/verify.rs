@@ -68,13 +68,30 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
             ));
         }
 
-        // 1. 先读清单（纯本地、毫秒级）：格式不对就不必再启动 PowerShell
-        let (identity, version) = read_manifest_identity(msix_path)?;
-        if identity != EXPECTED_IDENTITY {
+        // 1. 先读清单（纯本地、毫秒级）：格式/身份/架构不对就不必再启动 PowerShell
+        let manifest = read_manifest(msix_path)?;
+        if manifest.name != EXPECTED_IDENTITY {
             return Err(AppError::new(
                 "BAD_IDENTITY",
-                format!("包身份异常（{}）", identity),
+                format!("包身份异常（{}）", manifest.name),
                 "安装包不是官方 ChatGPT 桌面版，已中止安装。",
+            ));
+        }
+        if !manifest.publisher.is_empty()
+            && !dn_has(&manifest.publisher, &format!("CN={EXPECTED_PUBLISHER_CN}"))
+        {
+            return Err(AppError::new(
+                "BAD_PUBLISHER",
+                "包清单发布者与官方不一致",
+                format!("清单发布者：{}。为安全起见已中止安装。", manifest.publisher),
+            ));
+        }
+        let host_arch = crate::sys::native_arch();
+        if !arch_matches_host(&manifest.arch, host_arch) {
+            return Err(AppError::new(
+                "BAD_ARCH",
+                format!("安装包架构与本机不匹配（包为 {}）", manifest.arch),
+                "请删除安装包后重新下载与本机 CPU 架构一致的版本。",
             ));
         }
 
@@ -131,8 +148,8 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
             signature: sig.status.trim().to_string(),
             publisher: EXPECTED_PUBLISHER_CN.to_string(),
             issuer: issuer_cn(&issuer),
-            identity,
-            version,
+            identity: manifest.name,
+            version: manifest.version,
             size,
         })
     }
@@ -148,8 +165,31 @@ fn issuer_cn(dn: &str) -> String {
         .to_string()
 }
 
-/// 从 MSIX（zip 格式）中读取 AppxManifest.xml 的 Identity Name / Version。
-pub(crate) fn read_manifest_identity(path: &Path) -> Result<(String, String), AppError> {
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct ManifestIdentity {
+    pub name: String,
+    pub version: String,
+    pub publisher: String,
+    pub arch: String,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn arch_matches_host(manifest_arch: &str, host_arch: &str) -> bool {
+    let a = manifest_arch.trim();
+    if a.is_empty() || a.eq_ignore_ascii_case("neutral") {
+        return true;
+    }
+    match host_arch {
+        "x86_64" | "x64" => a.eq_ignore_ascii_case("x64"),
+        "aarch64" | "arm64" => a.eq_ignore_ascii_case("arm64"),
+        _ => true,
+    }
+}
+
+/// 从 MSIX（zip 格式）中读取 AppxManifest.xml 的 Identity 元数据（上限 1 MB，防畸形压缩流）。
+pub(crate) fn read_manifest(path: &Path) -> Result<ManifestIdentity, AppError> {
     let file = std::fs::File::open(path)
         .map_err(|e| AppError::new("IO_ERROR", "无法打开安装包", e.to_string()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|_| {
@@ -159,7 +199,7 @@ pub(crate) fn read_manifest_identity(path: &Path) -> Result<(String, String), Ap
             "文件不是有效的 MSIX（zip）格式，请重新下载。",
         )
     })?;
-    let mut entry = zip.by_name("AppxManifest.xml").map_err(|_| {
+    let entry = zip.by_name("AppxManifest.xml").map_err(|_| {
         AppError::new(
             "BAD_PACKAGE",
             "安装包内缺少清单文件",
@@ -168,12 +208,26 @@ pub(crate) fn read_manifest_identity(path: &Path) -> Result<(String, String), Ap
     })?;
     let mut xml = String::new();
     entry
+        .take(MAX_MANIFEST_BYTES + 1)
         .read_to_string(&mut xml)
         .map_err(|_| AppError::new("BAD_PACKAGE", "清单文件读取失败", "请重新下载安装包。"))?;
+    if xml.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err(AppError::new(
+            "BAD_MANIFEST",
+            "清单文件体积异常",
+            "请删除后重新下载安装包。",
+        ));
+    }
     parse_identity(&xml)
 }
 
-fn parse_identity(xml: &str) -> Result<(String, String), AppError> {
+/// 从 MSIX（zip 格式）中读取 AppxManifest.xml 的 Identity Name / Version。
+pub(crate) fn read_manifest_identity(path: &Path) -> Result<(String, String), AppError> {
+    let m = read_manifest(path)?;
+    Ok((m.name, m.version))
+}
+
+fn parse_identity(xml: &str) -> Result<ManifestIdentity, AppError> {
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
     loop {
@@ -181,27 +235,31 @@ fn parse_identity(xml: &str) -> Result<(String, String), AppError> {
             Ok(Event::Empty(e)) | Ok(Event::Start(e)) if e.name().into_inner() == "Identity" => {
                 let mut name = String::new();
                 let mut version = String::new();
+                let mut publisher = String::new();
+                let mut arch = String::new();
                 for attr in e.attributes() {
                     let attr = attr.map_err(|_| {
                         AppError::new("BAD_MANIFEST", "清单解析失败", "请重新下载安装包。")
                     })?;
+                    let val = || {
+                        attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .map(|v| v.into_owned())
+                            .unwrap_or_default()
+                    };
                     match attr.key.into_inner() {
-                        "Name" => {
-                            name = attr
-                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                .map(|v| v.into_owned())
-                                .unwrap_or_default()
-                        }
-                        "Version" => {
-                            version = attr
-                                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-                                .map(|v| v.into_owned())
-                                .unwrap_or_default()
-                        }
+                        "Name" => name = val(),
+                        "Version" => version = val(),
+                        "Publisher" => publisher = val(),
+                        "ProcessorArchitecture" => arch = val(),
                         _ => {}
                     }
                 }
-                return Ok((name, version));
+                return Ok(ManifestIdentity {
+                    name,
+                    version,
+                    publisher,
+                    arch,
+                });
             }
             Ok(Event::Eof) => break,
             Err(_) => {
@@ -249,10 +307,16 @@ mod tests {
     }
 
     #[test]
-    fn parses_identity() {
-        let xml = r#"<?xml version="1.0"?><Package><Identity Name="OpenAI.Codex" Version="26.1.2.0" Publisher="CN=x"/></Package>"#;
-        let (n, v) = parse_identity(xml).unwrap();
-        assert_eq!(n, "OpenAI.Codex");
-        assert_eq!(v, "26.1.2.0");
+    fn parses_identity_and_arch() {
+        let xml = r#"<?xml version="1.0"?><Package><Identity Name="OpenAI.Codex" Version="26.1.2.0" Publisher="CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B" ProcessorArchitecture="x64"/></Package>"#;
+        let m = parse_identity(xml).unwrap();
+        assert_eq!(m.name, "OpenAI.Codex");
+        assert_eq!(m.version, "26.1.2.0");
+        assert_eq!(m.publisher, "CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B");
+        assert_eq!(m.arch, "x64");
+        assert!(arch_matches_host(&m.arch, "x86_64"));
+        assert!(!arch_matches_host(&m.arch, "aarch64"));
+        assert!(arch_matches_host("arm64", "aarch64"));
+        assert!(arch_matches_host("neutral", "aarch64"));
     }
 }

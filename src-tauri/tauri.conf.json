@@ -30,6 +30,8 @@
   "bundle": {
     "active": true,
     "category": "Utility",
+    "publisher": "zktww",
+    "homepage": "https://github.com/zktww/chatgpt-installer",
     "icon": [
       "icons/icon.ico",
       "icons/icon.png"

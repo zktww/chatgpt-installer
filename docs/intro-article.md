@@ -57,11 +57,11 @@ OpenAI 早就推出了 Windows 原生桌面版 ChatGPT（支持 `Alt + Space` �
 
 ### 5. 极速轻量，原生 Windows 11 Fluent 体验
 - **Fluent 2 原生质感界面**：向导界面基于 Fluent UI React v9 构建，后端采用 Rust + Tauri v2，单文件便携版仅约 5.9 MB，一屏紧凑呈现全部安装步骤。
-- **毫秒级环境响应**：管理员身份检测（`IsUserAnAdmin`）、CPU 原生架构（`IsWow64Process2`）、磁盘剩余空间（`GetDiskFreeSpaceExW`）全部直接调用 Win32 API，彻底告别连开多个 PowerShell 进程带来的 1～2 秒黑框/冷启动卡顿。
+- **毫秒级环境响应**：管理员身份检测（`IsUserAnAdmin`）、CPU 原生架构（`IsWow64Process2`）、磁盘剩余空间（`GetDiskFreeSpaceExW`）与运行进程检测全部直接调用 Win32 API，彻底告别连开多个 PowerShell 进程带来的 1～2 秒黑框/冷启动卡顿；若检测到 ChatGPT 正在运行，安装前会主动提醒先保存工作再覆盖更新。
 - **自适应浅色 / 深色模式**：自动跟随 Windows 系统主题切换，内置常见错误码中文排障提示与一键复制诊断日志功能。
 
-### 6. 可选的定时自动更新
-打开「设置」中的「自动更新」可选择 **关闭 / 有新版时提醒我 / 自动下载并安装**。开启后，Windows 计划任务每天以普通权限检查官方版本。自动安装时若 ChatGPT 正在运行，安装助手会弹窗提醒。
+### 6. 可选的定时自动更新与新版提醒
+打开「设置」中的「ChatGPT 自动更新」可选择 **关闭 / 有新版时提醒我 / 自动下载并安装**。开启后，Windows 计划任务每天以普通权限检查官方版本；自动安装时若 ChatGPT 正在运行，安装助手会安全中止静默覆盖并弹窗提醒。同时安装助手也支持启动时静默检查自身的 GitHub Release 新版本提醒（可在「设置 → 安装助手新版提醒」中随时关闭）。
 
 ---
 
@@ -93,7 +93,7 @@ curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/
 
 作为一款辅助安装工具，**可信与透明**是底线：
 - **100% 开源可审计**：全部 Rust 与前端源码公开在 GitHub，且所有 Release 安装包均由 [GitHub Actions](https://github.com/zktww/chatgpt-installer/blob/main/.github/workflows/build-windows.yml) 从公开源码自动编译产出，杜绝暗箱操作。
-- **零服务端、零遥测**：本工具没有任何后端服务器，不收集任何用户信息、无统计埋点、无日志上传，唯一的网络请求就是直连 OpenAI 官方 CDN。
+- **零服务端、零遥测**：本工具没有任何后端服务器，不收集任何用户信息、无统计埋点、无日志上传；网络请求仅用于直连 OpenAI 官方 CDN 与检查本项目 GitHub Release 新版本（可随时在设置中关闭）。
 
 如果你也受困于微软商店锁区、报错或 ChatGPT 桌面版更新滞后，欢迎试用！如果觉得这个小工具帮到了你，欢迎去 GitHub 点个 **Star ⭐** 支持一下（攒够社区 Star 后我们就能申请下开源基金会的免费代码签名证书，让大家彻底告别 SmartScreen 弹窗）：
 
