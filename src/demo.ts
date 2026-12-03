@@ -118,7 +118,9 @@ export function createDemoBackend(): InstallerBackend {
     check_self_update: async () => {
       await wait(180);
       const current = import.meta.env.PACKAGE_VERSION;
-      const demoLatest = new URLSearchParams(window.location.search).get('self_update') === '0' ? current : '1.5.0';
+      const [major = '1', minor = '0'] = current.split('.');
+      const nextMinor = `${major}.${Number(minor) + 1}.0`;
+      const demoLatest = new URLSearchParams(window.location.search).get('self_update') === '0' ? current : nextMinor;
       return {
         enabled: selfUpdateEnabled,
         current_version: current,
