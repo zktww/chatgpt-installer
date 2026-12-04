@@ -2,7 +2,7 @@
 
 直连 OpenAI 官方源，在 Windows 上一键**下载、验签、安装与更新**官方 ChatGPT 桌面客户端的开源小工具——**无需打开微软商店，告别区域限制与商店版本滞后**。
 
-[![Release](https://img.shields.io/github/v/release/zktww/chatgpt-installer?color=0f8f6e&label=release)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pr/482214.svg)](https://winget.zktww.cn/pr/482214) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.9MB%20单文件-0f8f6e)
+[![Release](https://img.shields.io/github/v/release/zktww/chatgpt-installer?color=0f8f6e&label=release&cacheSeconds=14400)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=14400)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pr/482214.svg)](https://winget.zktww.cn/pr/482214) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.8MB%20单文件-0f8f6e)
 
 ![应用截图](docs/screenshot-home.png)
 
@@ -14,7 +14,7 @@
 
 1. **微软商店区域限制与版本滞后**：Windows 默认处于中国区时无法在 Microsoft Store 直接获取；即便修改地区安装后，微软商店渠道的版本推送也常常**落后于 OpenAI 官方最新版本**，无法第一时间体验新功能。
 2. **微软商店本身环境问题多**：商店常出现 `0x80072EFD` 网络报错、一直卡在“正在开始下载”，而 Windows LTSC / 企业精简版系统甚至没有预装微软商店。
-3. **手动下载 `.msix` 安装门槛高、易中断**：官方安装包体积已超过 **1 GB**（2026-11 实测 x64 约 1.06 GB、ARM64 约 1.17 GB），浏览器直接下载一旦网络波动就得从头再来；下载后双击安装还常因缺少 `App Installer` 或系统未开启“开发人员旁加载策略”（`0x80073CFD`）而报错失败。
+3. **手动下载 `.msix` 安装门槛高、易中断**：官方安装包体积较大（约 **700 MB～1 GB+**，解压展开后约 1.6 GB），浏览器直接下载一旦网络波动就得从头再来；下载后双击安装还常因缺少 `App Installer` 或系统未开启“开发人员旁加载策略”（`0x80073CFD`）而报错失败。
 4. **第三方网盘搬运包真假难辨**：网上流传的各类“网盘离线包 / 绿色安装包”无法直观确认是否被二次打包篡改，存在账号与隐私安全隐患。
 
 ---

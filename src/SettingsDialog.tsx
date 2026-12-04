@@ -3,7 +3,7 @@ import {
   Input, MessageBar, MessageBarBody, Radio, RadioGroup, Spinner, Switch, Textarea,
 } from '@fluentui/react-components';
 import { Alert24Regular, ArrowClockwise24Regular, Delete24Regular, FolderOpen24Regular } from '@fluentui/react-icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { appError } from './backend';
 import type { AutoMode } from './backend';
 import type { Installer, InstallerState } from './installer';
@@ -47,6 +47,15 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
   const [removeData, setRemoveData] = useState(false);
   const [error, setError] = useState('');
   const [loadingAuto, setLoadingAuto] = useState(entry === 'settings' && state.autoUpdate === null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (page !== 'settings') return;
+    const frame = requestAnimationFrame(() => {
+      titleRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [page]);
 
   useEffect(() => {
     if (entry !== 'settings') return;
@@ -123,7 +132,7 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
 
   return (
     <DialogBody>
-      <DialogTitle>{titles[page]}</DialogTitle>
+      <DialogTitle data-screen-title tabIndex={-1} ref={titleRef}>{titles[page]}</DialogTitle>
       <DialogContent className="settings-content" key={page}>
         {page === 'settings' && (
           <div className="settings-list">

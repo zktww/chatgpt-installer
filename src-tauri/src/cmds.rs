@@ -458,34 +458,7 @@ fn record_install(app: &AppHandle, msix: &Path, version: &str) {
     );
 }
 
-fn confirm_chatgpt_shutdown(app: &AppHandle) -> Result<(), AppError> {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-
-    let confirmed = app.get_webview_window("main").is_some_and(|window| {
-        app.dialog()
-            .message("安装将关闭正在运行的 ChatGPT。请先保存工作，再继续安装。")
-            .title("ChatGPT 正在运行")
-            .parent(&window)
-            .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(
-                "关闭 ChatGPT 并安装".into(),
-                "取消".into(),
-            ))
-            .blocking_show()
-    });
-    if !confirmed {
-        return Err(AppError::new("INSTALL_CANCELLED", "已取消安装", ""));
-    }
-    Ok(())
-}
-
-fn register_package(app: &AppHandle, msix: &Path, interactive: bool) -> Result<(), AppError> {
-    let mut force_shutdown = interactive && chatgpt_running() == Some(true);
-    if force_shutdown {
-        emit_stage(app, 0, "等待确认关闭运行中的 ChatGPT…");
-        confirm_chatgpt_shutdown(app)?;
-    }
-
+fn register_package(app: &AppHandle, msix: &Path, force_shutdown: bool) -> Result<(), AppError> {
     emit_stage(app, 1, "正在为当前用户注册应用包…");
     let mut result = install_for_user(msix, force_shutdown);
 
@@ -508,23 +481,20 @@ fn register_package(app: &AppHandle, msix: &Path, interactive: bool) -> Result<(
         }
     }
 
-    // 进程可能在检测后启动（或放行旁加载后才走到占用检查），捕获 0x80073D02 二次确认
-    if matches!(&result, Err(e) if interactive && !force_shutdown && e.code == "0x80073D02") {
-        emit_stage(app, 0, "等待确认关闭运行中的 ChatGPT…");
-        confirm_chatgpt_shutdown(app)?;
-        force_shutdown = true;
-        emit_stage(app, 1, "正在为当前用户注册应用包…");
-        result = install_for_user(msix, force_shutdown);
+    // 进程可能在检测后启动，捕获 0x80073D02 交由前端弹出确认弹窗
+    if matches!(&result, Err(e) if !force_shutdown && e.code == "0x80073D02") {
+        return Err(AppError::chatgpt_running());
     }
 
     result
 }
 
 /// 安装主流程（后台线程执行）：
-/// 1. 强制安全校验（签名/发布者/包身份），任何入口都必须通过；
-/// 2. 已提权：当前用户注册 + 整机预置；
-/// 3. 未提权：先尝试免提权为当前用户安装，失败且疑似权限问题时才要求提权。
-pub(crate) fn install_flow(app: &AppHandle, interactive: bool) -> Result<(), AppError> {
+/// 1. 未确认关闭且检测到 ChatGPT 运行时，立即返回 `CHATGPT_RUNNING` 由前端应用内弹窗确认；
+/// 2. 强制安全校验（签名/发布者/包身份/架构），任何实际安装入口都必须通过；
+/// 3. 已提权：当前用户注册 + 整机预置；
+/// 4. 未提权：先尝试免提权为当前用户安装，失败且疑似权限问题时才要求提权。
+pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), AppError> {
     let msix = msix_path(app)?;
     if !msix.exists() {
         return Err(AppError::new(
@@ -533,6 +503,10 @@ pub(crate) fn install_flow(app: &AppHandle, interactive: bool) -> Result<(), App
             "请先完成下载步骤。",
         ));
     }
+    if !force_shutdown && chatgpt_running() == Some(true) {
+        return Err(AppError::chatgpt_running());
+    }
+
     let info = run_verify_package(&msix)?;
     push_log(
         app,
@@ -542,7 +516,7 @@ pub(crate) fn install_flow(app: &AppHandle, interactive: bool) -> Result<(), App
         ),
     );
 
-    let registered = register_package(app, &msix, interactive);
+    let registered = register_package(app, &msix, force_shutdown);
     if is_admin() {
         registered?;
         emit_stage(app, 2, "正在为所有用户预置…");
@@ -590,11 +564,13 @@ pub(crate) fn install_flow(app: &AppHandle, interactive: bool) -> Result<(), App
 }
 
 #[tauri::command]
-pub async fn install_package(app: AppHandle) -> Result<(), AppError> {
+pub async fn install_package(app: AppHandle, force_shutdown: Option<bool>) -> Result<(), AppError> {
     blocking(move || {
-        let result = install_flow(&app, true);
+        let result = install_flow(&app, force_shutdown.unwrap_or(false));
         match &result {
-            Err(e) if e.code == "INSTALL_CANCELLED" => push_log(&app, "[install] cancelled"),
+            Err(e) if e.code == "CHATGPT_RUNNING" => {
+                push_log(&app, "[install] ChatGPT is running, awaiting confirmation")
+            }
             Err(e) => push_log(&app, &format!("[install] failed: {} {}", e, e.hint)),
             Ok(()) => {}
         }
@@ -603,12 +579,15 @@ pub async fn install_package(app: AppHandle) -> Result<(), AppError> {
     .await
 }
 
-/// 提权重启。action: "install" | "uninstall" | "uninstall-data"。
+/// 提权重启。action: "install" | "install-force" | "uninstall" | "uninstall-data"。
 /// 会把当前用户的安装包目录与数据目录透传给提权后的进程，避免用户上下文切换导致找不到包。
 /// UAC 通过后当前进程立即退出，由新进程接管；UAC 被取消则返回 `UAC_CANCELLED`。
 #[tauri::command]
 pub async fn restart_elevated_cmd(app: AppHandle, action: String) -> Result<(), AppError> {
-    if !matches!(action.as_str(), "install" | "uninstall" | "uninstall-data") {
+    if !matches!(
+        action.as_str(),
+        "install" | "install-force" | "uninstall" | "uninstall-data"
+    ) {
         return Err(AppError::new("BAD_ACTION", "未知的续跑动作", action));
     }
     let dir = pkg_dir(&app)?;

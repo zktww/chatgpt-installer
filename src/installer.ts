@@ -13,7 +13,15 @@ type Screen =
   | { step: 'environment'; checks: EnvironmentCheck[] | null; error?: AppError }
   | { step: 'download' }
   | { step: 'verify'; checking: boolean }
-  | { step: 'install'; progress: InstallProgress; skippedProvision: boolean; elevation: Elevation; warnings: string[] }
+  | {
+      step: 'install';
+      progress: InstallProgress;
+      skippedProvision: boolean;
+      elevation: Elevation;
+      confirmClose: boolean;
+      forceShutdown: boolean;
+      warnings: string[];
+    }
   | { step: 'complete'; version: string | null; warnings: string[] }
   | { step: 'uninstall'; text: string; removeData: boolean; elevation: Elevation }
   | { step: 'uninstalled'; removeData: boolean; warnings: string[] }
@@ -119,7 +127,7 @@ export class Installer {
       this.backend.listen('download-error', (error) => this.failDownload(error)),
       this.backend.listen('install-progress', (progress) => {
         const { screen } = this.state;
-        if (screen.step !== 'install' || screen.elevation) return;
+        if (screen.step !== 'install' || screen.elevation || screen.confirmClose) return;
         this.patch({ screen: {
           ...screen, progress, skippedProvision: screen.skippedProvision || (progress.stage === 2 && progress.skipped),
         } });
@@ -166,7 +174,7 @@ export class Installer {
         },
       });
       void this.refreshDirectory();
-      if (resume === 'install') void this.install();
+      if (resume === 'install' || resume === 'install-force') void this.install(resume === 'install-force');
       else if (resume === 'uninstall' || resume === 'uninstall-data') void this.uninstall(resume === 'uninstall-data');
       if (this.autoRefreshPending) void this.refreshAfterAutoUpdate();
       else if (!app.auto_update_running) {
@@ -344,30 +352,54 @@ export class Installer {
     }
   }
 
-  async install() {
-    if (this.state.screen.step === 'install') return;
+  async install(forceShutdown = false) {
+    const current = this.state.screen;
+    if (current.step === 'install' && !current.confirmClose && !current.elevation) return;
     this.show({
-      step: 'install', progress: { stage: 0, text: '正在重新核验安装包…', skipped: false },
-      elevation: null, skippedProvision: false, warnings: [],
+      step: 'install',
+      progress: { stage: 0, text: '正在重新核验安装包…', skipped: false },
+      elevation: null,
+      confirmClose: false,
+      forceShutdown,
+      skippedProvision: false,
+      warnings: [],
     });
     try {
-      await this.backend.invoke('install_package');
+      await this.backend.invoke('install_package', { forceShutdown });
       const { screen, verified } = this.getSnapshot();
       if (screen.step === 'install') {
         this.show({ step: 'complete', warnings: screen.warnings, version: verified?.version ?? null });
       }
     } catch (error) {
       const problem = appError(error, 'INSTALL_FAILED');
-      const { screen, verified } = this.getSnapshot();
-      if (problem.code === 'INSTALL_CANCELLED' && screen.step === 'install') {
-        if (verified) this.show({ step: 'verify', checking: false });
-        else this.home();
+      const { screen } = this.getSnapshot();
+      if (problem.code === 'CHATGPT_RUNNING' && screen.step === 'install') {
+        this.patch({
+          screen: {
+            ...screen,
+            confirmClose: true,
+            progress: { stage: 0, text: '等待确认关闭运行中的 ChatGPT…', skipped: false },
+          },
+        });
       } else if (problem.code === 'NEED_ELEVATION' && screen.step === 'install') {
         this.patch({ screen: { ...screen, elevation: 'needed' } });
       } else {
-        this.fail(problem, 'install', () => this.install());
+        this.fail(problem, 'install', () => this.install(forceShutdown));
       }
     }
+  }
+
+  confirmCloseAndInstall() {
+    if (this.state.screen.step === 'install' && this.state.screen.confirmClose) {
+      void this.install(true);
+    }
+  }
+
+  cancelCloseConfirm() {
+    const { screen, verified } = this.state;
+    if (screen.step !== 'install' || !screen.confirmClose) return;
+    if (verified) this.show({ step: 'verify', checking: false });
+    else this.home();
   }
 
   async uninstall(removeData: boolean) {
@@ -399,8 +431,12 @@ export class Installer {
   async elevate() {
     const { screen } = this.state;
     if ((screen.step !== 'install' && screen.step !== 'uninstall') || screen.elevation !== 'needed') return;
-    const action: ResumeAction = screen.step === 'install' ? 'install' : screen.removeData ? 'uninstall-data' : 'uninstall';
-    const retry = screen.step === 'install' ? () => this.install() : () => this.uninstall(screen.removeData);
+    const action: ResumeAction = screen.step === 'install'
+      ? (screen.forceShutdown ? 'install-force' : 'install')
+      : screen.removeData ? 'uninstall-data' : 'uninstall';
+    const retry = screen.step === 'install'
+      ? () => this.install(screen.forceShutdown)
+      : () => this.uninstall(screen.removeData);
     this.patch({ screen: { ...screen, elevation: 'requesting' } });
     try {
       await this.backend.invoke('restart_elevated_cmd', { action });

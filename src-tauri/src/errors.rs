@@ -57,6 +57,14 @@ impl AppError {
         )
     }
 
+    pub fn chatgpt_running() -> Self {
+        Self::new(
+            "CHATGPT_RUNNING",
+            "ChatGPT 正在运行",
+            "继续安装将关闭正在运行的 ChatGPT，请先保存工作。",
+        )
+    }
+
     /// 把 PowerShell / 部署工具的原始输出映射到已知错误码。
     pub fn from_deploy_output(output: &str) -> Self {
         // 注意：先转大写再匹配，模式串必须也是大写（"0x" 会变成 "0X"）

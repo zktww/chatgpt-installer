@@ -10,7 +10,7 @@ export type AppInfo = {
   auto_update_running: boolean;
   check_self_update: boolean;
 };
-export type ResumeAction = 'install' | 'uninstall' | 'uninstall-data';
+export type ResumeAction = 'install' | 'install-force' | 'uninstall' | 'uninstall-data';
 export type AutoMode = 'off' | 'notify' | 'auto';
 export type AutoUpdateInfo = { mode: AutoMode; task_ok: boolean };
 export type RepoTarget = 'repo' | 'releases' | 'issues';
@@ -69,7 +69,7 @@ type Commands = {
   pause_download: [void];
   discard_package: [void];
   verify_package: [VerifiedPackage];
-  install_package: [void];
+  install_package: [void, { forceShutdown?: boolean }];
   restart_elevated_cmd: [void, { action: ResumeAction }];
   uninstall_package_cmd: [string[], { removeData: boolean }];
   get_auto_update: [AutoUpdateInfo];

@@ -30,8 +30,8 @@ pub const REPO_ISSUES_URL: &str = "https://github.com/zktww/chatgpt-installer/is
 
 /// 最低系统版本（Windows 10 2004）
 pub const MIN_BUILD_NUMBER: u32 = 19041;
-/// 下载目录所在盘的空间要求。2026-11 实测安装包 x64 约 1.06GB、ARM64 约 1.17GB，
-/// 安装时还要在系统盘展开；按包体积约 3.5 倍保守预留 4GB（包再变大时需同步调整）。
+/// 下载目录所在盘的空间要求。实测安装包压缩体积约 700MB~1.1GB、展开约 1.65GB，
+/// 安装时还要在系统盘暂存展开，保守预留 4GB。
 pub const REQUIRED_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 pub fn msix_url_for_arch(arch: &str) -> Option<&'static str> {

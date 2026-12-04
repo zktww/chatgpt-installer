@@ -1,7 +1,7 @@
 import type { AutoMode, CommandHandlers, InstallerBackend, InstallerEvents } from './backend';
 
-const PACKAGE_SIZE = 1_140_034_560;
-const LATEST_VERSION = '26.1007.2314.0';
+const PACKAGE_SIZE = 735_827_743;
+const LATEST_VERSION = '26.1123.13983.0';
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export function createDemoBackend(): InstallerBackend {
@@ -15,6 +15,7 @@ export function createDemoBackend(): InstallerBackend {
   let installedVersion: string | null = '1.2025.301.0';
   let autoMode: AutoMode = 'off';
   let selfUpdateEnabled = true;
+  let demoRunningOnce = new URLSearchParams(window.location.search).get('running') === '1';
 
   const handlers: CommandHandlers = {
     app_info: () => ({
@@ -92,7 +93,13 @@ export function createDemoBackend(): InstallerBackend {
         size: PACKAGE_SIZE,
       };
     },
-    install_package: async () => {
+    install_package: async ({ forceShutdown }) => {
+      if (demoRunningOnce) {
+        if (!forceShutdown) {
+          throw { code: 'CHATGPT_RUNNING', message: 'ChatGPT 正在运行', hint: '继续安装将关闭正在运行的 ChatGPT，请先保存工作。' };
+        }
+        demoRunningOnce = false;
+      }
       emit('install-progress', { stage: 1, text: '正在为当前用户注册应用包…', skipped: false });
       await wait(750);
       emit('install-progress', { stage: 2, text: '普通权限下跳过整机预置', skipped: true });

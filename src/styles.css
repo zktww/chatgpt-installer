@@ -19,6 +19,28 @@ h1, h2, h3, p, ul, ol {
   outline: none;
 }
 
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: #80968f4d;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #80968f80;
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+}
+
 :root {
   color-scheme: light dark;
   --workspace-bg: #f4f7f6;
@@ -160,7 +182,8 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p {
   justify-content: space-between;
   gap: 16px;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: var(--shell-bg);
   border-inline-end: 1px solid var(--surface-border);
   padding: 20px 14px 18px;
@@ -378,9 +401,9 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p {
 .workspace-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
 }
 
 .workspace-content, .footer-inner {
@@ -708,11 +731,36 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p {
 .skeleton-copy {
   display: grid;
   gap: 7px;
-  max-width: 55%;
+  width: 55%;
+}
+
+.skeleton-badge {
+  width: 44px;
+  border-radius: 999px;
 }
 
 .download-card, .install-card, .error-card {
   padding: 18px 20px;
+}
+
+.download-footnote {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 4px;
+  color: var(--quiet);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.download-footnote svg {
+  flex: 0 0 auto;
+  color: var(--brand-ink);
+}
+
+.installer .fui-MessageBar,
+.settings-surface .fui-MessageBar {
+  border-radius: 10px;
 }
 
 .file-heading, .file-directory, .progress-heading, .download-stats, .complete-package, .activity-card {
@@ -835,7 +883,6 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p {
   justify-content: space-between;
   min-height: 56px;
   padding-block: 9px;
-  padding-inline-end: calc(clamp(18px, 3vw, 34px) + 6px);
 }
 
 .footer-status {
@@ -853,13 +900,32 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p {
   white-space: nowrap;
 }
 
-.settings-surface {
+.settings-surface.fui-DialogSurface,
+.confirm-surface.fui-DialogSurface {
   max-height: calc(100dvh - 24px);
+  border-radius: 12px;
+}
+
+.confirm-surface.fui-DialogSurface {
+  max-width: 460px;
+}
+
+.confirm-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.confirm-content p {
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.65;
 }
 
 .settings-content {
   display: grid;
   gap: 13px;
+  overflow-x: hidden;
 }
 
 .settings-list .setting-row {
@@ -880,7 +946,15 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p {
 }
 
 .setting-inline-actions .fui-Switch {
-  margin: -6px -8px -6px 0;
+  margin-block: -6px;
+}
+
+.setting-inline-actions .fui-Switch__indicator {
+  margin-inline-end: 0;
+}
+
+.setting-inline-actions .fui-Switch__input {
+  width: 100%;
 }
 
 .settings-custom-footer {

@@ -1,12 +1,12 @@
 import {
-  Badge, Button, createDarkTheme, createLightTheme, FluentProvider, MessageBar, MessageBarActions, MessageBarBody,
-  useRestoreFocusTarget,
+  Badge, Button, createDarkTheme, createLightTheme, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface,
+  DialogTitle, FluentProvider, MessageBar, MessageBarActions, MessageBarBody, useRestoreFocusTarget,
 } from '@fluentui/react-components';
 import type { BrandVariants } from '@fluentui/react-components';
 import {
   ArrowClockwise20Regular, ArrowLeft20Regular, ArrowRight20Regular, Checkmark16Regular, Copy20Regular,
   Dismiss16Regular, LockClosed20Regular, Open20Regular, Pause20Regular, Play20Regular, Settings20Regular,
-  Warning16Regular,
+  Warning16Regular, Warning24Regular,
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
@@ -162,7 +162,9 @@ function Footer({ state, installer, copyLog }: {
       break;
     case 'install':
     case 'uninstall':
-      status = screen.elevation ? '需要 Windows 管理员权限' : '请保持此窗口打开';
+      status = screen.elevation ? '需要 Windows 管理员权限'
+        : (screen.step === 'install' && screen.confirmClose) ? '请确认是否关闭正在运行的 ChatGPT'
+        : '请保持此窗口打开';
       if (screen.elevation === 'needed') {
         actions = <>
           <Button onClick={() => installer.cancelElevation()}>取消</Button>
@@ -303,6 +305,35 @@ export function App({ installer }: { installer: Installer }) {
       </div>
       <SettingsDialog open={dialog.open} entry={dialog.entry} installer={installer} state={state}
         log={log} onClose={() => setDialog((current) => ({ ...current, open: false }))} />
+      <ConfirmCloseDialog open={state.screen.step === 'install' && state.screen.confirmClose} installer={installer} />
     </FluentProvider>
+  );
+}
+
+function ConfirmCloseDialog({ open, installer }: { open: boolean; installer: Installer }) {
+  return (
+    <Dialog open={open} modalType="alert" onOpenChange={(_, data) => {
+      if (!data.open) installer.cancelCloseConfirm();
+    }}>
+      <DialogSurface className="confirm-surface">
+        <DialogBody>
+          <DialogTitle>
+            <span className="confirm-title-row">
+              <span className="item-icon" data-tone="warning" aria-hidden="true">
+                <Warning24Regular />
+              </span>
+              <span>ChatGPT 正在运行</span>
+            </span>
+          </DialogTitle>
+          <DialogContent className="confirm-content">
+            <p>继续安装将自动关闭正在运行的 ChatGPT 客户端。请先确认未完成的对话或工作已妥善保存。</p>
+          </DialogContent>
+          <DialogActions>
+            <Button appearance="secondary" onClick={() => installer.cancelCloseConfirm()}>取消</Button>
+            <Button appearance="primary" onClick={() => installer.confirmCloseAndInstall()}>关闭并安装</Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
   );
 }

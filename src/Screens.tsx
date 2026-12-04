@@ -4,7 +4,7 @@ import {
 import {
   ArrowCircleUp24Regular, ArrowClockwise20Regular, ArrowDownload24Regular, ArrowSync24Regular, Box24Regular, CheckmarkCircle20Regular,
   CheckmarkCircle24Regular, ClipboardTaskListLtr24Regular, CloudArrowDown24Regular, Desktop20Regular,
-  DesktopArrowDown24Regular, ErrorCircle24Regular, Info24Regular, LockClosed24Regular, ShieldCheckmark24Regular,
+  DesktopArrowDown24Regular, ErrorCircle24Regular, Info16Regular, Info24Regular, LockClosed24Regular, ShieldCheckmark24Regular,
   Warning20Regular, Warning24Regular,
 } from '@fluentui/react-icons';
 import type { ReactNode } from 'react';
@@ -139,17 +139,20 @@ const statusDetails = {
   ok: { icon: CheckmarkCircle20Regular, color: 'success', text: '通过' },
   warn: { icon: Warning20Regular, color: 'warning', text: '注意' },
   fail: { icon: ErrorCircle24Regular, color: 'danger', text: '未通过' },
+  checking: { icon: null, color: 'brand', text: '校验中' },
   pending: { icon: Info24Regular, color: 'subtle', text: '待验证' },
 } as const;
 
-function CheckList({ items }: { items: (Omit<EnvironmentCheck, 'status'> & { status: CheckStatus | 'pending' })[] }) {
+function CheckList({ items }: { items: (Omit<EnvironmentCheck, 'status'> & { status: CheckStatus | 'checking' | 'pending' })[] }) {
   return (
     <ul className="surface check-list">
       {items.map(({ id, title, detail, status }) => {
         const { icon: Icon, color, text } = statusDetails[status];
         return (
           <li className="check-row" key={id}>
-            <span className="item-icon" data-tone={color}><Icon aria-hidden="true" /></span>
+            <span className="item-icon" data-tone={color}>
+              {Icon ? <Icon aria-hidden="true" /> : <Spinner size="extra-tiny" />}
+            </span>
             <div className="check-copy"><strong>{title}</strong><p>{detail}</p></div>
             <Badge appearance="tint" color={color === 'subtle' ? 'informative' : color}>{text}</Badge>
           </li>
@@ -170,9 +173,9 @@ function EnvironmentScreen({ screen }: { screen: Extract<InstallerState['screen'
         <Skeleton className="surface check-list" aria-label="正在检测系统环境">
           {['os', 'arch', 'disk', 'net', 'admin'].map((key) => (
             <div className="check-row" key={key}>
-              <SkeletonItem shape="square" size={40} />
+              <SkeletonItem shape="square" size={36} />
               <div className="check-copy skeleton-copy"><SkeletonItem size={16} /><SkeletonItem size={12} /></div>
-              <SkeletonItem shape="square" size={20} />
+              <SkeletonItem shape="rectangle" size={20} className="skeleton-badge" />
             </div>
           ))}
         </Skeleton>
@@ -216,14 +219,17 @@ function DownloadScreen({ state, editDirectory }: { state: InstallerState; editD
           <Button {...restoreFocus} size="small" appearance="subtle" disabled={!paused} onClick={editDirectory}>更改目录</Button>
         </div>
       </div>
-      <MessageBar intent="info"><MessageBarBody>暂停或关闭安装助手后，下次可从断点继续。已有分片留在原目录。</MessageBarBody></MessageBar>
+      <p className="download-footnote">
+        <Info16Regular aria-hidden="true" />
+        <span>暂停或关闭窗口后会自动保留下载进度，下次打开可继续下载。</span>
+      </p>
     </>
   );
 }
 
-function VerifyScreen({ state }: { state: InstallerState }) {
+function VerifyScreen({ state, checking }: { state: InstallerState; checking: boolean }) {
   const info = state.verified;
-  const status = info ? 'ok' : 'pending';
+  const status = info ? 'ok' : checking ? 'checking' : 'pending';
   return (
     <>
       <Heading icon={<ShieldCheckmark24Regular />} title="安全校验"
@@ -239,7 +245,8 @@ function VerifyScreen({ state }: { state: InstallerState }) {
 }
 
 function InstallScreen({ screen }: { screen: Extract<InstallerState['screen'], { step: 'install' }> }) {
-  const { progress, elevation, skippedProvision } = screen;
+  const { progress, elevation, confirmClose, skippedProvision } = screen;
+  const waitingUser = !!elevation || confirmClose;
   return (
     <>
       <Heading icon={<DesktopArrowDown24Regular />} title="安装 ChatGPT"
@@ -252,8 +259,11 @@ function InstallScreen({ screen }: { screen: Extract<InstallerState['screen'], {
         </MessageBar>
       )}
       <div className="surface install-card">
-        <div className="progress-heading" role="status"><strong>{elevation ? '等待管理员权限' : progress.text}</strong></div>
-        <ProgressBar thickness="large" shape="rounded" value={progress.stage ? progress.stage / stages.length : undefined}
+        <div className="progress-heading" role="status">
+          <strong>{elevation ? '等待管理员权限' : confirmClose ? '等待确认关闭 ChatGPT' : progress.text}</strong>
+        </div>
+        <ProgressBar thickness="large" shape="rounded"
+          value={progress.stage ? progress.stage / stages.length : waitingUser ? 0 : undefined}
           aria-label="安装进度" />
         <ol className="install-stages">
           {stages.map((label, index) => {
@@ -304,7 +314,7 @@ export function ScreenContent({ state, installer, editDirectory }: {
     case 'welcome': return <WelcomeScreen state={state} installer={installer} />;
     case 'environment': return <EnvironmentScreen screen={screen} />;
     case 'download': return <DownloadScreen state={state} editDirectory={editDirectory} />;
-    case 'verify': return <VerifyScreen state={state} />;
+    case 'verify': return <VerifyScreen state={state} checking={screen.checking} />;
     case 'install': return <InstallScreen screen={screen} />;
     case 'complete': return <ResultScreen version={screen.version} warnings={screen.warnings} />;
     case 'uninstalled': return <ResultScreen removed removeData={screen.removeData} warnings={screen.warnings} />;
