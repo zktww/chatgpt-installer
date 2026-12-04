@@ -1,6 +1,12 @@
 (() => {
   let toastTimer = null;
 
+  function track(eventName, params) {
+    if (typeof window.gtag === 'function') {
+      window.gtag('event', eventName, params);
+    }
+  }
+
   function showToast(message) {
     let el = document.getElementById('site-toast');
     if (!el) {
@@ -44,6 +50,22 @@
   }
 
   document.addEventListener('click', async (event) => {
+    const dlLink = event.target.closest('a[href]');
+    if (dlLink) {
+      const href = dlLink.getAttribute('href') || '';
+      if (href.endsWith('.exe')) {
+        track('download_installer', {
+          file_name: 'chatgpt-installer.exe',
+          page_path: window.location.pathname,
+        });
+      } else if (href.includes('github.com/zktww/chatgpt-installer')) {
+        track('click_github', {
+          link_url: href,
+          page_path: window.location.pathname,
+        });
+      }
+    }
+
     const trigger = event.target.closest('[data-copy]');
     if (!trigger) return;
     event.preventDefault();
@@ -52,6 +74,19 @@
     const toastMsg = trigger.getAttribute('data-toast') || 'Copied';
     const doneLabel = trigger.getAttribute('data-done');
     const originalText = trigger.dataset.origLabel || trigger.textContent;
+
+    const actionType = value.startsWith('winget ')
+      ? 'winget'
+      : value.startsWith('curl.exe ')
+        ? 'powershell'
+        : value.endsWith('.exe')
+          ? 'exe_direct_url'
+          : 'site_url';
+
+    track('copy_action', {
+      action_type: actionType,
+      page_path: window.location.pathname,
+    });
 
     try {
       await copyText(value);
