@@ -1,7 +1,9 @@
 name: Build Windows
 
-# - check：推送到 main / PR 时做静态检查与单元测试（windows-latest，几分钟内完成）
-# - build：只在打 tag（如 v1.2.0）或手动触发时构建安装包；打 tag 自动创建 Release
+# - check：推送到 main / PR 时做静态检查与单元测试（只读权限）
+# - build-windows：仅在打 tag（如 v1.5.1）或手动触发时编译打包（只读权限，不接触签名密钥与发布权限）
+# - sign-and-attest：对构建产物执行可选 SignPath 签名、Authenticode 验签与 GitHub 构建溯源证明（无仓库写权限）
+# - release：仅在打 tag 时于独立干净环境中用内置 gh CLI 创建 GitHub Release（唯一拥有 contents: write 的任务）
 on:
   push:
     branches: [main]
@@ -9,15 +11,22 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
           cache: npm
@@ -28,12 +37,13 @@ jobs:
           npm run build
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: clippy, rustfmt
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
 
@@ -54,13 +64,17 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     permissions:
-      contents: write
+      contents: read
+    outputs:
+      unsigned-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24'
           cache: npm
@@ -69,10 +83,12 @@ jobs:
         run: npm ci
 
       - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
 
@@ -80,8 +96,10 @@ jobs:
       - name: Check version matches tag
         if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          $tag = '${{ github.ref_name }}'.TrimStart('v')
+          $tag = $env:REF_NAME.TrimStart('v')
           $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           $npm = (Get-Content package.json -Raw | ConvertFrom-Json).version
@@ -94,71 +112,187 @@ jobs:
       - name: Build Tauri app
         run: npm run tauri -- build -- --locked
 
-      # 统一安装包文件名：产品名含中文，Tauri 生成的文件名会变成「ChatGPT._x.y.z_x64-setup.exe」，
-      # 不便于 winget 等渠道引用固定格式的下载地址
-      - name: Normalize installer file name
+      # 统一安装包文件名并汇总到独立 dist-release 目录：
+      # 产品名含中文时 Tauri 生成的文件名为「ChatGPT._x.y.z_x64-setup.exe」，统一改名便于 winget 等渠道固定引用
+      - name: Stage release binaries
         shell: pwsh
         run: |
           $ver = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          $dir = 'src-tauri/target/release/bundle/nsis'
-          $src = Get-ChildItem $dir -Filter '*-setup.exe' | Select-Object -First 1
-          $dst = "chatgpt-installer_${ver}_x64-setup.exe"
-          if ($src.Name -ne $dst) { Move-Item $src.FullName (Join-Path $dir $dst) -Force }
-          Get-ChildItem $dir
+          $portable = 'src-tauri/target/release/chatgpt-installer.exe'
+          $nsisDir = 'src-tauri/target/release/bundle/nsis'
+          $setupSrc = Get-ChildItem -Path $nsisDir -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not (Test-Path $portable) -or $null -eq $setupSrc) {
+            Write-Error "构建产物缺失：portable=$(Test-Path $portable), setup=$($null -ne $setupSrc)"
+            exit 1
+          }
 
-      - name: Upload build artifacts
+          New-Item -ItemType Directory -Path 'dist-release' -Force | Out-Null
+          Copy-Item -Path $portable -Destination 'dist-release/chatgpt-installer.exe' -Force
+          Copy-Item -Path $setupSrc.FullName -Destination "dist-release/chatgpt-installer_${ver}_x64-setup.exe" -Force
+          Get-ChildItem -Path 'dist-release'
+
+      - name: Upload unsigned build artifacts
         id: upload-unsigned
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: chatgpt-installer-windows
-          path: |
-            src-tauri/target/release/chatgpt-installer.exe
-            src-tauri/target/release/bundle/nsis/*.exe
+          name: chatgpt-installer-windows-unsigned
+          path: dist-release/*.exe
+          if-no-files-found: error
+          retention-days: 5
 
-      # 检测是否已配置 SignPath 密钥与组织 ID（审核通过并在仓库配置 Secret/Variable 后自动生效）
-      - name: Check SignPath configuration
-        id: signpath-cfg
+  sign-and-attest:
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - name: Download unsigned build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chatgpt-installer-windows-unsigned
+          path: dist-release
+
+      # 规则：
+      # 1. SIGNPATH_API_TOKEN 与 SIGNPATH_ORG_ID 只配其一时直接报错，避免因漏配静默回退为无签名包
+      # 2. 若仓库变量 REQUIRE_CODE_SIGNING=true（拿到证书后开启），缺少 SignPath 配置时直接报错停止
+      # 3. 只要启用了 SignPath 或开启了 REQUIRE_CODE_SIGNING=true，后续必须通过 Get-AuthenticodeSignature 强校验
+      - name: Check signing configuration
+        id: signing-cfg
         shell: pwsh
         env:
           SP_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
           SP_ORG: ${{ vars.SIGNPATH_ORG_ID }}
+          REQUIRE_SIGNING: ${{ vars.REQUIRE_CODE_SIGNING }}
         run: |
-          if (-not [string]::IsNullOrWhiteSpace($env:SP_TOKEN) -and -not [string]::IsNullOrWhiteSpace($env:SP_ORG)) {
-            "enabled=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          } else {
-            "enabled=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          $hasToken = -not [string]::IsNullOrWhiteSpace($env:SP_TOKEN)
+          $hasOrg = -not [string]::IsNullOrWhiteSpace($env:SP_ORG)
+          $forceRequire = ($env:REQUIRE_SIGNING -eq 'true')
+
+          if ($hasToken -xor $hasOrg) {
+            Write-Error "SignPath 配置不完整：SIGNPATH_API_TOKEN 与 SIGNPATH_ORG_ID 必须同时配置。"
+            exit 1
           }
 
+          $spEnabled = ($hasToken -and $hasOrg)
+          if ($forceRequire -and -not $spEnabled) {
+            Write-Error "已开启 REQUIRE_CODE_SIGNING=true，但未配置 SignPath 签名凭据，停止发布流程。"
+            exit 1
+          }
+
+          $requireSig = ($spEnabled -or $forceRequire)
+          "signpath_enabled=$($spEnabled.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "require_signature=$($requireSig.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
       - name: Submit signing request to SignPath
-        if: steps.signpath-cfg.outputs.enabled == 'true'
-        uses: signpath/github-action-submit-signing-request@v3
+        if: steps.signing-cfg.outputs.signpath_enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORG_ID }}
           project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'chatgpt-installer' }}
           signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
-          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          github-artifact-id: ${{ needs.build-windows.outputs.unsigned-artifact-id }}
           wait-for-completion: true
           output-artifact-directory: signed-artifacts
 
       - name: Replace binaries with signed artifacts
-        if: steps.signpath-cfg.outputs.enabled == 'true'
+        if: steps.signing-cfg.outputs.signpath_enabled == 'true'
         shell: pwsh
         run: |
-          if (Test-Path "signed-artifacts/src-tauri/target/release/chatgpt-installer.exe") {
-            Copy-Item "signed-artifacts/src-tauri/target/release/chatgpt-installer.exe" "src-tauri/target/release/chatgpt-installer.exe" -Force
-          } elseif (Test-Path "signed-artifacts/chatgpt-installer.exe") {
-            Copy-Item "signed-artifacts/chatgpt-installer.exe" "src-tauri/target/release/chatgpt-installer.exe" -Force
+          $unsignedFiles = @(Get-ChildItem -Path 'dist-release' -Filter '*.exe' -File)
+          if ($unsignedFiles.Count -ne 2) {
+            Write-Error "预期 2 个待签名 EXE，实际找到 $($unsignedFiles.Count) 个。"
+            exit 1
           }
-          Get-ChildItem -Path "signed-artifacts" -Filter "*-setup.exe" -Recurse | ForEach-Object {
-            Copy-Item $_.FullName "src-tauri/target/release/bundle/nsis/$($_.Name)" -Force
+          foreach ($exe in $unsignedFiles) {
+            $matchedFiles = @(Get-ChildItem -Path 'signed-artifacts' -Filter $exe.Name -File -Recurse)
+            if ($matchedFiles.Count -ne 1) {
+              Write-Error "SignPath 返回产物中未能唯一匹配 $($exe.Name)（匹配数：$($matchedFiles.Count)），拒绝继续发布。"
+              exit 1
+            }
+            Copy-Item -Path $matchedFiles[0].FullName -Destination $exe.FullName -Force
           }
 
-      - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v3
+      - name: Verify Authenticode signatures and record checksums
+        shell: pwsh
+        env:
+          REQUIRE_SIGNATURE: ${{ steps.signing-cfg.outputs.require_signature }}
+        run: |
+          $exes = @(Get-ChildItem -Path 'dist-release' -Filter '*.exe' -File | Sort-Object Name)
+          if ($exes.Count -ne 2) {
+            Write-Error "预期 dist-release 下有 2 个 EXE 产物，实际为 $($exes.Count) 个。"
+            exit 1
+          }
+
+          $requireSig = ($env:REQUIRE_SIGNATURE -eq 'true')
+          "### Windows 发布产物校验摘要`n" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "| 文件名 | SHA-256 | Authenticode 状态 | 签名者 |" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "| :--- | :--- | :--- | :--- |" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+
+          foreach ($exe in $exes) {
+            $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLower()
+            $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
+            $subj = if ($null -ne $sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '—' }
+            "| ``$($exe.Name)`` | ``$hash`` | ``$($sig.Status)`` | $subj |" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            Write-Host "$($exe.Name): sha256=$hash status=$($sig.Status) subject=$subj"
+
+            if ($requireSig -and ($sig.Status -ne 'Valid' -or $null -eq $sig.SignerCertificate)) {
+              Write-Error "Authenticode 验签未通过：$($exe.Name) 状态为 $($sig.Status) ($($sig.StatusMessage))，已阻断发布。"
+              exit 1
+            }
+          }
+
+          if (-not $requireSig) {
+            Write-Host "::notice::当前未配置 SignPath 且未开启 REQUIRE_CODE_SIGNING=true，允许继续生成无内嵌 Authenticode 签名的产物（将附带 GitHub 构建溯源证明）。"
+          }
+
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          generate_release_notes: true
-          files: |
-            src-tauri/target/release/chatgpt-installer.exe
-            src-tauri/target/release/bundle/nsis/*.exe
+          name: chatgpt-installer-windows
+          path: dist-release/*.exe
+          if-no-files-found: error
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: 'dist-release/*.exe'
+
+  release:
+    needs: sign-and-attest
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chatgpt-installer-windows
+          path: dist-release
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(dist-release/*.exe)
+          if [ "${#files[@]}" -ne 2 ]; then
+            echo "Expected exactly 2 .exe release assets, found ${#files[@]}" >&2
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber --repo "$GH_REPO"
+          else
+            gh release create "$RELEASE_TAG" "${files[@]}" \
+              --title "$RELEASE_TAG" \
+              --generate-notes \
+              --verify-tag \
+              --repo "$GH_REPO"
+          fi
