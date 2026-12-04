@@ -31,4 +31,4 @@ Allow: /
 User-agent: Applebot-Extended
 Allow: /
 
-Sitemap: https://installer.zktww.cn/sitemap.xml
+Sitemap: https://installer.zktww.cn/sitemap.txt

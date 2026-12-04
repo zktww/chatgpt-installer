@@ -16,7 +16,7 @@
       ]
     },
     {
-      "source": "/llms.txt",
+      "source": "/(llms|sitemap)\\.txt",
       "headers": [
         { "key": "Content-Type", "value": "text/plain; charset=utf-8" }
       ]
