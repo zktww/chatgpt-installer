@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChatGPT Desktop Installer for Windows — Install &amp; Update Official ChatGPT Without Microsoft Store</title>
+  <meta name="description" content="Free, open-source Windows utility to download, verify (4-step Authenticode &amp; manifest check), install, and update the official ChatGPT desktop MSIX directly from OpenAI's CDN — no Microsoft Store required. Supports resumable downloads, Windows LTSC, ARM64, and automatic 0x80073CFD sideloading fix.">
+  <meta name="keywords" content="ChatGPT Windows installer, install ChatGPT without Microsoft Store, ChatGPT MSIX download, ChatGPT Windows LTSC, 0x80073CFD fix, 0x80072EFD Microsoft Store, official ChatGPT desktop app Windows, OpenAI Windows app updater">
+  <meta name="theme-color" content="#0f8f6e">
+  <link rel="canonical" href="https://installer.zktww.cn/en/">
+  <link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/">
+  <link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/">
+  <link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/">
+
+  <link rel="icon" href="/assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="/assets/icon-64.png" sizes="64x64">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ChatGPT Desktop Installer">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="zh_CN">
+  <meta property="og:url" content="https://installer.zktww.cn/en/">
+  <meta property="og:title" content="ChatGPT Desktop Installer — Official ChatGPT on Windows Without Microsoft Store">
+  <meta property="og:description" content="Direct download from OpenAI's CDN with 4-layer local signature verification, resumable 700MB+ MSIX transfers, Windows LTSC &amp; ARM64 support. MIT open-source, 5.8 MB portable .exe.">
+  <meta property="og:image" content="https://installer.zktww.cn/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ChatGPT Desktop Installer — Official ChatGPT on Windows Without Microsoft Store">
+  <meta name="twitter:description" content="Direct OpenAI CDN download · 4-step Authenticode verification · Resumable MSIX · Windows 10/11 &amp; LTSC">
+  <meta name="twitter:image" content="https://installer.zktww.cn/assets/og-card.png">
+
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "ChatGPT Desktop Installer",
+        "alternateName": "ChatGPT 桌面版安装助手",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Windows 10 (19041+), Windows 11",
+        "softwareVersion": "1.5.0",
+        "fileSize": "5.8 MB",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://installer.zktww.cn/en/",
+        "downloadUrl": "https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe",
+        "releaseNotes": "https://github.com/zktww/chatgpt-installer/releases/latest",
+        "screenshot": "https://installer.zktww.cn/assets/screenshot-home.png",
+        "image": "https://installer.zktww.cn/assets/icon.png",
+        "description": "Open-source Windows utility that downloads the official ChatGPT desktop MSIX directly from OpenAI's CDN, verifies Authenticode signatures locally, and installs or updates it without Microsoft Store.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "zktww",
+          "url": "https://github.com/zktww"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is this an official OpenAI tool? Is it safe?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No — it is an independent, MIT-licensed open-source utility with zero backend servers, zero telemetry, and no proxy relays. It fetches the untouched MSIX directly from OpenAI's official CDN (persistent.oaistatic.com) and enforces a 4-step local Authenticode and manifest check before installing."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it work on Windows LTSC or systems without Microsoft Store?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. It does not require Microsoft Store or App Installer, and works on Windows 10 (build 19041+), Windows 11, and Windows Enterprise LTSC."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does it fix MSIX errors 0x80073CFD and 0x80073D02?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Error 0x80073CFD means app sideloading is disabled by policy; the installer requests a one-time UAC elevation to enable trusted app sideloading and resumes automatically. Error 0x80073D02 means ChatGPT is currently running; the installer prompts you cleanly to close and update in place."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Will updating erase my ChatGPT sign-in session or local chat history?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Updates use native Windows Add-AppxPackage in-place upgrade semantics, preserving your login session, settings, and local data."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Why does Windows SmartScreen appear on first launch?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Because this free personal open-source project does not yet carry a commercial EV code-signing certificate. You can click More info -> Run anyway, unblock the file in Properties, or run the one-line PowerShell launcher which avoids browser Mark-of-the-Web prompts."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap">
+      <a class="logo" href="/en/">
+        <img src="/assets/icon-64.png" width="30" height="30" alt="ChatGPT Desktop Installer Icon">
+        <span>ChatGPT Installer<small>Unofficial Open-Source Utility</small></span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#why">Why This Tool</a>
+        <a href="#features">Features</a>
+        <a href="#steps">How It Works</a>
+        <a href="#security">Security</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div class="nav-cta">
+        <a class="lang-switch" href="/" hreflang="zh-CN" lang="zh-CN" title="切换至简体中文">中文</a>
+        <a class="btn btn-ghost pc-only" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+          GitHub
+        </a>
+        <a class="btn btn-primary pc-only" href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">Download</a>
+        <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/en/" data-done="Copied" data-toast="Copied installer.zktww.cn — open on your Windows PC to download">Copy Link</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div>
+          <a class="pill" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">
+            <b>v1.5.0</b>
+            <span>Self-update notifications &amp; safe in-use upgrade prompt</span>
+          </a>
+          <h1>Install Official <em>ChatGPT</em><br>Without Microsoft Store</h1>
+          <p class="lead">Fetch the untouched ChatGPT Windows desktop MSIX directly from OpenAI's official CDN and verify its cryptographic signature locally before installation. Resumable downloads, LTSC &amp; ARM64 support, in a single 5.8 MB portable executable.</p>
+
+          <div class="cta-row">
+            <a class="btn btn-primary pc-only" href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16h12"/></svg>
+              Download Portable .exe <small>5.8 MB</small>
+            </a>
+            <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/en/" data-done="Copied — Open on Your PC" data-toast="Copied installer.zktww.cn/en/ — open on your Windows PC to download">
+              Copy Download Link for PC
+            </button>
+            <a class="btn btn-ghost" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+              View Source on GitHub
+            </a>
+          </div>
+
+          <p class="alt-dl pc-only">
+            Prefer Start Menu shortcuts? Grab the <a href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">NSIS Setup Wizard (2.1 MB)</a> or use the <a href="#cli">PowerShell one-liner</a>.
+          </p>
+          <p class="alt-dl h5-only">
+            Viewing on mobile (requires Windows 10/11). You can also <button type="button" data-copy="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe" data-done="Copied .exe URL" data-toast="Copied direct .exe download URL">copy the direct .exe URL</button>.
+          </p>
+
+          <div class="meta">
+            <span><i></i>Windows 10 (19041+) / 11</span>
+            <span><i></i>x64 &amp; Native ARM64</span>
+            <span><i></i>MIT Licensed</span>
+            <span><i></i>Zero Ads · Zero Telemetry</span>
+          </div>
+        </div>
+
+        <div class="window">
+          <div class="window-bar">
+            <span>ChatGPT Desktop Installer</span>
+            <div class="ctl" aria-hidden="true"><span>—</span><span>☐</span><span>✕</span></div>
+          </div>
+          <picture>
+            <source srcset="/assets/screenshot-home.webp" type="image/webp">
+            <img src="/assets/screenshot-home.png" width="1880" height="1240" fetchpriority="high" alt="ChatGPT Desktop Installer v1.5 Windows Fluent UI interface">
+          </picture>
+        </div>
+      </div>
+    </section>
+
+    <div class="trust" role="region" aria-label="Trust guarantees">
+      <div class="wrap">
+        <div class="trust-item">
+          <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5.5 14.5a3.5 3.5 0 0 1-.4-7A5 5 0 0 1 14.8 7a3.5 3.5 0 0 1 .2 7.5"/><path d="M10 9v7m0 0-2.5-2.5M10 16l2.5-2.5" stroke-linecap="round"/></svg></span>
+          <span><b>Direct OpenAI CDN</b><small>persistent.oaistatic.com</small></span>
+        </div>
+        <div class="trust-item">
+          <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.6 2.5 6.6 6 8 3.5-1.4 6-4.4 6-8V5l-6-2.5Z"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round"/></svg></span>
+          <span><b>4-Layer Verification</b><small>Signature · Publisher · CA · Manifest</small></span>
+        </div>
+        <div class="trust-item">
+          <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
+          <span><b>Resumable Transfers</b><small>If-Range ETag safety</small></span>
+        </div>
+        <div class="trust-item">
+          <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="3"/><path d="M7 10h6M10 7v6" stroke-linecap="round"/></svg></span>
+          <span><b>MIT Open Source</b><small>Auditable &amp; 100% local</small></span>
+        </div>
+      </div>
+    </div>
+
+    <section class="block" id="why">
+      <div class="wrap">
+        <div class="head center">
+          <div class="kicker">Why It Exists</div>
+          <h2>Installing Official ChatGPT on Windows Shouldn't Hurt</h2>
+          <p class="sub">Built to solve Microsoft Store region blocks, LTSC missing components, dropped 700 MB+ browser downloads, and untrusted repackaged installers.</p>
+        </div>
+
+        <div class="compare">
+          <div class="row">
+            <div class="bad">
+              <b>Microsoft Store region locks &amp; delayed rollouts</b>
+              <p>Unavailable in restricted Store regions, and Store rollouts often lag behind OpenAI's latest release</p>
+            </div>
+            <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
+            <div class="good">
+              <b>Direct from OpenAI's CDN, always up to date</b>
+              <p>Compares live package metadata against your installed build and upgrades in place while keeping your login</p>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="bad">
+              <b>Store error 0x80072EFD, or Windows LTSC with no Store at all</b>
+              <p>Stuck on "Starting download", while manual .msix double-clicks fail with 0x80073CFD sideload blocks</p>
+            </div>
+            <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
+            <div class="good">
+              <b>Zero Store dependency &amp; automatic sideloading unlock</b>
+              <p>Installs per-user without admin rights by default; requests elevation only if sideload policy is locked</p>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="bad">
+              <b>700 MB+ MSIX downloads restart from zero when interrupted</b>
+              <p>Large official bundles (~1.6 GB extracted) fail easily in browsers and eat up C: drive space</p>
+            </div>
+            <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
+            <div class="good">
+              <b>Pause &amp; resume with If-Range protection + custom cache drive</b>
+              <p>Resume across app restarts without splicing mismatched versions, and store cached MSIX files on D: or any drive</p>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="bad">
+              <b>Third-party "offline mirrors" are impossible to trust</b>
+              <p>Repackaged archives found on file-sharing sites risk tampering and credential theft</p>
+            </div>
+            <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
+            <div class="good">
+              <b>Enforced 4-step local Authenticode &amp; manifest check</b>
+              <p>Verifies Microsoft's CA chain and OpenAI's exact publisher certificate locally before touching your system</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="matrix-card">
+          <div class="matrix-title">
+            <b>How It Compares</b>
+            <span>Installing the exact same official ChatGPT desktop client across channels</span>
+          </div>
+          <table class="matrix">
+            <thead>
+              <tr>
+                <th scope="col">Capability</th>
+                <th scope="col" class="col-me">ChatGPT Installer</th>
+                <th scope="col">Microsoft Store</th>
+                <th scope="col">3rd-Party Mirrors</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Region-free access</td>
+                <td class="col-me st-yes">Works anywhere</td>
+                <td class="st-no">Region-restricted</td>
+                <td class="st-yes">Yes</td>
+              </tr>
+              <tr>
+                <td>Release freshness</td>
+                <td class="col-me st-yes">Instant OpenAI CDN</td>
+                <td class="st-mid">Often delayed</td>
+                <td class="st-no">Outdated</td>
+              </tr>
+              <tr>
+                <td>Windows LTSC / No Store</td>
+                <td class="col-me st-yes">Supported</td>
+                <td class="st-no">Unsupported</td>
+                <td class="st-mid">Manual policy fixes</td>
+              </tr>
+              <tr>
+                <td>Tamper protection</td>
+                <td class="col-me st-yes">4-step local check</td>
+                <td class="st-yes">Store-verified</td>
+                <td class="st-no">Unverified</td>
+              </tr>
+              <tr>
+                <td>700 MB+ pause &amp; resume</td>
+                <td class="col-me st-yes">Built-in + ETag guard</td>
+                <td class="st-mid">Can stall</td>
+                <td class="st-mid">Varies</td>
+              </tr>
+              <tr>
+                <td>In-place update &amp; clean uninstall</td>
+                <td class="col-me st-yes">One-click + data toggle</td>
+                <td class="st-yes">Auto-update</td>
+                <td class="st-no">Manual reinstall</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="block block-tight-top" id="features">
+      <div class="wrap">
+        <div class="head center">
+          <div class="kicker">Features</div>
+          <h2>Built for Reliability, Sized Like a Feather</h2>
+          <p class="sub">Crafted with Rust, Tauri v2, and Fluent UI v9 for a native Windows 11 feel in a 5.8 MB footprint.</p>
+        </div>
+        <div class="grid3">
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5.5 14.5a3.5 3.5 0 0 1-.4-7A5 5 0 0 1 14.8 7a3.5 3.5 0 0 1 .2 7.5"/><path d="M10 9v7m0 0-2.5-2.5M10 16l2.5-2.5" stroke-linecap="round"/></svg></span>
+            <h3>Zero-Proxy Official Source</h3>
+            <p>Connects straight to OpenAI's official distribution bucket without middleman servers or binary modifications.</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.6 2.5 6.6 6 8 3.5-1.4 6-4.4 6-8V5l-6-2.5Z"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round"/></svg></span>
+            <h3>4-Step Signature Guard</h3>
+            <p>Validates Authenticode signature status, OpenAI Publisher CN, Microsoft Root CA chain, and internal AppxManifest.</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
+            <h3>Optional Scheduled Updates</h3>
+            <p>Off by default. Choose daily update reminders or background updates that never force-kill an active ChatGPT window.</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="2"/><path d="M7 17h6" stroke-linecap="round"/></svg></span>
+            <h3>True ARM64 Detection</h3>
+            <p>Queries Win32 <code>IsWow64Process2</code> so Surface and Snapdragon X Elite PCs always get the native ARM64 MSIX.</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M10 3v4M10 13v4M3 10h4M13 10h4"/><circle cx="10" cy="10" r="2.5"/></svg></span>
+            <h3>Least-Privilege &amp; Cross-Account UAC</h3>
+            <p>Runs without UAC by default; seamlessly passes cached MSIX paths across enterprise admin accounts when elevation is needed.</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg></span>
+            <h3>Clean Uninstaller</h3>
+            <p>Uninstall just the app package while preserving login state, or wipe local <code>%LOCALAPPDATA%</code> data in one click.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block block-surface" id="steps">
+      <div class="wrap">
+        <div class="head">
+          <div class="kicker">How It Works</div>
+          <h2>Four Clear Steps, Start to Launch</h2>
+          <p class="sub">Guided wizard with actionable diagnostics for every Windows MSIX error code.</p>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <b>Environment Check</b>
+            <p>Checks Windows build, physical CPU architecture, free disk space, and CDN reachability</p>
+          </div>
+          <div class="step">
+            <b>Resumable Download</b>
+            <p>Streams from OpenAI's CDN with live speed, ETA, pause/resume, and custom cache folder</p>
+          </div>
+          <div class="step">
+            <b>Local Verification</b>
+            <p>Verifies Authenticode signature, OpenAI publisher ID, Microsoft CA, and AppxManifest</p>
+          </div>
+          <div class="step">
+            <b>Install &amp; Launch</b>
+            <p>Registers or upgrades the MSIX package in place and launches ChatGPT right away</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="security">
+      <div class="wrap sec">
+        <div>
+          <div class="kicker">Cryptographic Trust</div>
+          <h2>Every Package Is Verified<br>Before It Touches Windows</h2>
+          <p class="sub">OpenAI updates its desktop MSIX frequently on the same CDN endpoint, making static checksums brittle. Instead, trust is anchored to cryptographic code signatures — all four checks run locally on your machine, and any mismatch aborts installation immediately.</p>
+        </div>
+        <div class="checks">
+          <div class="check">
+            <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
+            <span><b>Valid Authenticode Signature</b><small>Get-AuthenticodeSignature Status = Valid</small></span>
+            <span class="badge">Required</span>
+          </div>
+          <div class="check">
+            <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
+            <span><b>Exact OpenAI Publisher ID</b><small>CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B</small></span>
+            <span class="badge">Required</span>
+          </div>
+          <div class="check">
+            <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
+            <span><b>Issued by Microsoft Root CA</b><small>Issuer contains O=Microsoft Corporation</small></span>
+            <span class="badge">Required</span>
+          </div>
+          <div class="check">
+            <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
+            <span><b>Matching Internal AppxManifest</b><small>OpenAI.Codex · x64 / arm64 match</small></span>
+            <span class="badge">Required</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block block-tight-top" id="cli">
+      <div class="wrap">
+        <div class="head">
+          <div class="kicker">Command Line</div>
+          <h2>Prefer the Terminal? Run in One Line</h2>
+          <p class="sub">Downloading via PowerShell avoids browser Mark-of-the-Web flags for a zero-prompt launch.</p>
+        </div>
+        <div class="cmd">
+          <div class="cmd-row">
+            <span class="cmd-label">PowerShell</span>
+            <code>curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"</code>
+            <button type="button" class="copy-btn" data-copy="curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o &quot;$env:TEMP\chatgpt-installer.exe&quot;; Start-Process &quot;$env:TEMP\chatgpt-installer.exe&quot;" data-done="Copied" data-toast="Copied PowerShell command">Copy</button>
+          </div>
+          <div class="cmd-row">
+            <span class="cmd-label">WinGet</span>
+            <code>winget install zktww.ChatGPTInstaller</code>
+            <button type="button" class="copy-btn" data-copy="winget install zktww.ChatGPTInstaller" data-done="Copied" data-toast="Copied winget command">Copy</button>
+          </div>
+        </div>
+        <p class="cmd-note">
+          Note: The official WinGet manifest is currently queued for review (<a href="https://winget.zktww.cn/pr/482214" target="_blank" rel="noopener">track winget-pkgs PR #482214</a>). Use the portable download or PowerShell command above in the meantime.
+        </p>
+      </div>
+    </section>
+
+    <section class="block block-tight-top" id="faq">
+      <div class="wrap">
+        <div class="head center">
+          <div class="kicker">FAQ</div>
+          <h2>Frequently Asked Questions</h2>
+        </div>
+        <div class="faq">
+          <details open>
+            <summary>Is this an official OpenAI tool? Does it collect data?</summary>
+            <p>No. It is an independent, MIT-licensed open-source project with zero backend servers, zero analytics, and zero telemetry. Network requests go strictly to OpenAI's official CDN and GitHub Releases (self-update checks can be toggled off in Settings).</p>
+          </details>
+          <details open>
+            <summary>Does it work on Windows LTSC or without Microsoft Store?</summary>
+            <p>Yes. It has zero dependency on Microsoft Store or <code>App Installer</code>, working out of the box on Windows 10 (build 19041+), Windows 11, and Windows Enterprise LTSC.</p>
+          </details>
+          <details>
+            <summary>How does it handle errors 0x80073CFD and 0x80073D02?</summary>
+            <p><code>0x80073CFD</code> indicates sideloading is disabled; click Continue and the installer requests a one-time elevation to enable trusted app sideloading. <code>0x80073D02</code> means ChatGPT is currently running; an in-app prompt lets you close it cleanly and continue.</p>
+          </details>
+          <details>
+            <summary>Why does Windows SmartScreen show up on first launch?</summary>
+            <p>Because this free community project does not yet carry a paid EV code-signing certificate. Click <strong>More info → Run anyway</strong>, check <strong>Unblock</strong> in file Properties, or launch via the PowerShell command above.</p>
+          </details>
+          <details>
+            <summary>Will updating sign me out or erase local chat history?</summary>
+            <p>No. Updates use native <code>Add-AppxPackage</code> in-place package upgrades, keeping your OpenAI login session, shortcuts, and local history intact.</p>
+          </details>
+          <details>
+            <summary>Why install the official MSIX instead of an unpacked portable ChatGPT?</summary>
+            <p>The official ChatGPT Windows app relies on MSIX package identity for global hotkeys (<code>Alt+Space</code>), companion integrations, and clean upgrades. Registering the authentic MSIX ensures full stability.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <div class="band-wrap">
+      <div class="band">
+        <div>
+          <h2>Get Official ChatGPT on Windows in Minutes</h2>
+          <p>5.8 MB single-file portable · Direct OpenAI CDN · 4-step signature check</p>
+        </div>
+        <div class="band-actions">
+          <a class="btn btn-primary pc-only" href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">Download for Windows</a>
+          <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/en/" data-done="Copied Link" data-toast="Copied installer.zktww.cn/en/ — open on your PC">Copy Link for PC</button>
+          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">Release Notes (v1.5.0)</a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="foot-top">
+        <span>© 2026 ChatGPT Desktop Installer · Released under the MIT License</span>
+        <div class="foot-links">
+          <a href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/zktww/chatgpt-installer/issues" target="_blank" rel="noopener">Issues</a>
+          <a href="/llms.txt">llms.txt</a>
+          <a href="/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+        </div>
+      </div>
+      <p class="foot-disclaimer">Disclaimer: Independent open-source project, not affiliated with, endorsed by, or sponsored by OpenAI or Microsoft. ChatGPT is a trademark of OpenAI and is used solely to identify the official client installed by this utility.</p>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ChatGPT 桌面版安装助手 — 不用微软商店，一键直装与更新官方 Windows 版 ChatGPT</title>
+  <meta name="description" content="免费开源的官方 ChatGPT Windows 桌面版安装与更新工具。直连 OpenAI 官方源拉取原版 MSIX 安装包，支持 700MB+ 断点续传、本地四重数字签名校验、Windows LTSC 无商店系统及 0x80073CFD 自动修复，5.8 MB 单文件即开即用。">
+  <meta name="keywords" content="ChatGPT 桌面版安装, ChatGPT Windows 下载, 不用微软商店安装 ChatGPT, ChatGPT MSIX 离线安装, Windows LTSC 安装 ChatGPT, 0x80073CFD, 0x80072EFD, ChatGPT 更新工具, OpenAI 桌面客户端">
+  <meta name="theme-color" content="#0f8f6e">
+  <link rel="canonical" href="https://installer.zktww.cn/">
+  <link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/">
+  <link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/">
+  <link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/">
+
+  <link rel="icon" href="/assets/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" href="/assets/icon-64.png" sizes="64x64">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ChatGPT 桌面版安装助手">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:url" content="https://installer.zktww.cn/">
+  <meta property="og:title" content="ChatGPT 桌面版安装助手 — 不用微软商店，直装官方 Windows 版 ChatGPT">
+  <meta property="og:description" content="直连 OpenAI 官方源下载，安装前本机四重数字签名核验。支持大包断点续传、无损更新与 LTSC 系统，MIT 开源免费，5.8 MB 单文件即开即用。">
+  <meta property="og:image" content="https://installer.zktww.cn/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="ChatGPT 桌面版安装助手 — 不用微软商店，直装官方 Windows 版 ChatGPT">
+  <meta name="twitter:description" content="直连 OpenAI 官方源下载 · 本地四重签名校验 · 断点续传 · 支持 Windows 10/11 与 LTSC">
+  <meta name="twitter:image" content="https://installer.zktww.cn/assets/og-card.png">
+
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "ChatGPT 桌面版安装助手",
+        "alternateName": "ChatGPT Desktop Installer",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Windows 10 (19041+), Windows 11",
+        "softwareVersion": "1.5.0",
+        "fileSize": "5.8 MB",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://installer.zktww.cn/",
+        "downloadUrl": "https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe",
+        "releaseNotes": "https://github.com/zktww/chatgpt-installer/releases/latest",
+        "screenshot": "https://installer.zktww.cn/assets/screenshot-home.png",
+        "image": "https://installer.zktww.cn/assets/icon.png",
+        "description": "直连 OpenAI 官方分发源下载、本地四重数字签名校验并一键安装或更新官方 ChatGPT Windows 桌面客户端（MSIX）的开源小工具，无需微软商店。",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "CNY"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "zktww",
+          "url": "https://github.com/zktww"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "这是 OpenAI 官方出品的工具吗？安全吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "不是官方出品，而是基于 MIT 协议完全开源的独立辅助工具。它不包含任何后端服务器、统计埋点或第三方中转，仅直接从 OpenAI 官方分发地址（persistent.oaistatic.com）拉取原版 MSIX 包，并在安装前强制核验微软与 OpenAI 的 Authenticode 数字签名。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "没有微软商店、商店锁区或 Windows LTSC 系统能安装吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "完全可以。安装助手全程不依赖 Microsoft Store，也无需手动修改系统国家/地区，适用于 Windows 10（19041 及以上）、Windows 11 以及无商店的 LTSC / 企业精简版系统。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "手动安装 .msix 提示 0x80073CFD 或 0x80073D02 报错怎么办？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "0x80073CFD 表示系统禁用了应用旁加载策略，安装助手会自动按需请求一次管理员权限开启旁加载并完成安装；0x80073D02 表示旧版 ChatGPT 正在后台运行，安装助手会在界面内友好提示一键关闭后无缝继续。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "更新版本会丢失已登录的账号和聊天记录吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "不会。覆盖升级基于 Windows 原生 Add-AppxPackage 升级机制，完整保留已有登录状态与本地数据。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "首次运行提示“Windows 已保护你的电脑”(SmartScreen) 怎么办？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "因免费个人开源项目暂未购买高昂的商业 EV 代码签名证书，首次双击浏览器下载的 exe 可能出现提示。点击“更多信息 → 仍要运行”，或在文件右键属性中勾选“解除锁定”，也可直接使用页面提供的 PowerShell 一行命令无弹窗启动。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "和网盘里的离线包、免安装包有什么区别？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "网盘搬运包版本容易滞后且难以直观确认是否被二次打包篡改；安装助手直连 OpenAI 官方源拉取最新版，并在本机逐项校验数字签名、OpenAI 发布者 ID、微软证书颁发链与包内清单。"
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap">
+      <a class="logo" href="/">
+        <img src="/assets/icon-64.png" width="30" height="30" alt="ChatGPT 安装助手图标">
+        <span>ChatGPT 安装助手<small>非官方开源工具</small></span>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#why">对比优势</a>
+        <a href="#features">核心功能</a>
+        <a href="#steps">使用步骤</a>
+        <a href="#security">安全验签</a>
+        <a href="#faq">常见问题</a>
+      </nav>
+      <div class="nav-cta">
+        <a class="lang-switch" href="/en/" hreflang="en" lang="en" title="Switch to English">EN</a>
+        <a class="btn btn-ghost pc-only" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+          GitHub
+        </a>
+        <a class="btn btn-primary pc-only" href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">免费下载</a>
+        <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器打开即可下载">复制链接</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div>
+          <a class="pill" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">
+            <b>v1.5.0</b>
+            <span>新增安装助手新版提醒、运行中覆盖前确认</span>
+          </a>
+          <h1>不用微软商店，<br>直装<em>官方 ChatGPT</em></h1>
+          <p class="lead">直接从 OpenAI 官方源拉取 Windows 桌面版原包，安装前在本机完成四重数字签名校验。支持大包断点续传、一键无损更新与 LTSC 系统，5.8 MB 单文件免安装即开即用。</p>
+
+          <div class="cta-row">
+            <a class="btn btn-primary pc-only" href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16h12"/></svg>
+              下载便携版 <small>5.8 MB 单文件</small>
+            </a>
+            <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制链接，请在电脑上打开" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器即可一键下载">
+              复制电脑端下载链接
+            </button>
+            <a class="btn btn-ghost" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+              查看 GitHub 源码
+            </a>
+          </div>
+
+          <p class="alt-dl pc-only">
+            需要创建开始菜单或桌面快捷方式？可前往 <a href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">Releases 下载安装向导版 (2.1 MB)</a>，或使用 <a href="#cli">命令行一行启动</a>。
+          </p>
+          <p class="alt-dl h5-only">
+            当前为手机访问（需在 Windows 电脑运行），也可 <button type="button" data-copy="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe" data-done="已复制直链" data-toast="已复制 .exe 安装器直链">直接复制 .exe 下载直链</button>。
+          </p>
+
+          <div class="meta">
+            <span><i></i>Windows 10 (19041+) / 11</span>
+            <span><i></i>原生支持 x64 &amp; ARM64</span>
+            <span><i></i>MIT 开源</span>
+            <span><i></i>无广告 · 无遥测</span>
+          </div>
+        </div>
+
+        <div class="window">
+          <div class="window-bar">
+            <span>ChatGPT 安装助手</span>
+            <div class="ctl" aria-hidden="true"><span>—</span><span>☐</span><span>✕</span></div>
+          </div>
+          <picture>
+            <source srcset="/assets/screenshot-home.webp" type="image/webp">
+            <img src="/assets/screenshot-home.png" width="1880" height="1240" fetchpriority="high" alt="ChatGPT 桌面版安装助手 v1.5 欢迎与版本状态界面">
+          </picture>
+        </div>
+      </div>
+    </section>
+
+    <div class="trust" role="region" aria-label="核心信任保障">
+      <div class="wrap">
+        <div class="trust-item">
+          <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5.5 14.5a3.5 3.5 0 0 1-.4-7A5 5 0 0 1 14.8 7a3.5 3.5 0 0 1 .2 7.5"/><path d="M10 9v7m0 0-2.5-2.5M10 16l2.5-2.5" stroke-linecap="round"/></svg></span>
+          <span><b>官方源直连</b><small>persistent.oaistatic.com</small></span>
+        </div>
+        <div class="trust-item">
+          <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.6 2.5 6.6 6 8 3.5-1.4 6-4.4 6-8V5l-6-2.5Z"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round"/></svg></span>
+          <span><b>四重本地验签</b><small>签名 · 发布者 · 颁发者 · 清单</small></span>
+        </div>
+        <div class="trust-item">
+          <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
+          <span><b>大包断点续传</b><small>暂停、断网重连接着下</small></span>
+        </div>
+        <div class="trust-item">
+          <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="3"/><path d="M7 10h6M10 7v6" stroke-linecap="round"/></svg></span>
+          <span><b>MIT 开源免费</b><small>纯本地运行，代码可审计</small></span>
+        </div>
+      </div>
+    </div>
+
+    <section class="block" id="why">
+      <div class="wrap">
+        <div class="head center">
+          <div class="kicker">为什么需要它</div>
+          <h2>在 Windows 上装官方 ChatGPT，不该这么折腾</h2>
+          <p class="sub">针对微软商店锁区、LTSC 缺组件、大文件下载中断与第三方搬运包安全隐患逐一设计。</p>
+        </div>
+
+        <div class="compare">
+          <div class="row">
+            <div class="bad">
+              <b>微软商店搜不到，或版本推送滞后</b>
+              <p>Windows 默认中国区无法获取，切区后商店渠道更新也常比官方慢半拍</p>
+            </div>
+            <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
+            <div class="good">
+              <b>直连 OpenAI 官方 CDN，第一时间获取最新版</b>
+              <p>实时比对官方源包版本号，发现新版一键覆盖更新，完整保留登录态与聊天记录</p>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="bad">
+              <b>商店报 0x80072EFD，LTSC 系统甚至没有商店</b>
+              <p>一直卡在“正在开始下载”，双击 .msix 又常因未开启旁加载（0x80073CFD）报错</p>
+            </div>
+            <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
+            <div class="good">
+              <b>彻底脱离微软商店，自动诊断并开启旁加载</b>
+              <p>普通环境无需管理员权限，遇到系统禁用旁加载时按需一键提权解锁并继续安装</p>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="bad">
+              <b>700 MB+ 官方安装包，浏览器一断就得重来</b>
+              <p>客户端体积庞大（解压后约 1.6 GB），网络抖动或占用 C 盘空间让人头疼</p>
+            </div>
+            <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
+            <div class="good">
+              <b>断点续传 + If-Range 防串包 + 自定义缓存盘</b>
+              <p>暂停、断网、关闭软件都能接着下，支持将安装包缓存目录改到 D 盘等非系统盘</p>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="bad">
+              <b>网盘流传的“离线包 / 绿色包”，真假难辨</b>
+              <p>经过他人转存或解包重制，无法直观确认是否被篡改植入木马，威胁账号安全</p>
+            </div>
+            <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
+            <div class="good">
+              <b>零中转拉取原包，安装前强制四重本地验签</b>
+              <p>在你的电脑上核验微软与 OpenAI 数字签名及包内清单，任一项不符立即拦截</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="matrix-card">
+          <div class="matrix-title">
+            <b>三种常见获取方式横向对比</b>
+            <span>同样安装官方原版客户端，体验与安全性一目了然</span>
+          </div>
+          <table class="matrix">
+            <thead>
+              <tr>
+                <th scope="col">对比维度</th>
+                <th scope="col" class="col-me">ChatGPT 安装助手</th>
+                <th scope="col">Microsoft Store</th>
+                <th scope="col">第三方网盘包</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>国内默认区域可用</td>
+                <td class="col-me st-yes">直接可用，免改区</td>
+                <td class="st-no">国区锁区下架</td>
+                <td class="st-yes">可用</td>
+              </tr>
+              <tr>
+                <td>版本更新时效</td>
+                <td class="col-me st-yes">同步 OpenAI 官方源</td>
+                <td class="st-mid">商店审核常滞后</td>
+                <td class="st-no">依赖他人手动搬运</td>
+              </tr>
+              <tr>
+                <td>LTSC / 无商店精简版</td>
+                <td class="col-me st-yes">原生支持</td>
+                <td class="st-no">无法使用</td>
+                <td class="st-mid">常缺旁加载报错</td>
+              </tr>
+              <tr>
+                <td>防篡改安全保障</td>
+                <td class="col-me st-yes">本机四重签名强校验</td>
+                <td class="st-yes">微软商店签名保证</td>
+                <td class="st-no">无法确认是否重打包</td>
+              </tr>
+              <tr>
+                <td>700 MB+ 大包断点续传</td>
+                <td class="col-me st-yes">支持（含防跨版串包）</td>
+                <td class="st-mid">偶发卡在开始下载</td>
+                <td class="st-mid">视网盘限速而定</td>
+              </tr>
+              <tr>
+                <td>无损覆盖更新与清理</td>
+                <td class="col-me st-yes">一键升级 / 可选清数据</td>
+                <td class="st-yes">自动更新</td>
+                <td class="st-no">需手动重下覆盖</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="block block-tight-top" id="features">
+      <div class="wrap">
+        <div class="head center">
+          <div class="kicker">核心功能</div>
+          <h2>装得稳，也管得省心</h2>
+          <p class="sub">采用 Rust + Tauri v2 + Fluent UI 构建，保持 Windows 11 原生观感的同时仅占 5.8 MB。</p>
+        </div>
+        <div class="grid3">
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5.5 14.5a3.5 3.5 0 0 1-.4-7A5 5 0 0 1 14.8 7a3.5 3.5 0 0 1 .2 7.5"/><path d="M10 9v7m0 0-2.5-2.5M10 16l2.5-2.5" stroke-linecap="round"/></svg></span>
+            <h3>零中转直连官方源</h3>
+            <p>仅连接 OpenAI 官方分发地址拉取原版 MSIX，不经过任何第三方服务器，不做任何解包或修改。</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.6 2.5 6.6 6 8 3.5-1.4 6-4.4 6-8V5l-6-2.5Z"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round"/></svg></span>
+            <h3>四重本地安全验签</h3>
+            <p>逐一核对 Authenticode 签名有效性、OpenAI 发布者 ID、微软颁发证书链与包内架构清单。</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
+            <h3>可选定时自动更新</h3>
+            <p>默认关闭，可按需开启每日检查提醒或后台静默升级；检测到 ChatGPT 正在运行时绝不强行关闭。</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="2"/><path d="M7 17h6" stroke-linecap="round"/></svg></span>
+            <h3>原生识别 x64 与 ARM64</h3>
+            <p>通过原生 Win32 API 识别物理 CPU 架构，Surface / 骁龙 X Elite 设备自动匹配原生 ARM64 客户端。</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M10 3v4M10 13v4M3 10h4M13 10h4"/><circle cx="10" cy="10" r="2.5"/></svg></span>
+            <h3>最小权限与跨账号接力</h3>
+            <p>默认普通用户权限免 UAC 安装；仅在策略受限时请求提权，企业标准账号借用管理员提权也无需重复下载。</p>
+          </div>
+          <div class="card">
+            <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg></span>
+            <h3>一键干净卸载</h3>
+            <p>内置卸载管理，可自由选择“仅卸载程序（保留登录与记录）”或“连同本地应用数据彻底清理”。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block block-surface" id="steps">
+      <div class="wrap">
+        <div class="head">
+          <div class="kicker">使用步骤</div>
+          <h2>四步完成，全程透明可视</h2>
+          <p class="sub">打开单文件向导即可按步骤自动推进，遇到异常直接给出中文排障操作。</p>
+        </div>
+        <div class="steps">
+          <div class="step">
+            <b>环境检测</b>
+            <p>毫秒级检查 Windows 版本、物理 CPU 架构、可用磁盘空间与官方源连通性</p>
+          </div>
+          <div class="step">
+            <b>断点下载</b>
+            <p>直连官方 CDN 下载安装包，实时显示速率与剩余时间，支持随时暂停与改盘符</p>
+          </div>
+          <div class="step">
+            <b>安全校验</b>
+            <p>在本机离线核对数字签名、发布者证书、微软根链与 AppxManifest 包清单</p>
+          </div>
+          <div class="step">
+            <b>安装启动</b>
+            <p>完成 MSIX 注册或无损覆盖更新，点击即可直接启动官方 ChatGPT 桌面版</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="security">
+      <div class="wrap sec">
+        <div>
+          <div class="kicker">安全校验机制</div>
+          <h2>每一个安装包，<br>都先在本机验明正身</h2>
+          <p class="sub">OpenAI 会频繁在固定分发地址更新客户端，写死哈希值既容易失效也无法防范配置投毒。安装助手以密码学数字签名作为唯一信任锚点——四项核验全部在你自己电脑上执行，任一不通过立即阻断安装。</p>
+        </div>
+        <div class="checks">
+          <div class="check">
+            <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
+            <span><b>Authenticode 数字签名有效</b><small>Get-AuthenticodeSignature Status = Valid</small></span>
+            <span class="badge">强制核验</span>
+          </div>
+          <div class="check">
+            <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
+            <span><b>发布者精确匹配 OpenAI</b><small>CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B</small></span>
+            <span class="badge">强制核验</span>
+          </div>
+          <div class="check">
+            <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
+            <span><b>证书链由微软官方颁发</b><small>Issuer contains O=Microsoft Corporation</small></span>
+            <span class="badge">强制核验</span>
+          </div>
+          <div class="check">
+            <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
+            <span><b>内部包清单与本机架构一致</b><small>AppxManifest: OpenAI.Codex · x64 / arm64</small></span>
+            <span class="badge">强制核验</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block block-tight-top" id="cli">
+      <div class="wrap">
+        <div class="head">
+          <div class="kicker">命令行快速获取</div>
+          <h2>偏爱终端？复制一行直接运行</h2>
+          <p class="sub">通过 PowerShell 下载不会附带浏览器的网络下载标记（Mark-of-the-Web），首次启动零 SmartScreen 蓝框打扰。</p>
+        </div>
+        <div class="cmd">
+          <div class="cmd-row">
+            <span class="cmd-label">PowerShell</span>
+            <code>curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"</code>
+            <button type="button" class="copy-btn" data-copy="curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o &quot;$env:TEMP\chatgpt-installer.exe&quot;; Start-Process &quot;$env:TEMP\chatgpt-installer.exe&quot;" data-done="已复制" data-toast="已复制 PowerShell 启动命令">复制</button>
+          </div>
+          <div class="cmd-row">
+            <span class="cmd-label">WinGet</span>
+            <code>winget install zktww.ChatGPTInstaller</code>
+            <button type="button" class="copy-btn" data-copy="winget install zktww.ChatGPTInstaller" data-done="已复制" data-toast="已复制 winget 安装命令">复制</button>
+          </div>
+        </div>
+        <p class="cmd-note">
+          注：WinGet 官方源包正在排队合入中（可查看 <a href="https://winget.zktww.cn/pr/482214" target="_blank" rel="noopener">winget-pkgs PR #482214 实时队列进度</a>），现阶段推荐直接下载便携版或运行上方 PowerShell 命令。
+        </p>
+      </div>
+    </section>
+
+    <section class="block block-tight-top" id="faq">
+      <div class="wrap">
+        <div class="head center">
+          <div class="kicker">常见问题与排障</div>
+          <h2>你可能关心的问题</h2>
+        </div>
+        <div class="faq">
+          <details open>
+            <summary>这是 OpenAI 官方出品的工具吗？会收集数据吗？</summary>
+            <p>不是官方出品，而是基于 MIT 协议公开源码的独立工具。程序无任何后端服务器、无账号体系、无统计埋点，仅在检测或下载时直连 OpenAI 官方源与本项目 GitHub 发布页（可在设置中关闭新版检查）。</p>
+          </details>
+          <details open>
+            <summary>没有微软商店、商店锁区或 Windows LTSC 系统能用吗？</summary>
+            <p>完全可以。安装助手不依赖 Microsoft Store 或 <code>App Installer</code>，无需切换系统地区，支持 Windows 10（19041 及以上）、Windows 11 以及无商店的企业版 LTSC。</p>
+          </details>
+          <details>
+            <summary>遇到 0x80073CFD 或 0x80073D02 安装报错怎么处理？</summary>
+            <p><code>0x80073CFD</code> 代表系统禁用了应用旁加载，点击界面上的「继续」即可自动请求一次管理员权限开启旁加载并完成安装；<code>0x80073D02</code> 代表旧版 ChatGPT 正在运行，按弹窗提示点击「关闭并安装」即可自动处理。</p>
+          </details>
+          <details>
+            <summary>首次双击提示“Windows 已保护你的电脑”是怎么回事？</summary>
+            <p>由于免费个人开源项目暂未购买昂贵的商业 EV 代码签名证书，浏览器下载的 <code>.exe</code> 首次打开可能触发 SmartScreen 提示。点击「更多信息 → 仍要运行」，或使用上方的 PowerShell 一行命令启动即可跳过提示。</p>
+          </details>
+          <details>
+            <summary>覆盖更新会丢失已登录的账号和本地聊天记录吗？</summary>
+            <p>不会。更新采用 Windows 原生 <code>Add-AppxPackage</code> 同身份包升级机制，完整保留已有登录状态、快捷键配置与本地聊天缓存。</p>
+          </details>
+          <details>
+            <summary>为什么安装的是官方 MSIX 包，而不是解包后的“免安装绿色版”？</summary>
+            <p>官方 Windows 版 ChatGPT 针对 MSIX 包身份设计，强行解包剥离包身份会导致全局快捷键（<code>Alt+Space</code>）、工作区配套能力及自动升级异常。原生注册 MSIX 才能获得完整稳定的官方体验。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <div class="band-wrap">
+      <div class="band">
+        <div>
+          <h2>几分钟装好官方原版 ChatGPT</h2>
+          <p>5.8 MB 单文件免安装 · 直连官方源 · 本地四重签名核验</p>
+        </div>
+        <div class="band-actions">
+          <a class="btn btn-primary pc-only" href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">下载 Windows 便携版</a>
+          <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制链接" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器打开即可下载">复制电脑端下载链接</button>
+          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">查看更新日志 (v1.5.0)</a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="foot-top">
+        <span>© 2026 ChatGPT 桌面版安装助手 · 基于 MIT License 开源</span>
+        <div class="foot-links">
+          <a href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">GitHub 仓库</a>
+          <a href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">历史版本</a>
+          <a href="https://github.com/zktww/chatgpt-installer/issues" target="_blank" rel="noopener">问题反馈</a>
+          <a href="/llms.txt">llms.txt</a>
+          <a href="/en/" hreflang="en" lang="en">English</a>
+        </div>
+      </div>
+      <p class="foot-disclaimer">免责声明：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属、合作或官方背书关系。ChatGPT 名称与图标为 OpenAI 的商标，仅用于标识所安装的官方客户端；安装完成后仍需登录你自己的 OpenAI 账号使用。</p>
+    </div>
+  </footer>
+</body>
+</html>
