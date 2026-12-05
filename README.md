@@ -185,6 +185,12 @@ ChatGPT 图标用于标识要安装的应用，商标归 OpenAI 所有。图标�
 
 ---
 
+## 社区与友链
+
+- [LINUX DO](https://linux.do/) — 新的理想型技术社区
+
+---
+
 ## Star History
 
 <a href="https://www.star-history.com/#zktww/chatgpt-installer&Date">
