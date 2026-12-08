@@ -7,7 +7,7 @@
 - Website (EN): https://installer.zktww.cn/en/
 - GitHub Repository: https://github.com/zktww/chatgpt-installer
 - Latest Releases: https://github.com/zktww/chatgpt-installer/releases/latest
-- Direct Portable Download (Edge-accelerated 5.8 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer.exe
+- Direct Portable Download (Edge-accelerated 5.9 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer.exe
 - Direct NSIS Setup Download (2.1 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer-setup.exe
 - GitHub Release Portable Download: https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe
 - WinGet Package ID: `zktww.ChatGPTInstaller`
@@ -31,7 +31,7 @@
 
 ## 快速安装方式 (Quick Start)
 
-- 便携单文件版（推荐）：下载 `chatgpt-installer.exe`（约 5.8 MB）双击运行，免安装即开即用
+- 便携单文件版（推荐）：下载 `chatgpt-installer.exe`（约 5.9 MB）双击运行，免安装即开即用
 - PowerShell 一行启动（无浏览器下载标记，免 SmartScreen 拦截提示）：
   `curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"`
 - WinGet 命令：`winget install zktww.ChatGPTInstaller`

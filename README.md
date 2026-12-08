@@ -2,7 +2,7 @@
 
 直连 OpenAI 官方源，在 Windows 上一键**下载、验签、安装与更新**官方 ChatGPT 桌面客户端的开源小工具——**无需打开微软商店，告别区域限制与商店版本滞后**。
 
-[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/github/v/release/zktww/chatgpt-installer?color=0f8f6e&label=release&cacheSeconds=14400)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=14400)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pr/482214.svg)](https://winget.zktww.cn/pr/482214) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.8MB%20单文件-0f8f6e)
+[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.5.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pr/482214.svg)](https://winget.zktww.cn/pr/482214) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.9MB%20单文件-0f8f6e)
 
 [官方网站](https://installer.zktww.cn) · [English Website](https://installer.zktww.cn/en/) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
@@ -54,7 +54,7 @@
   - 仅在系统禁用旁加载（`0x80073CFD`）或策略受限时，才请求一次管理员提权，自动开启系统旁加载策略并完成整机预置（`Add-AppxProvisionedPackage`）；
   - **支持企业/标准用户跨账号提权**：当普通用户借用另一个管理员账号通过 UAC 提权时，自动透传原用户的包路径与 `%LOCALAPPDATA%`，避免在管理员账户下重复下载 1 GB 安装包。
 - **一键干净卸载**：打开右上角「设置 → 卸载 ChatGPT」，可自由选择「仅卸载程序（保留登录态与聊天记录）」或「彻底卸载并清理 `%LOCALAPPDATA%` 下的应用数据」。
-- **轻量 Windows 11 Fluent 2 体验**：采用 Fluent UI React v9 构建，便携单文件版约 5.8 MB（安装向导版约 2.1 MB），自适应系统浅色 / 深色主题与主流笔记本屏幕尺寸；管理员检测、CPU 架构和磁盘空间查询均由 Rust 直接调用原生 Win32 API 毫秒级完成。
+- **轻量 Windows 11 Fluent 2 体验**：采用 Fluent UI React v9 构建，便携单文件版约 5.9 MB（安装向导版约 2.1 MB），自适应系统浅色 / 深色主题与主流笔记本屏幕尺寸；管理员检测、CPU 架构和磁盘空间查询均由 Rust 直接调用原生 Win32 API 毫秒级完成。
 
 ### 5. 可选的定时自动更新（默认关闭）
 打开「设置」，在「ChatGPT 自动更新」中选择模式：
