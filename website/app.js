@@ -49,6 +49,16 @@
     if (!ok) throw new Error('copy failed');
   }
 
+  function isNewerVersion(remoteTag, currentTag) {
+    const parse = (s) => String(s || '').trim().replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+    const a = parse(remoteTag);
+    const b = parse(currentTag);
+    for (let i = 0; i < 3; i += 1) {
+      if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    }
+    return false;
+  }
+
   async function syncLatestVersion() {
     try {
       const res = await fetch('/api/latest', { credentials: 'omit' });
@@ -56,7 +66,9 @@
       const data = await res.json();
       if (!data || typeof data.tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(data.tag)) return;
       document.querySelectorAll('[data-release-tag]').forEach((el) => {
-        el.textContent = data.tag;
+        if (isNewerVersion(data.tag, el.textContent)) {
+          el.textContent = data.tag;
+        }
       });
     } catch {
       // Ignore network errors and keep static HTML version
