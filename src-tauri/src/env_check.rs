@@ -112,8 +112,129 @@ fn check_arch() -> EnvItem {
     }
 }
 
+fn system_drive_root() -> std::path::PathBuf {
+    if let Some(sd) = std::env::var_os("SystemDrive") {
+        let s = sd.to_string_lossy();
+        let trimmed = s.trim().trim_end_matches(['\\', '/']);
+        if !trimmed.is_empty() {
+            return std::path::PathBuf::from(format!("{trimmed}\\"));
+        }
+    }
+    std::path::PathBuf::from(r"C:\")
+}
+
+/// 提取 Windows 盘符（如 `C:\foo` 或 `\\?\d:\bar` -> `Some('C')` / `Some('D')`）；UNC 等非盘符路径返回 `None`。
+pub(crate) fn drive_letter(path: &std::path::Path) -> Option<char> {
+    let raw = path.to_string_lossy();
+    let s = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    let mut chars = s.chars();
+    let first = chars.next()?;
+    let second = chars.next()?;
+    if first.is_ascii_alphabetic() && second == ':' {
+        Some(first.to_ascii_uppercase())
+    } else {
+        None
+    }
+}
+
+/// 路径所在盘的展示名（如 `D: 盘`）；非盘符路径（网络共享等）显示路径本身。
+fn drive_label(path: &std::path::Path) -> String {
+    if let Some(d) = drive_letter(path) {
+        return format!("{d}: 盘");
+    }
+    path.display().to_string()
+}
+
+/// 供后台自动更新复用的空间预检：同盘要求 ≥ 4 GB；跨盘要求下载盘 ≥ 1.5 GB 且系统盘 ≥ 2.5 GB。
+pub fn has_enough_disk_space(pkg_dir: &std::path::Path) -> bool {
+    let sys_root = system_drive_root();
+    let same_drive = match (drive_letter(pkg_dir), drive_letter(&sys_root)) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    };
+    if same_drive {
+        crate::sys::free_bytes(pkg_dir).is_none_or(|free| free >= REQUIRED_DISK_BYTES)
+    } else {
+        let dl_ok = crate::sys::free_bytes(pkg_dir).is_none_or(|free| free >= DOWNLOAD_DRIVE_BYTES);
+        let sys_ok =
+            crate::sys::free_bytes(&sys_root).is_none_or(|free| free >= SYSTEM_DRIVE_BYTES);
+        dl_ok && sys_ok
+    }
+}
+
+fn evaluate_disk_space(
+    dl_label: &str,
+    dl_free: Option<u64>,
+    sys_label: Option<&str>,
+    sys_free: Option<u64>,
+) -> (&'static str, String) {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    // 同盘（默认都在 C 盘）
+    let Some(sys_label) = sys_label else {
+        let need_gb = REQUIRED_DISK_BYTES as f64 / GIB;
+        return match dl_free {
+            Some(free) => {
+                let gb = free as f64 / GIB;
+                let ok = free >= REQUIRED_DISK_BYTES;
+                (
+                    if ok { "ok" } else { "fail" },
+                    format!("{dl_label} 可用 {gb:.1} GB（需要 ≥ {need_gb:.0} GB）"),
+                )
+            }
+            None => (
+                "warn",
+                format!("无法读取磁盘空间，请确保至少有 {need_gb:.0} GB 可用"),
+            ),
+        };
+    };
+
+    // 跨盘（例如下载改到 D 盘，但 MSIX 安装仍需解压到 C 盘 WindowsApps）
+    let dl_need = DOWNLOAD_DRIVE_BYTES as f64 / GIB;
+    let sys_need = SYSTEM_DRIVE_BYTES as f64 / GIB;
+    match (dl_free, sys_free) {
+        (Some(df), Some(sf)) => {
+            let d_gb = df as f64 / GIB;
+            let s_gb = sf as f64 / GIB;
+            let d_ok = df >= DOWNLOAD_DRIVE_BYTES;
+            let s_ok = sf >= SYSTEM_DRIVE_BYTES;
+            match (d_ok, s_ok) {
+                (true, true) => (
+                    "ok",
+                    format!(
+                        "下载位置 {dl_label} 可用 {d_gb:.1} GB（需 ≥ {dl_need:.1} GB），系统 {sys_label} 可用 {s_gb:.1} GB（需 ≥ {sys_need:.1} GB）"
+                    ),
+                ),
+                (true, false) => (
+                    "fail",
+                    format!(
+                        "系统 {sys_label} 可用 {s_gb:.1} GB 不足（安装展开需 ≥ {sys_need:.1} GB；下载位置 {dl_label} 可用 {d_gb:.1} GB）"
+                    ),
+                ),
+                (false, true) => (
+                    "fail",
+                    format!(
+                        "下载位置 {dl_label} 可用 {d_gb:.1} GB 不足（缓存安装包需 ≥ {dl_need:.1} GB；系统 {sys_label} 可用 {s_gb:.1} GB）"
+                    ),
+                ),
+                (false, false) => (
+                    "fail",
+                    format!(
+                        "下载位置 {dl_label} 可用 {d_gb:.1} GB（需 ≥ {dl_need:.1} GB）、系统 {sys_label} 可用 {s_gb:.1} GB（需 ≥ {sys_need:.1} GB）均不足"
+                    ),
+                ),
+            }
+        }
+        _ => (
+            "warn",
+            format!(
+                "无法完整读取磁盘空间，请确保下载盘 ≥ {dl_need:.1} GB 且系统盘 ≥ {sys_need:.1} GB"
+            ),
+        ),
+    }
+}
+
 fn check_disk(app: &AppHandle) -> EnvItem {
-    // 检查实际下载目录所在的盘，而非只查系统盘（用户可把下载目录自定义到 D 盘）
+    // 同时检查下载目录所在盘与系统盘（用户把下载改到 D 盘时，Windows 安装 MSIX 仍需在 C 盘解压约 1.65 GB）
     let dir = match crate::cmds::pkg_dir(app) {
         Ok(d) => d,
         Err(e) => {
@@ -125,43 +246,21 @@ fn check_disk(app: &AppHandle) -> EnvItem {
             )
         }
     };
-    let need_gb = REQUIRED_DISK_BYTES as f64 / 1024f64.powi(3);
-    match crate::sys::free_bytes(&dir) {
-        Some(free) => {
-            let gb = free as f64 / 1024f64.powi(3);
-            let ok = free >= REQUIRED_DISK_BYTES;
-            item(
-                "disk",
-                "磁盘空间",
-                format!(
-                    "{} 可用 {:.1} GB（需要 ≥ {:.0} GB）",
-                    drive_label(&dir),
-                    gb,
-                    need_gb
-                ),
-                if ok { "ok" } else { "fail" },
-            )
-        }
-        None => item(
-            "disk",
-            "磁盘空间",
-            format!("无法读取磁盘空间，请确保至少有 {:.0} GB 可用", need_gb),
-            "warn",
-        ),
-    }
-}
-
-/// 路径所在盘的展示名（如 `D: 盘`）；非盘符路径（网络共享等）显示路径本身。
-fn drive_label(path: &std::path::Path) -> String {
-    #[cfg(windows)]
-    {
-        if let Some(std::path::Component::Prefix(p)) = path.components().next() {
-            if let std::path::Prefix::Disk(d) | std::path::Prefix::VerbatimDisk(d) = p.kind() {
-                return format!("{}: 盘", d as char);
-            }
-        }
-    }
-    path.display().to_string()
+    let sys_root = system_drive_root();
+    let same_drive = match (drive_letter(&dir), drive_letter(&sys_root)) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    };
+    let dl_label = drive_label(&dir);
+    let dl_free = crate::sys::free_bytes(&dir);
+    let (status, detail) = if same_drive {
+        evaluate_disk_space(&dl_label, dl_free, None, None)
+    } else {
+        let sys_label = drive_label(&sys_root);
+        let sys_free = crate::sys::free_bytes(&sys_root);
+        evaluate_disk_space(&dl_label, dl_free, Some(&sys_label), sys_free)
+    };
+    item("disk", "磁盘空间", detail, status)
 }
 
 fn check_network() -> EnvItem {
@@ -227,5 +326,44 @@ fn check_admin() -> EnvItem {
             "当前为普通权限：通常可直接为当前用户安装，必要时会请求一次提权".into(),
             "warn",
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn extracts_drive_letters() {
+        assert_eq!(drive_letter(Path::new(r"C:\Users\demo")), Some('C'));
+        assert_eq!(drive_letter(Path::new(r"\\?\d:\Downloads")), Some('D'));
+        assert_eq!(drive_letter(Path::new(r"\\server\share\dir")), None);
+    }
+
+    #[test]
+    fn evaluates_same_and_split_drives() {
+        let gib = 1024u64.pow(3);
+        assert_eq!(
+            evaluate_disk_space("C: 盘", Some(5 * gib), None, None).0,
+            "ok"
+        );
+        assert_eq!(
+            evaluate_disk_space("C: 盘", Some(3 * gib), None, None).0,
+            "fail"
+        );
+        // 下载盘 D: 2 GB（≥ 1.5 GB），系统盘 C: 3 GB（≥ 2.5 GB）-> 通过
+        assert_eq!(
+            evaluate_disk_space("D: 盘", Some(2 * gib), Some("C: 盘"), Some(3 * gib)).0,
+            "ok"
+        );
+        // 下载盘 D: 50 GB 充足，但系统盘 C: 仅 1 GB -> 失败并提示系统盘不足
+        let (st, msg) = evaluate_disk_space("D: 盘", Some(50 * gib), Some("C: 盘"), Some(gib));
+        assert_eq!(st, "fail");
+        assert!(msg.contains("C: 盘"));
+        // 下载盘 D: 仅 1 GB 不足，系统盘 C: 20 GB 充足 -> 失败并提示下载盘不足
+        let (st2, msg2) = evaluate_disk_space("D: 盘", Some(gib), Some("C: 盘"), Some(20 * gib));
+        assert_eq!(st2, "fail");
+        assert!(msg2.contains("D: 盘"));
     }
 }

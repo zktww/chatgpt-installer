@@ -46,7 +46,10 @@
         "uninstallerIcon": "icons/icon.ico",
         "installerHooks": "windows/hooks.nsh",
         "installMode": "currentUser",
-        "languages": ["English", "SimpChinese"]
+        "languages": [
+          "English",
+          "SimpChinese"
+        ]
       }
     }
   }

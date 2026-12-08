@@ -14,8 +14,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::cmds::{install_flow, pkg_dir, prepare_download, push_log, run_check_update};
-use crate::constants::REQUIRED_DISK_BYTES;
 use crate::download::{self, DownloadState};
+use crate::env_check::has_enough_disk_space;
 use crate::errors::AppError;
 use crate::install::chatgpt_running;
 
@@ -293,7 +293,7 @@ pub fn run(app: &AppHandle) {
         return finish_with_window(app);
     }
     if let Ok(dir) = pkg_dir(app) {
-        if crate::sys::free_bytes(&dir).is_some_and(|free| free < REQUIRED_DISK_BYTES) {
+        if !has_enough_disk_space(&dir) {
             push_log(app, "[auto] not enough disk space");
             return finish_with_window(app);
         }

@@ -30,9 +30,12 @@ pub const REPO_ISSUES_URL: &str = "https://github.com/zktww/chatgpt-installer/is
 
 /// 最低系统版本（Windows 10 2004）
 pub const MIN_BUILD_NUMBER: u32 = 19041;
-/// 下载目录所在盘的空间要求。实测安装包压缩体积约 700MB~1.1GB、展开约 1.65GB，
-/// 安装时还要在系统盘暂存展开，保守预留 4GB。
+/// 下载目录与系统盘在同一分区时的总空间要求（安装包约 0.7~1.1GB + 系统盘展开约 1.65GB + 安全余量）。
 pub const REQUIRED_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// 下载目录改到非系统盘（如 D 盘）时，下载盘所需的最小空间（1.5 GB）。
+pub const DOWNLOAD_DRIVE_BYTES: u64 = 3 * 1024 * 1024 * 1024 / 2;
+/// 下载目录在非系统盘时，系统盘（C 盘 `WindowsApps` 解压安装）仍需保留的最小空间（2.5 GB）。
+pub const SYSTEM_DRIVE_BYTES: u64 = 5 * 1024 * 1024 * 1024 / 2;
 
 pub fn msix_url_for_arch(arch: &str) -> Option<&'static str> {
     match arch {

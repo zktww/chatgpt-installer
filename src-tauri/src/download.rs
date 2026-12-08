@@ -165,9 +165,102 @@ pub fn is_local_stale(url: &str, dest: &Path) -> bool {
     }
 }
 
-/// 带断点续传的大文件下载。阻塞执行，调用方应在独立线程中调用。
+/// 单次 socket 读取无数据超时：防止代理切节点或跨境链路静默假死导致下载永远停在 0 B/s。
+const READ_STALL_TIMEOUT: Duration = Duration::from_secs(25);
+/// 连续无有效进展时的最大自动重试次数（退避：1.5s → 3s → 6s）。
+const MAX_CONSECUTIVE_RETRIES: u32 = 3;
+/// 单次下载任务允许的累计自动重连上限，防止极端故障网络无限循环。
+const MAX_TOTAL_RETRIES: u32 = 8;
+/// 单次尝试推进超过该字节数视为“有实质进展”，重置连续失败计数。
+const PROGRESS_RESET_BYTES: u64 = 512 * 1024;
+
+fn is_retryable_http_status(status: u16) -> bool {
+    status == 408 || status == 429 || (500..=599).contains(&status)
+}
+
+/// 可被「暂停 / 取消」在 100ms 内打断的退避等待；若期间收到取消信号则立即返回对应错误。
+fn wait_backoff_or_cancel(state: &DownloadState, delay: Duration) -> Result<(), AppError> {
+    let start = Instant::now();
+    while start.elapsed() < delay {
+        if state.cancel.load(Ordering::SeqCst) {
+            return Err(if state.paused.load(Ordering::SeqCst) {
+                AppError::paused()
+            } else {
+                AppError::cancelled()
+            });
+        }
+        let remain = delay.saturating_sub(start.elapsed());
+        std::thread::sleep(remain.min(Duration::from_millis(100)));
+    }
+    Ok(())
+}
+
+enum AttemptFailure {
+    Terminal(AppError),
+    Transient(AppError),
+}
+
+/// 带断点续传与断流自动重连的大文件下载。阻塞执行，调用方应在独立线程中调用。
 /// 通过 `download-progress` 事件汇报进度，结果由调用方转成 done / paused / error 事件。
 pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppError> {
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(READ_STALL_TIMEOUT)
+        // 大文件下载必须禁用 reqwest 默认的总时长超时，仅启用上面的单次读取空闲超时（25s）；
+        // 慢速稳定连接可持续下载数十分钟，静默卡死则自动触发下方 Range 重连。
+        .timeout(None)
+        .build()
+        .map_err(|e| AppError::network(e.to_string()))?;
+
+    let part = dest.with_extension("part");
+    let state: State<DownloadState> = app.state();
+    let mut consecutive_retries = 0u32;
+    let mut total_retries = 0u32;
+
+    loop {
+        let before_bytes = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+        match run_download_once(app, &client, url, dest) {
+            Ok(bytes) => return Ok(bytes),
+            Err(AttemptFailure::Terminal(err)) => return Err(err),
+            Err(AttemptFailure::Transient(err)) => {
+                if state.cancel.load(Ordering::SeqCst) {
+                    return Err(if state.paused.load(Ordering::SeqCst) {
+                        AppError::paused()
+                    } else {
+                        AppError::cancelled()
+                    });
+                }
+                let after_bytes = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                if after_bytes.saturating_sub(before_bytes) >= PROGRESS_RESET_BYTES {
+                    consecutive_retries = 0;
+                }
+                if consecutive_retries >= MAX_CONSECUTIVE_RETRIES
+                    || total_retries >= MAX_TOTAL_RETRIES
+                {
+                    return Err(err);
+                }
+                let delay_ms = 1500u64 << consecutive_retries.min(2);
+                consecutive_retries += 1;
+                total_retries += 1;
+                crate::cmds::push_log(
+                    app,
+                    &format!(
+                        "[download] transient stall/error (auto-retry {}/{} in {}ms, saved {} bytes): {}",
+                        consecutive_retries, MAX_CONSECUTIVE_RETRIES, delay_ms, after_bytes, err
+                    ),
+                );
+                wait_backoff_or_cancel(&state, Duration::from_millis(delay_ms))?;
+            }
+        }
+    }
+}
+
+fn run_download_once(
+    app: &AppHandle,
+    client: &reqwest::blocking::Client,
+    url: &str,
+    dest: &Path,
+) -> Result<u64, AttemptFailure> {
     let part = dest.with_extension("part");
     let etag_file = dest.with_extension("etag");
     let mut downloaded: u64 = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
@@ -178,14 +271,6 @@ pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppE
         let _ = fs::remove_file(&part);
         downloaded = 0;
     }
-
-    let client = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        // 大文件下载必须禁用 reqwest 默认的 30 秒总超时，否则慢速连接下 1GB 级安装包必被掐断；
-        // 中断后靠断点续传恢复。HEAD 等小请求单独设超时。
-        .timeout(None)
-        .build()
-        .map_err(|e| AppError::network(e.to_string()))?;
 
     // HEAD 拿总大小（失败不致命）
     let head = client
@@ -205,8 +290,9 @@ pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppE
 
     // 分片已完整且云端未变：直接完成
     if total > 0 && downloaded >= total && head_etag.is_some() && head_etag == stored_etag {
-        fs::rename(&part, dest)
-            .map_err(|e| AppError::new("IO_ERROR", "文件整理失败", e.to_string()))?;
+        fs::rename(&part, dest).map_err(|e| {
+            AttemptFailure::Terminal(AppError::new("IO_ERROR", "文件整理失败", e.to_string()))
+        })?;
         return Ok(total);
     }
 
@@ -221,7 +307,9 @@ pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppE
         }
         resume = true;
     }
-    let mut resp = req.send().map_err(|e| AppError::network(e.to_string()))?;
+    let mut resp = req
+        .send()
+        .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
     let mut status = resp.status().as_u16();
 
     if status == 416 {
@@ -233,7 +321,7 @@ pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppE
         resp = client
             .get(url)
             .send()
-            .map_err(|e| AppError::network(e.to_string()))?;
+            .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
         status = resp.status().as_u16();
     }
 
@@ -265,7 +353,12 @@ pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppE
             }
         }
     } else {
-        return Err(AppError::network(format!("服务器返回 HTTP {}", status)));
+        let err = AppError::network(format!("服务器返回 HTTP {}", status));
+        return Err(if is_retryable_http_status(status) {
+            AttemptFailure::Transient(err)
+        } else {
+            AttemptFailure::Terminal(err)
+        });
     }
 
     let mut file = OpenOptions::new()
@@ -274,7 +367,9 @@ pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppE
         .truncate(downloaded == 0)
         .append(downloaded > 0)
         .open(&part)
-        .map_err(|e| AppError::new("IO_ERROR", "无法写入下载文件", e.to_string()))?;
+        .map_err(|e| {
+            AttemptFailure::Terminal(AppError::new("IO_ERROR", "无法写入下载文件", e.to_string()))
+        })?;
 
     let state: State<DownloadState> = app.state();
     let mut last_emit = Instant::now();
@@ -301,20 +396,30 @@ pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppE
         if state.cancel.load(Ordering::SeqCst) {
             // 暂停与取消都停掉工作线程，但暂停走 PAUSED 事件（前端显示"已暂停"而非失败页）
             let _ = file.flush();
-            return Err(if state.paused.load(Ordering::SeqCst) {
-                AppError::paused()
-            } else {
-                AppError::cancelled()
-            });
+            return Err(AttemptFailure::Terminal(
+                if state.paused.load(Ordering::SeqCst) {
+                    AppError::paused()
+                } else {
+                    AppError::cancelled()
+                },
+            ));
         }
-        let n = resp
-            .read(&mut buf)
-            .map_err(|e| AppError::network(format!("传输中断（已保留进度）：{}", e)))?;
+        let n = match resp.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = file.flush();
+                return Err(AttemptFailure::Transient(AppError::network(format!(
+                    "传输中断（已保留进度）：{}",
+                    e
+                ))));
+            }
+        };
         if n == 0 {
             break;
         }
-        file.write_all(&buf[..n])
-            .map_err(|e| AppError::new("IO_ERROR", "文件写入失败", e.to_string()))?;
+        file.write_all(&buf[..n]).map_err(|e| {
+            AttemptFailure::Terminal(AppError::new("IO_ERROR", "文件写入失败", e.to_string()))
+        })?;
         downloaded += n as u64;
         if last_emit.elapsed() >= Duration::from_millis(250) {
             emit(downloaded);
@@ -322,19 +427,21 @@ pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppE
         }
     }
     emit(downloaded);
-    file.flush()
-        .map_err(|e| AppError::new("IO_ERROR", "文件写入失败", e.to_string()))?;
+    file.flush().map_err(|e| {
+        AttemptFailure::Terminal(AppError::new("IO_ERROR", "文件写入失败", e.to_string()))
+    })?;
     drop(file);
     if total > 0 && downloaded < total {
-        // 连接被提前关闭：保留分片，下次续传
-        return Err(AppError::network(format!(
+        // 连接被提前关闭：保留分片，自动或下次续传
+        return Err(AttemptFailure::Transient(AppError::network(format!(
             "传输提前结束（{} / {} 字节，已保留进度）",
             downloaded, total
-        )));
+        ))));
     }
     let _ = fs::remove_file(dest);
-    fs::rename(&part, dest)
-        .map_err(|e| AppError::new("IO_ERROR", "文件整理失败", e.to_string()))?;
+    fs::rename(&part, dest).map_err(|e| {
+        AttemptFailure::Terminal(AppError::new("IO_ERROR", "文件整理失败", e.to_string()))
+    })?;
     Ok(downloaded)
 }
 
@@ -371,5 +478,23 @@ mod tests {
         assert_eq!(cmp_versions("1.2.3.4", "1.2.10.0"), Some(Less));
         assert_eq!(cmp_versions("1.x", "1.0"), None);
         assert_eq!(cmp_versions("v", "1.0.0"), None);
+    }
+
+    #[test]
+    fn retryable_statuses_and_interruptible_backoff() {
+        assert!(is_retryable_http_status(408));
+        assert!(is_retryable_http_status(429));
+        assert!(is_retryable_http_status(502));
+        assert!(is_retryable_http_status(504));
+        assert!(!is_retryable_http_status(403));
+        assert!(!is_retryable_http_status(404));
+
+        let st = DownloadState::default();
+        assert!(wait_backoff_or_cancel(&st, Duration::from_millis(20)).is_ok());
+
+        st.paused.store(true, Ordering::SeqCst);
+        st.cancel.store(true, Ordering::SeqCst);
+        let err = wait_backoff_or_cancel(&st, Duration::from_secs(5)).unwrap_err();
+        assert_eq!(err.code, "PAUSED");
     }
 }

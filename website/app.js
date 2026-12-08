@@ -49,13 +49,36 @@
     if (!ok) throw new Error('copy failed');
   }
 
+  async function syncLatestVersion() {
+    try {
+      const res = await fetch('/api/latest', { credentials: 'omit' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || typeof data.tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(data.tag)) return;
+      document.querySelectorAll('[data-release-tag]').forEach((el) => {
+        el.textContent = data.tag;
+      });
+    } catch {
+      // Ignore network errors and keep static HTML version
+    }
+  }
+
+  window.addEventListener('load', () => {
+    void syncLatestVersion();
+  }, { once: true });
+
   document.addEventListener('click', async (event) => {
     const dlLink = event.target.closest('a[href]');
     if (dlLink) {
       const href = dlLink.getAttribute('href') || '';
       if (href.endsWith('.exe')) {
+        const isSetup = href.includes('setup.exe');
+        const channel = href.startsWith('/dl/') || href.includes('installer.zktww.cn/dl/')
+          ? 'edge_direct'
+          : 'github_release';
         track('download_installer', {
-          file_name: 'chatgpt-installer.exe',
+          file_name: isSetup ? 'chatgpt-installer-setup.exe' : 'chatgpt-installer.exe',
+          channel,
           page_path: window.location.pathname,
         });
       } else if (href.includes('github.com/zktww/chatgpt-installer')) {

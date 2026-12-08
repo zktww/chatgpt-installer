@@ -1,0 +1,86 @@
+const REPO = 'zktww/chatgpt-installer';
+const LATEST_RELEASE_URL = `https://github.com/${REPO}/releases/latest`;
+const PORTABLE_LATEST_URL = `https://github.com/${REPO}/releases/latest/download/chatgpt-installer.exe`;
+
+function parseVersionFromLocation(location) {
+  if (!location) return null;
+  const match = location.match(/\/releases\/tag\/v?([0-9]+\.[0-9]+\.[0-9]+)(?:[/?#]|$)/i);
+  return match ? match[1] : null;
+}
+
+async function resolveLatestVersion(signal) {
+  const res = await fetch(LATEST_RELEASE_URL, {
+    method: 'HEAD',
+    redirect: 'manual',
+    headers: { 'User-Agent': 'chatgpt-installer-site/1.0' },
+    signal,
+  });
+  return parseVersionFromLocation(res.headers.get('location'));
+}
+
+async function handle(request) {
+  const url = new URL(request.url);
+  const kind = url.searchParams.get('kind') === 'setup' ? 'setup' : 'portable';
+
+  let upstreamUrl = PORTABLE_LATEST_URL;
+  let filename = 'chatgpt-installer.exe';
+
+  try {
+    if (kind === 'setup') {
+      const ver = await resolveLatestVersion(request.signal);
+      if (!ver) {
+        return Response.redirect(LATEST_RELEASE_URL, 302);
+      }
+      filename = `chatgpt-installer_${ver}_x64-setup.exe`;
+      upstreamUrl = `https://github.com/${REPO}/releases/download/v${ver}/${filename}`;
+    }
+
+    const reqHeaders = { 'User-Agent': 'chatgpt-installer-site/1.0' };
+    const range = request.headers.get('range');
+    const ifRange = request.headers.get('if-range');
+    if (range) reqHeaders.Range = range;
+    if (ifRange) reqHeaders['If-Range'] = ifRange;
+
+    const upstream = await fetch(upstreamUrl, {
+      method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+      redirect: 'follow',
+      headers: reqHeaders,
+      signal: request.signal,
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      console.error(`[download] upstream status=${upstream.status} url=${upstreamUrl}`);
+      return Response.redirect(upstreamUrl, 302);
+    }
+
+    const headers = new Headers();
+    headers.set('Content-Type', 'application/octet-stream');
+    headers.set('Content-Disposition', `attachment; filename="${filename}"`);
+    headers.set('X-Content-Type-Options', 'nosniff');
+
+    for (const key of ['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+      const val = upstream.headers.get(key);
+      if (val) headers.set(key, val);
+    }
+
+    if (upstream.status === 200 && !range) {
+      headers.set('Cache-Control', 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400');
+    }
+
+    return new Response(request.method === 'HEAD' ? null : upstream.body, {
+      status: upstream.status,
+      headers,
+    });
+  } catch (error) {
+    console.error('[download] proxy error:', error);
+    return Response.redirect(upstreamUrl, 302);
+  }
+}
+
+export async function GET(request) {
+  return handle(request);
+}
+
+export async function HEAD(request) {
+  return handle(request);
+}

@@ -1,0 +1,53 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const pkgPath = path.join(root, 'package.json');
+const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+const nextVer = (process.argv[2] || pkg.version).trim().replace(/^v/i, '');
+
+if (!/^\d+\.\d+\.\d+$/.test(nextVer)) {
+  console.error(`Invalid version "${nextVer}" (expected x.y.z)`);
+  process.exit(1);
+}
+
+// 1. package.json
+if (pkg.version !== nextVer) {
+  pkg.version = nextVer;
+  fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+}
+
+// 2. src-tauri/tauri.conf.json
+const tauriConfPath = path.join(root, 'src-tauri/tauri.conf.json');
+const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
+tauriConf.version = nextVer;
+fs.writeFileSync(tauriConfPath, `${JSON.stringify(tauriConf, null, 2)}\n`);
+
+// 3. src-tauri/Cargo.toml
+const cargoPath = path.join(root, 'src-tauri/Cargo.toml');
+const cargo = fs.readFileSync(cargoPath, 'utf8').replace(
+  /^version\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"/m,
+  `version = "${nextVer}"`
+);
+fs.writeFileSync(cargoPath, cargo);
+
+// 4. website/index.html, website/en/index.html, website/llms.txt
+for (const rel of ['website/index.html', 'website/en/index.html']) {
+  const p = path.join(root, rel);
+  let html = fs.readFileSync(p, 'utf8');
+  html = html.replace(/"softwareVersion":\s*"[0-9]+\.[0-9]+\.[0-9]+"/g, `"softwareVersion": "${nextVer}"`);
+  html = html.replace(/(<b[^>]*data-release-tag[^>]*>)v[0-9]+\.[0-9]+\.[0-9]+(<\/b>)/g, `$1v${nextVer}$2`);
+  html = html.replace(/(<span[^>]*data-release-tag[^>]*>)v[0-9]+\.[0-9]+\.[0-9]+(<\/span>)/g, `$1v${nextVer}$2`);
+  fs.writeFileSync(p, html);
+}
+
+const llmsPath = path.join(root, 'website/llms.txt');
+const llms = fs.readFileSync(llmsPath, 'utf8').replace(
+  /^- Current Version:\s*v[0-9]+\.[0-9]+\.[0-9]+/m,
+  `- Current Version: v${nextVer}`
+);
+fs.writeFileSync(llmsPath, llms);
+
+console.log(`Synced version v${nextVer} across package.json, tauri.conf.json, Cargo.toml, and website/`);

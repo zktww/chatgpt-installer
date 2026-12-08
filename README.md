@@ -4,7 +4,7 @@
 
 [![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/github/v/release/zktww/chatgpt-installer?color=0f8f6e&label=release&cacheSeconds=14400)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=14400)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pr/482214.svg)](https://winget.zktww.cn/pr/482214) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.8MB%20单文件-0f8f6e)
 
-[官方网站](https://installer.zktww.cn) · [English Website](https://installer.zktww.cn/en/) · [直接下载便携版 (.exe)](https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
+[官方网站](https://installer.zktww.cn) · [English Website](https://installer.zktww.cn/en/) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
 ![应用截图](docs/screenshot-home.png)
 
@@ -70,11 +70,11 @@
 
 1. 任选一种方式获取：
    - **winget**（[查看审核进度](https://winget.zktww.cn/pr/482214)，通过后可用）：`winget install zktww.ChatGPTInstaller`
-   - **便携版（推荐）**：到 [Releases](../../releases) 下载 `chatgpt-installer.exe`，双击即用，无需安装
-   - **安装版**：到 [Releases](../../releases) 下载 `chatgpt-installer_x.x.x_x64-setup.exe`（会创建开始菜单快捷方式）
-   - **PowerShell 一行启动**（用命令行下载的文件不带浏览器的下载标记，不会触发 SmartScreen 提示）：
+   - **便携版（推荐）**：[官网高速直连下载](https://installer.zktww.cn/dl/chatgpt-installer.exe) 或前往 [GitHub Releases](../../releases) 下载 `chatgpt-installer.exe`，双击即用，无需安装
+   - **安装版**：[官网高速直连下载](https://installer.zktww.cn/dl/chatgpt-installer-setup.exe) 或前往 [GitHub Releases](../../releases) 下载 `chatgpt-installer_x.x.x_x64-setup.exe`（会创建开始菜单快捷方式）
+   - **PowerShell 一行启动**（用命令行下载的文件不带浏览器的下载标记，不会触发 SmartScreen 提示，国内亦可直接拉取）：
      ```powershell
-     curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"
+     curl.exe -L https://installer.zktww.cn/dl/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"
      ```
 2. 双击运行，按向导完成环境检测、下载、安全校验和安装。后续可在首页检查更新，或通过「设置」管理下载目录、自动更新和卸载。
 
@@ -159,6 +159,8 @@ chatgpt-installer/
 | `0x80073CFD` | 系统未开启应用旁加载 | 点击「继续」，安装器会自动请求一次管理员权限开启旁加载并继续安装 |
 | `0x800B0109` | 签名证书链不受信任 | 安装包损坏或系统根证书缺失，点「重试」会自动清理坏包并重新下载 |
 | `0x80073D28` | 策略要求管理员权限 | 点击「继续」或右键以管理员身份运行 |
+| `0x80070070` / `0x80073CF4` | 系统盘（C 盘）空间不足 | 即使下载目录改到其他盘，MSIX 仍需在 C 盘展开约 2 GB，清理 C 盘后点「重试」 |
+| `0x80073CF9` / `0x80070422` | 应用部署服务被禁用（精简版常见） | 在 `services.msc` 中将 `AppXSvc`、`ClipSVC` 与 `Windows Update` 设为「手动」后重试 |
 | `NEED_ELEVATION` | 当前操作需要管理员权限 | 点击页面按钮，程序会自动提权重启并无缝续跑当前步骤 |
 | `UAC_CANCELLED` | 取消了 UAC 权限确认 | 点击「重试」并在系统弹窗中点「是」 |
 

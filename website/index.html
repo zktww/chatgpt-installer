@@ -11,12 +11,19 @@
   <meta name="msvalidate.01" content="69DBD8B0D2C214B388DB931B3F2DF43D">
   <link rel="canonical" href="https://installer.zktww.cn/">
 
-  <script async src="https://www.googletagmanager.com/gtag/js?id=G-EZ3T142P8H"></script>
   <script>
     window.dataLayer = window.dataLayer || [];
     function gtag(){dataLayer.push(arguments);}
     gtag('js', new Date());
     gtag('config', 'G-EZ3T142P8H');
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        var s = document.createElement('script');
+        s.async = true;
+        s.src = 'https://www.googletagmanager.com/gtag/js?id=G-EZ3T142P8H';
+        document.head.appendChild(s);
+      }, 120);
+    }, { once: true });
   </script>
   <link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/">
   <link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/">
@@ -59,7 +66,7 @@
         "fileSize": "5.8 MB",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://installer.zktww.cn/",
-        "downloadUrl": "https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe",
+        "downloadUrl": "https://installer.zktww.cn/dl/chatgpt-installer.exe",
         "releaseNotes": "https://github.com/zktww/chatgpt-installer/releases/latest",
         "screenshot": "https://installer.zktww.cn/assets/screenshot-home.png",
         "image": "https://installer.zktww.cn/assets/icon.png",
@@ -152,7 +159,7 @@
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
           GitHub
         </a>
-        <a class="btn btn-primary pc-only" href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">免费下载</a>
+        <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">免费下载</a>
         <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器打开即可下载">复制链接</button>
       </div>
     </div>
@@ -163,16 +170,16 @@
       <div class="wrap">
         <div>
           <a class="pill" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">
-            <b>v1.5.0</b>
+            <b data-release-tag>v1.5.0</b>
             <span>新增安装助手新版提醒、运行中覆盖前确认</span>
           </a>
           <h1>不用微软商店，<br>直装<em>官方 ChatGPT</em></h1>
           <p class="lead">直接从 OpenAI 官方源拉取 Windows 桌面版原包，安装前在本机完成四重数字签名校验。支持大包断点续传、一键无损更新与 LTSC 系统，5.8 MB 单文件免安装即开即用。</p>
 
           <div class="cta-row">
-            <a class="btn btn-primary pc-only" href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">
+            <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16h12"/></svg>
-              下载便携版 <small>5.8 MB 单文件</small>
+              高速下载便携版 <small>5.8 MB 单文件</small>
             </a>
             <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制链接，请在电脑上打开" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器即可一键下载">
               复制电脑端下载链接
@@ -184,10 +191,10 @@
           </div>
 
           <p class="alt-dl pc-only">
-            需要创建开始菜单或桌面快捷方式？可前往 <a href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">Releases 下载安装向导版 (2.1 MB)</a>，或使用 <a href="#cli">命令行一行启动</a>。
+            其他渠道：<a href="/dl/chatgpt-installer-setup.exe">安装向导版 (2.1 MB)</a> · <a href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">GitHub 原源直链</a> · <a href="#cli">PowerShell 一行启动</a>
           </p>
           <p class="alt-dl h5-only">
-            当前为手机访问（需在 Windows 电脑运行），也可 <button type="button" data-copy="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe" data-done="已复制直链" data-toast="已复制 .exe 安装器直链">直接复制 .exe 下载直链</button>。
+            当前为手机访问（需在 Windows 电脑运行），也可 <button type="button" data-copy="https://installer.zktww.cn/dl/chatgpt-installer.exe" data-done="已复制直链" data-toast="已复制 .exe 高速下载直链">直接复制 .exe 高速直链</button>。
           </p>
 
           <div class="meta">
@@ -459,8 +466,8 @@
         <div class="cmd">
           <div class="cmd-row">
             <span class="cmd-label">PowerShell</span>
-            <code>curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"</code>
-            <button type="button" class="copy-btn" data-copy="curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o &quot;$env:TEMP\chatgpt-installer.exe&quot;; Start-Process &quot;$env:TEMP\chatgpt-installer.exe&quot;" data-done="已复制" data-toast="已复制 PowerShell 启动命令">复制</button>
+            <code>curl.exe -L https://installer.zktww.cn/dl/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"</code>
+            <button type="button" class="copy-btn" data-copy="curl.exe -L https://installer.zktww.cn/dl/chatgpt-installer.exe -o &quot;$env:TEMP\chatgpt-installer.exe&quot;; Start-Process &quot;$env:TEMP\chatgpt-installer.exe&quot;" data-done="已复制" data-toast="已复制 PowerShell 启动命令">复制</button>
           </div>
           <div class="cmd-row">
             <span class="cmd-label">WinGet</span>
@@ -516,9 +523,9 @@
           <p>5.8 MB 单文件免安装 · 直连官方源 · 本地四重签名核验</p>
         </div>
         <div class="band-actions">
-          <a class="btn btn-primary pc-only" href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">下载 Windows 便携版</a>
+          <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">高速下载 Windows 便携版</a>
           <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制链接" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器打开即可下载">复制电脑端下载链接</button>
-          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">查看更新日志 (v1.5.0)</a>
+          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">查看更新日志 (<span data-release-tag>v1.5.0</span>)</a>
         </div>
       </div>
     </div>

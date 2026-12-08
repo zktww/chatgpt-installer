@@ -8,6 +8,10 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 use crate::constants::LICENSE_URL;
+#[cfg(any(windows, test))]
+use crate::constants::{EXPECTED_IDENTITY, PACKAGE_FAMILY};
+#[cfg(any(windows, test))]
+use crate::download::cmp_versions;
 use crate::download::download_small_file;
 use crate::errors::AppError;
 #[cfg(windows)]
@@ -220,9 +224,87 @@ pub fn uninstall_package(app: &AppHandle, remove_data: bool) -> Result<Vec<Strin
     }
 }
 
-/// 本机已安装的 ChatGPT 版本（Get-AppxPackage）；未安装返回 None。
+/// 从 MSIX `PackageFullName`（形如 `OpenAI.Codex_26.1123.13983.0_x64__2p2nqsd0c76g0`）中提取版本号。
+/// 同时校验包名与官方 PublisherId 后缀，防止同名无关测试包干扰。
+#[cfg(any(windows, test))]
+pub(crate) fn parse_chatgpt_package_full_name(full_name: &str) -> Option<String> {
+    let publisher_id = PACKAGE_FAMILY
+        .rsplit_once('_')
+        .map(|(_, id)| id)
+        .unwrap_or("2p2nqsd0c76g0");
+    let parts: Vec<&str> = full_name.trim().split('_').collect();
+    if parts.len() != 5 {
+        return None;
+    }
+    if !parts[0].eq_ignore_ascii_case(EXPECTED_IDENTITY)
+        || !parts[4].eq_ignore_ascii_case(publisher_id)
+    {
+        return None;
+    }
+    let ver = parts[1].trim();
+    cmp_versions(ver, "0.0.0")?;
+    Some(ver.to_string())
+}
+
+#[cfg(any(windows, test))]
+fn pick_highest_package_version<I, S>(names: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut best: Option<String> = None;
+    for name in names {
+        let Some(ver) = parse_chatgpt_package_full_name(name.as_ref()) else {
+            continue;
+        };
+        let replace = match best.as_deref() {
+            None => true,
+            Some(cur) => matches!(cmp_versions(&ver, cur), Some(std::cmp::Ordering::Greater)),
+        };
+        if replace {
+            best = Some(ver);
+        }
+    }
+    best
+}
+
+/// 优先从当前用户 AppModel 注册表直读已安装版本（约 1ms，避免每次启动拉起 PowerShell 冷启动 1~2s）：
+/// - `Some(Some(ver))`：明确检测到当前用户已安装 `ver`；
+/// - `Some(None)`：注册表仓库可读且非空，明确未安装；
+/// - `None`：注册表项不可读或异常为空，交由调用方回退 PowerShell `Get-AppxPackage`。
+#[cfg(windows)]
+fn installed_version_from_registry() -> Option<Option<String>> {
+    const REPO_PACKAGES_KEY: &str =
+        r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let pkgs = hkcu.open_subkey(REPO_PACKAGES_KEY).ok()?;
+    let mut total_keys = 0usize;
+    let mut matched = Vec::new();
+    for key_name in pkgs.enum_keys().flatten() {
+        total_keys += 1;
+        if key_name
+            .get(..EXPECTED_IDENTITY.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(EXPECTED_IDENTITY))
+        {
+            matched.push(key_name);
+        }
+    }
+    if let Some(ver) = pick_highest_package_version(&matched) {
+        return Some(Some(ver));
+    }
+    if total_keys > 0 {
+        Some(None)
+    } else {
+        None
+    }
+}
+
+/// 本机已安装的 ChatGPT 版本；优先毫秒级读取 AppModel 注册表，异常时回退 PowerShell。
 #[cfg(windows)]
 pub fn installed_app_version() -> Option<String> {
+    if let Some(found) = installed_version_from_registry() {
+        return found;
+    }
     let out =
         ps::run("(Get-AppxPackage -Name 'OpenAI.Codex' | Select-Object -First 1).Version").ok()?;
     if !out.status.success() {
@@ -239,4 +321,40 @@ pub fn installed_app_version() -> Option<String> {
 #[cfg(not(windows))]
 pub fn installed_app_version() -> Option<String> {
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_package_full_name_and_picks_latest() {
+        assert_eq!(
+            parse_chatgpt_package_full_name("OpenAI.Codex_26.1123.13983.0_x64__2p2nqsd0c76g0"),
+            Some("26.1123.13983.0".to_string())
+        );
+        assert_eq!(
+            parse_chatgpt_package_full_name("openai.codex_1.2025.301.0_arm64__2P2NQSD0C76G0"),
+            Some("1.2025.301.0".to_string())
+        );
+        // 拒绝不同 PublisherId 或非官方包名
+        assert_eq!(
+            parse_chatgpt_package_full_name("OpenAI.Codex_26.1.0.0_x64__8wekyb3d8bbwe"),
+            None
+        );
+        assert_eq!(
+            parse_chatgpt_package_full_name(
+                "Microsoft.WindowsCalculator_11.2405.2.0_x64__8wekyb3d8bbwe"
+            ),
+            None
+        );
+        assert_eq!(
+            pick_highest_package_version([
+                "Microsoft.ScreenSketch_11.2409.25.0_x64__8wekyb3d8bbwe",
+                "OpenAI.Codex_1.2025.301.0_x64__2p2nqsd0c76g0",
+                "OpenAI.Codex_26.1123.13983.0_x64__2p2nqsd0c76g0",
+            ]),
+            Some("26.1123.13983.0".to_string())
+        );
+    }
 }

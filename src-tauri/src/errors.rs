@@ -111,6 +111,35 @@ impl AppError {
                 "已安装更新版本的 ChatGPT",
                 "当前安装包版本低于已安装版本，无需重复安装。",
             )
+        } else if o.contains("0X80070070") || o.contains("0X80073CF4") {
+            let code = if o.contains("0X80073CF4") {
+                "0x80073CF4"
+            } else {
+                "0x80070070"
+            };
+            Self::new(
+                code,
+                "系统盘可用空间不足，无法展开应用包",
+                "即使下载目录改到了其他盘，Windows 安装 MSIX 仍需在 C 盘（WindowsApps）解压约 2 GB 文件。请清理 C 盘空间后重试。",
+            )
+        } else if o.contains("0X80073CF9") {
+            Self::new(
+                "0x80073CF9",
+                "Windows 应用部署服务异常（精简版系统常见）",
+                "请按 Win+R 输入 services.msc，确认 AppX Deployment Service (AppXSvc)、Client License Service (ClipSVC) 与 Windows Update 未被禁用，或重启电脑后重试。",
+            )
+        } else if o.contains("0X80070422") {
+            Self::new(
+                "0x80070422",
+                "系统关键安装服务被禁用",
+                "系统优化工具或精简版镜像禁用了 AppXSvc / ClipSVC / Windows Update 服务。请在 services.msc 中将其启动类型恢复为「手动」后重试。",
+            )
+        } else if o.contains("0X80073CF6") {
+            Self::new(
+                "0x80073CF6",
+                "应用包注册失败",
+                "可能是旧版包缓存冲突或系统组件异常。建议重启电脑后重试，或先在右上角「设置 → 卸载 ChatGPT」清理后再安装。",
+            )
         } else {
             // 未知错误：保留原始输出片段，方便排错
             let snippet: String = output.chars().take(400).collect();
@@ -169,6 +198,26 @@ mod tests {
         assert_eq!(
             AppError::from_deploy_output("error 0x80073D06").code,
             "0x80073D06"
+        );
+        assert_eq!(
+            AppError::from_deploy_output("HRESULT 0x80070070 disk full").code,
+            "0x80070070"
+        );
+        assert_eq!(
+            AppError::from_deploy_output("Deployment failed with 0x80073cf4").code,
+            "0x80073CF4"
+        );
+        assert_eq!(
+            AppError::from_deploy_output("Install failed 0x80073cf9").code,
+            "0x80073CF9"
+        );
+        assert_eq!(
+            AppError::from_deploy_output("Service disabled 0x80070422").code,
+            "0x80070422"
+        );
+        assert_eq!(
+            AppError::from_deploy_output("Package could not be registered 0x80073CF6").code,
+            "0x80073CF6"
         );
     }
 

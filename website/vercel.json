@@ -1,5 +1,15 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/dl/chatgpt-installer.exe",
+      "destination": "/api/download?kind=portable"
+    },
+    {
+      "source": "/dl/chatgpt-installer-setup.exe",
+      "destination": "/api/download?kind=setup"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
