@@ -10,6 +10,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -200,14 +201,80 @@ enum AttemptFailure {
     Transient(AppError),
 }
 
+struct TimeoutReader {
+    rx: mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,
+}
+
+impl TimeoutReader {
+    fn spawn<R: Read + Send + 'static>(mut reader: R) -> Self {
+        let (tx, rx) = mpsc::sync_channel(4);
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 256 * 1024];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx.send(Ok(buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        break;
+                    }
+                }
+            }
+        });
+        Self { rx }
+    }
+
+    /// 读取下一块数据：每 200ms 轮询取消/暂停标记，连续超过 `stall_timeout` 无数据则判定断流。
+    fn next_chunk(
+        &self,
+        state: &DownloadState,
+        stall_timeout: Duration,
+    ) -> Result<Option<Vec<u8>>, AttemptFailure> {
+        let idle_since = Instant::now();
+        loop {
+            if state.cancel.load(Ordering::SeqCst) {
+                return Err(AttemptFailure::Terminal(
+                    if state.paused.load(Ordering::SeqCst) {
+                        AppError::paused()
+                    } else {
+                        AppError::cancelled()
+                    },
+                ));
+            }
+            let remain = stall_timeout.saturating_sub(idle_since.elapsed());
+            if remain.is_zero() {
+                return Err(AttemptFailure::Transient(AppError::network(format!(
+                    "连接超过 {} 秒无数据响应（已保留进度）",
+                    stall_timeout.as_secs()
+                ))));
+            }
+            let tick = remain.min(Duration::from_millis(200));
+            match self.rx.recv_timeout(tick) {
+                Ok(Ok(chunk)) => return Ok(Some(chunk)),
+                Ok(Err(e)) => {
+                    return Err(AttemptFailure::Transient(AppError::network(format!(
+                        "传输中断（已保留进度）：{}",
+                        e
+                    ))));
+                }
+                Err(RecvTimeoutError::Disconnected) => return Ok(None),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+}
+
 /// 带断点续传与断流自动重连的大文件下载。阻塞执行，调用方应在独立线程中调用。
 /// 通过 `download-progress` 事件汇报进度，结果由调用方转成 done / paused / error 事件。
 pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppError> {
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(15))
-        .read_timeout(READ_STALL_TIMEOUT)
-        // 大文件下载必须禁用 reqwest 默认的总时长超时，仅启用上面的单次读取空闲超时（25s）；
-        // 慢速稳定连接可持续下载数十分钟，静默卡死则自动触发下方 Range 重连。
+        // 大文件下载必须禁用 reqwest 默认的总时长超时，改由下方 TimeoutReader 控制单次读取空闲超时（25s）；
+        // 慢速稳定连接可持续下载数十分钟，静默卡死则自动触发 Range 重连且暂停响应 ≤ 200ms。
         .timeout(None)
         .build()
         .map_err(|e| AppError::network(e.to_string()))?;
@@ -390,37 +457,20 @@ fn run_download_once(
     };
     emit(downloaded);
 
-    // reqwest blocking::Response 没有 chunk()，用 Read 分块读取
-    let mut buf = vec![0u8; 256 * 1024];
+    let reader = TimeoutReader::spawn(resp);
     loop {
-        if state.cancel.load(Ordering::SeqCst) {
-            // 暂停与取消都停掉工作线程，但暂停走 PAUSED 事件（前端显示"已暂停"而非失败页）
-            let _ = file.flush();
-            return Err(AttemptFailure::Terminal(
-                if state.paused.load(Ordering::SeqCst) {
-                    AppError::paused()
-                } else {
-                    AppError::cancelled()
-                },
-            ));
-        }
-        let n = match resp.read(&mut buf) {
-            Ok(n) => n,
-            Err(e) => {
+        let chunk = match reader.next_chunk(&state, READ_STALL_TIMEOUT) {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(fail) => {
                 let _ = file.flush();
-                return Err(AttemptFailure::Transient(AppError::network(format!(
-                    "传输中断（已保留进度）：{}",
-                    e
-                ))));
+                return Err(fail);
             }
         };
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buf[..n]).map_err(|e| {
+        file.write_all(&chunk).map_err(|e| {
             AttemptFailure::Terminal(AppError::new("IO_ERROR", "文件写入失败", e.to_string()))
         })?;
-        downloaded += n as u64;
+        downloaded += chunk.len() as u64;
         if last_emit.elapsed() >= Duration::from_millis(250) {
             emit(downloaded);
             last_emit = Instant::now();
@@ -496,5 +546,20 @@ mod tests {
         st.cancel.store(true, Ordering::SeqCst);
         let err = wait_backoff_or_cancel(&st, Duration::from_secs(5)).unwrap_err();
         assert_eq!(err.code, "PAUSED");
+    }
+
+    #[test]
+    fn timeout_reader_detects_stall() {
+        struct HangingReader;
+        impl Read for HangingReader {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_secs(5));
+                Ok(0)
+            }
+        }
+        let st = DownloadState::default();
+        let reader = TimeoutReader::spawn(HangingReader);
+        let res = reader.next_chunk(&st, Duration::from_millis(120));
+        assert!(matches!(res, Err(AttemptFailure::Transient(_))));
     }
 }
