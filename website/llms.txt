@@ -11,7 +11,7 @@
 - Direct NSIS Setup Download (2.1 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer-setup.exe
 - GitHub Release Portable Download: https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe
 - WinGet Package ID: `zktww.ChatGPTInstaller`
-- Current Version: v1.5.0
+- Current Version: v1.5.1
 - Supported OS: Windows 10 (Build 19041 / 2004+) & Windows 11, including Windows Enterprise LTSC / systems without Microsoft Store
 - Supported Architectures: x64 & native ARM64 (auto-detected via Win32 `IsWow64Process2`)
 

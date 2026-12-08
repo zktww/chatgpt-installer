@@ -13,10 +13,19 @@ if (!/^\d+\.\d+\.\d+$/.test(nextVer)) {
   process.exit(1);
 }
 
-// 1. package.json
+// 1. package.json & package-lock.json
 if (pkg.version !== nextVer) {
   pkg.version = nextVer;
   fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+}
+const pkgLockPath = path.join(root, 'package-lock.json');
+if (fs.existsSync(pkgLockPath)) {
+  const pkgLock = JSON.parse(fs.readFileSync(pkgLockPath, 'utf8'));
+  pkgLock.version = nextVer;
+  if (pkgLock.packages && pkgLock.packages['']) {
+    pkgLock.packages[''].version = nextVer;
+  }
+  fs.writeFileSync(pkgLockPath, `${JSON.stringify(pkgLock, null, 2)}\n`);
 }
 
 // 2. src-tauri/tauri.conf.json
@@ -25,13 +34,22 @@ const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
 tauriConf.version = nextVer;
 fs.writeFileSync(tauriConfPath, `${JSON.stringify(tauriConf, null, 2)}\n`);
 
-// 3. src-tauri/Cargo.toml
+// 3. src-tauri/Cargo.toml & src-tauri/Cargo.lock
 const cargoPath = path.join(root, 'src-tauri/Cargo.toml');
 const cargo = fs.readFileSync(cargoPath, 'utf8').replace(
   /^version\s*=\s*"[0-9]+\.[0-9]+\.[0-9]+"/m,
   `version = "${nextVer}"`
 );
 fs.writeFileSync(cargoPath, cargo);
+
+const cargoLockPath = path.join(root, 'src-tauri/Cargo.lock');
+if (fs.existsSync(cargoLockPath)) {
+  const cargoLock = fs.readFileSync(cargoLockPath, 'utf8').replace(
+    /(\[\[package\]\]\r?\nname = "chatgpt-installer"\r?\nversion = ")[0-9]+\.[0-9]+\.[0-9]+(")/,
+    `$1${nextVer}$2`
+  );
+  fs.writeFileSync(cargoLockPath, cargoLock);
+}
 
 // 4. website/index.html, website/en/index.html, website/llms.txt
 for (const rel of ['website/index.html', 'website/en/index.html']) {
@@ -50,4 +68,4 @@ const llms = fs.readFileSync(llmsPath, 'utf8').replace(
 );
 fs.writeFileSync(llmsPath, llms);
 
-console.log(`Synced version v${nextVer} across package.json, tauri.conf.json, Cargo.toml, and website/`);
+console.log(`Synced version v${nextVer} across package.json, lockfiles, tauri.conf.json, Cargo.toml, and website/`);
