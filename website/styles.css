@@ -274,10 +274,50 @@ h1 em {
   max-width: 32em;
 }
 
+.official-live {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 16px;
+  padding: 7px 13px;
+  border-radius: 10px;
+  background: #eaf7f2;
+  border: 1px solid #cae6db;
+  font-size: 13px;
+  color: #1c3f33;
+  font-variant-numeric: tabular-nums;
+}
+
+.official-live strong {
+  color: var(--brand-ink);
+  font-weight: 720;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 3px rgba(15, 143, 110, 0.18);
+  flex-shrink: 0;
+}
+
+.live-sep {
+  color: #93b8aa;
+}
+
+.live-meta {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
 .cta-row {
   display: flex;
   gap: 12px;
-  margin: 28px 0 12px;
+  margin: 22px 0 12px;
   flex-wrap: wrap;
 }
 
@@ -1040,8 +1080,23 @@ footer {
   .lead {
     font-size: 15px;
   }
+  .official-live {
+    margin-top: 14px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    width: 100%;
+    gap: 2px 8px;
+  }
+  .live-sep {
+    display: none;
+  }
+  .live-meta {
+    flex-basis: 100%;
+    padding-left: 15px;
+    font-size: 12px;
+  }
   .cta-row {
-    margin: 22px 0 10px;
+    margin: 18px 0 10px;
   }
   .cta-row .btn {
     width: 100%;

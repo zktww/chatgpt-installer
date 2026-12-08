@@ -49,14 +49,15 @@
     if (!ok) throw new Error('copy failed');
   }
 
-  function isNewerVersion(remoteTag, currentTag) {
+  function compareVersion(remoteTag, currentTag) {
     const parse = (s) => String(s || '').trim().replace(/^v/i, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
     const a = parse(remoteTag);
     const b = parse(currentTag);
-    for (let i = 0; i < 3; i += 1) {
-      if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+    const len = Math.max(a.length, b.length, 3);
+    for (let i = 0; i < len; i += 1) {
+      if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0) ? 1 : -1;
     }
-    return false;
+    return 0;
   }
 
   async function syncLatestVersion() {
@@ -64,12 +65,42 @@
       const res = await fetch('/api/latest', { credentials: 'omit' });
       if (!res.ok) return;
       const data = await res.json();
-      if (!data || typeof data.tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(data.tag)) return;
-      document.querySelectorAll('[data-release-tag]').forEach((el) => {
-        if (isNewerVersion(data.tag, el.textContent)) {
-          el.textContent = data.tag;
+      if (data && typeof data.tag === 'string' && /^v\d+\.\d+\.\d+$/.test(data.tag)) {
+        document.querySelectorAll('[data-release-tag]').forEach((el) => {
+          if (compareVersion(data.tag, el.textContent) > 0) {
+            el.textContent = data.tag;
+          }
+        });
+      }
+      const off = data && data.official;
+      if (off && typeof off.version === 'string' && /^\d+(?:\.\d+){1,4}$/.test(off.version)) {
+        const nextTag = `v${off.version}`;
+        let allowMetaUpdate = true;
+        document.querySelectorAll('[data-official-ver]').forEach((el) => {
+          const cmp = compareVersion(nextTag, el.textContent);
+          if (cmp >= 0) {
+            el.textContent = nextTag;
+          } else {
+            allowMetaUpdate = false;
+          }
+        });
+        if (allowMetaUpdate && (off.updatedAt || off.sizeMb)) {
+          const isEn = (document.documentElement.lang || '').toLowerCase().startsWith('en');
+          const parts = [];
+          if (off.updatedAt) {
+            parts.push(isEn ? `Released ${off.updatedAt}` : `${off.updatedAt} 发布`);
+          }
+          if (off.sizeMb) {
+            parts.push(`${off.sizeMb} MB`);
+          }
+          if (parts.length > 0) {
+            const metaText = parts.join(' · ');
+            document.querySelectorAll('[data-official-meta]').forEach((el) => {
+              el.textContent = metaText;
+            });
+          }
         }
-      });
+      }
     } catch {
       // Ignore network errors and keep static HTML version
     }
