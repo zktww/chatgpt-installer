@@ -274,8 +274,7 @@ where
 /// - `None`：注册表项不可读或异常为空，交由调用方回退 PowerShell `Get-AppxPackage`。
 #[cfg(windows)]
 fn installed_version_from_registry() -> Option<Option<String>> {
-    const REPO_PACKAGES_KEY: &str =
-        r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+    const REPO_PACKAGES_KEY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
     let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     let pkgs = hkcu.open_subkey(REPO_PACKAGES_KEY).ok()?;
     let mut total_keys = 0usize;
