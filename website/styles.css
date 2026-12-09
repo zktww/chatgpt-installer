@@ -223,15 +223,21 @@ svg {
 .hero .wrap {
   position: relative;
   display: grid;
-  grid-template-columns: 1fr 1.12fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
   gap: 52px;
   align-items: center;
+}
+
+.hero .wrap > *,
+.sec > * {
+  min-width: 0;
 }
 
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  max-width: 100%;
   padding: 5px 13px 5px 6px;
   border-radius: 999px;
   background: #fff;
@@ -246,12 +252,21 @@ svg {
 }
 
 .pill b {
+  flex: 0 0 auto;
+  white-space: nowrap;
   background: var(--tint);
   color: var(--brand-ink);
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 700;
+}
+
+.pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 h1 {
@@ -742,10 +757,11 @@ h2 {
 }
 
 .check small {
+  display: block;
   font-size: 12.5px;
   color: var(--quiet);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .badge {
@@ -1009,14 +1025,14 @@ footer {
   }
   .hero .wrap,
   .sec {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 36px;
   }
   h1 {
     font-size: 42px;
   }
   .grid3 {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1031,6 +1047,9 @@ footer {
   .h5-only {
     display: inline-flex;
   }
+  span.h5-only {
+    display: inline;
+  }
   p.h5-only {
     display: block;
   }
@@ -1043,14 +1062,15 @@ footer {
     gap: 8px;
   }
   .logo img {
-    width: 26px;
-    height: 26px;
+    width: 28px;
+    height: 28px;
   }
   .logo span small {
     font-size: 11px;
   }
   .nav-cta {
     gap: 6px;
+    flex-shrink: 0;
   }
   .nav-cta .btn,
   .lang-switch {
@@ -1059,26 +1079,28 @@ footer {
     font-size: 12.5px;
   }
   .hero {
-    padding: 32px 0 28px;
+    padding: 24px 0 26px;
   }
   .hero .wrap {
-    gap: 26px;
+    gap: 22px;
   }
   .pill {
     font-size: 12px;
-    max-width: 100%;
+    gap: 7px;
+    padding: 4px 11px 4px 5px;
   }
-  .pill span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .pill b {
+    font-size: 11px;
+    padding: 2px 8px;
   }
   h1 {
     font-size: 31px;
-    margin: 15px 0 12px;
+    line-height: 1.2;
+    margin: 14px 0 11px;
   }
   .lead {
-    font-size: 15px;
+    font-size: 14.5px;
+    line-height: 1.62;
   }
   .official-live {
     margin-top: 14px;
@@ -1096,88 +1118,126 @@ footer {
     font-size: 12px;
   }
   .cta-row {
-    margin: 18px 0 10px;
+    gap: 10px;
+    margin: 16px 0 10px;
   }
   .cta-row .btn {
     width: 100%;
+    height: 44px;
+    font-size: 14.5px;
   }
   .alt-dl {
     font-size: 12.5px;
+    line-height: 1.55;
     margin-bottom: 14px;
   }
+  .meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, auto));
+    justify-content: start;
+    gap: 6px 16px;
+    font-size: 12.5px;
+  }
+  .window {
+    border-radius: 11px;
+    box-shadow: 0 18px 44px rgba(13, 59, 44, 0.14), 0 2px 5px rgba(13, 59, 44, 0.06);
+  }
+  .window-bar {
+    height: 28px;
+    padding: 0 4px 0 11px;
+    font-size: 11px;
+  }
+  .window-bar .ctl span {
+    width: 24px;
+    height: 20px;
+    font-size: 10px;
+  }
   .trust .wrap {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   .trust-item {
-    padding: 15px 8px 15px 0;
-    gap: 10px;
+    padding: 14px 8px 14px 0;
+    gap: 9px;
   }
   .trust-item + .trust-item {
     padding-left: 0;
     border-left: 0;
   }
   .trust-item:nth-child(even) {
-    padding-left: 12px;
+    padding-left: 11px;
     border-left: 1px solid var(--line);
   }
   .trust-item:nth-child(n + 3) {
     border-top: 1px solid var(--line);
   }
-  .ico {
-    width: 34px;
-    height: 34px;
+  .trust-item .ico {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
   }
   .trust-item b {
-    font-size: 13.5px;
+    font-size: 13px;
+    line-height: 1.3;
   }
   .trust-item small {
-    font-size: 11.5px;
+    font-size: 11px;
+    line-height: 1.35;
   }
   section.block {
-    padding: 54px 0;
+    padding: 48px 0;
   }
   section.block-tight-top {
     padding-top: 0;
   }
   h2 {
-    font-size: 25px;
+    font-size: 24px;
+    line-height: 1.28;
   }
   .sub {
-    font-size: 14.5px;
+    font-size: 14px;
   }
   .head {
-    margin-bottom: 26px;
+    margin-bottom: 24px;
   }
   .row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
-    padding: 16px;
+    padding: 15px 16px;
   }
   .row .arrow {
     transform: rotate(90deg);
-    width: 20px;
-    height: 20px;
+    width: 18px;
+    height: 18px;
   }
   .matrix-title {
-    padding: 13px 14px;
+    padding: 12px 14px;
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
   }
   .matrix {
-    font-size: 12px;
+    font-size: 11.5px;
   }
   .matrix th,
   .matrix td {
-    padding: 10px 8px;
+    padding: 9px 6px;
     line-height: 1.38;
   }
   .matrix th:first-child,
   .matrix td:first-child {
+    width: 24%;
+    padding-left: 11px;
+  }
+  .matrix th:nth-child(2),
+  .matrix td:nth-child(2) {
     width: 28%;
   }
+  .matrix th:last-child,
+  .matrix td:last-child {
+    padding-right: 10px;
+  }
   .grid3 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
   .card {
@@ -1185,30 +1245,54 @@ footer {
   }
   .card h3 {
     margin-top: 12px;
+    font-size: 15.5px;
   }
   .steps {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 18px;
   }
   .step {
-    padding: 0 0 0 50px;
-    min-height: 38px;
+    padding: 0 0 0 48px;
+    min-height: 36px;
+  }
+  .step::before {
+    width: 34px;
+    height: 34px;
+    font-size: 13.5px;
   }
   .step::after {
-    top: 42px;
+    top: 40px;
     bottom: -14px;
-    left: 17px;
+    left: 16px;
     right: auto;
     width: 2px;
     height: auto;
     background: #cfe9df;
   }
   .sec {
-    gap: 24px;
+    gap: 22px;
   }
   .check {
-    padding: 14px 15px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: 13px 13px;
     gap: 10px;
+  }
+  .check .ico {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+  .check b {
+    font-size: 13.5px;
+    line-height: 1.35;
+  }
+  .check small {
+    font-size: 11.5px;
+    margin-top: 1px;
+  }
+  .badge {
+    font-size: 11px;
+    padding: 2px 8px;
   }
   .cmd-row {
     flex-wrap: wrap;
@@ -1231,32 +1315,41 @@ footer {
     border-radius: 7px;
   }
   .faq {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
   details {
     padding: 15px 16px;
   }
+  summary {
+    font-size: 14.5px;
+  }
   .band-wrap {
-    margin-bottom: 40px;
+    margin-bottom: 38px;
   }
   .band {
-    padding: 28px 22px;
+    padding: 26px 20px;
     border-radius: 18px;
     flex-direction: column;
     align-items: flex-start;
+    gap: 18px;
   }
   .band h2 {
-    font-size: 24px;
+    font-size: 22px;
+  }
+  .band p {
+    font-size: 14px;
   }
   .band-actions {
     width: 100%;
   }
   .band-actions .btn {
     width: 100%;
+    height: 44px;
   }
   .foot-top {
     flex-direction: column;
     align-items: flex-start;
+    gap: 10px;
   }
 }
