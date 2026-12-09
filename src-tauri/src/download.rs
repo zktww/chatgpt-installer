@@ -772,7 +772,7 @@ fn run_parallel_or_fallback(
     });
 
     // 所有工作线程均已退出：先刷盘并保存最新分段检查点
-    let _ = file.flush();
+    let _ = file.sync_data();
     save_segments_checkpoint(&meta_path, total, &etag, &segments);
     let final_dl = segments
         .iter()
