@@ -1217,9 +1217,9 @@ fn run_single_download_once(
         return Err(AttemptFailure::Transient(AppError::network(
             match current_lang() {
                 Lang::Zh => format!("传输提前结束（{downloaded} / {total} 字节，已保留进度）"),
-                Lang::En => format!(
-                    "Transfer closed early ({downloaded} / {total} bytes, progress saved)"
-                ),
+                Lang::En => {
+                    format!("Transfer closed early ({downloaded} / {total} bytes, progress saved)")
+                }
             },
         )));
     }

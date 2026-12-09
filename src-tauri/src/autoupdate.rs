@@ -185,7 +185,10 @@ fn schtasks(args: &[&str]) -> Result<std::process::Output, AppError> {
         .map_err(|e| {
             AppError::new(
                 "TASK_FAILED",
-                pick("无法调用任务计划程序", "Unable to invoke Windows Task Scheduler"),
+                pick(
+                    "无法调用任务计划程序",
+                    "Unable to invoke Windows Task Scheduler",
+                ),
                 e.to_string(),
             )
         })

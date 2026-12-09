@@ -42,7 +42,10 @@ pub fn restart_elevated(extra_args: &[String]) -> Result<(), AppError> {
         Some(1223) => Err(AppError::uac_cancelled()),
         _ => Err(AppError::new(
             "ELEVATE_FAILED",
-            pick("请求管理员权限失败", "Failed to request administrator privileges"),
+            pick(
+                "请求管理员权限失败",
+                "Failed to request administrator privileges",
+            ),
             ps::snippet(&out, 200),
         )),
     }

@@ -134,7 +134,11 @@ impl AppError {
         } else if o.contains("0X80073D28") {
             Self::new(
                 "0x80073D28",
-                tr(lang, "安装需要管理员权限", "Administrator privileges required for installation"),
+                tr(
+                    lang,
+                    "安装需要管理员权限",
+                    "Administrator privileges required for installation",
+                ),
                 tr(
                     lang,
                     "请以管理员身份运行本程序后重试。",
@@ -154,7 +158,11 @@ impl AppError {
         } else if o.contains("0X80073CF3") {
             Self::new(
                 "0x80073CF3",
-                tr(lang, "安装包依赖缺失或冲突", "Missing or conflicting package dependencies"),
+                tr(
+                    lang,
+                    "安装包依赖缺失或冲突",
+                    "Missing or conflicting package dependencies",
+                ),
                 tr(
                     lang,
                     "请先通过 Windows 更新把系统补到最新，再重试安装。",

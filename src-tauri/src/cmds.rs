@@ -214,10 +214,10 @@ pub async fn pick_pkg_dir(app: AppHandle) -> Result<Option<String>, AppError> {
     ensure_not_downloading(&app)?;
     blocking(move || {
         use tauri_plugin_dialog::DialogExt;
-        let mut builder = app.dialog().file().set_title(pick(
-            "选择安装包下载目录",
-            "Select package download folder",
-        ));
+        let mut builder = app
+            .dialog()
+            .file()
+            .set_title(pick("选择安装包下载目录", "Select package download folder"));
         if let Ok(cur) = pkg_dir(&app) {
             builder = builder.set_directory(cur);
         }
@@ -298,7 +298,10 @@ pub async fn pick_local_msix(app: AppHandle) -> Result<Option<String>, AppError>
         let path = picked.into_path().map_err(|e| {
             AppError::new(
                 "BAD_PACKAGE",
-                pick("无法读取所选文件路径", "Unable to resolve selected file path"),
+                pick(
+                    "无法读取所选文件路径",
+                    "Unable to resolve selected file path",
+                ),
                 e.to_string(),
             )
         })?;
@@ -1193,7 +1196,10 @@ pub fn launch_app(app: AppHandle) -> Result<(), AppError> {
         let _ = app;
         Err(AppError::new(
             "UNSUPPORTED_OS",
-            pick("启动仅支持 Windows", "Launching is only supported on Windows"),
+            pick(
+                "启动仅支持 Windows",
+                "Launching is only supported on Windows",
+            ),
             "",
         ))
     }

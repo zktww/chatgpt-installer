@@ -180,14 +180,21 @@ pub fn provision_all_users(msix: &Path, license: &Path) -> Vec<String> {
 pub fn install_for_user(_msix: &Path, _force_shutdown: bool) -> Result<(), AppError> {
     Err(AppError::new(
         "UNSUPPORTED_OS",
-        pick("安装仅支持 Windows", "Installation is only supported on Windows"),
+        pick(
+            "安装仅支持 Windows",
+            "Installation is only supported on Windows",
+        ),
         "",
     ))
 }
 
 #[cfg(not(windows))]
 pub fn provision_all_users(_msix: &Path, _license: &Path) -> Vec<String> {
-    vec![pick("预置仅支持 Windows", "Provisioning is only supported on Windows").to_string()]
+    vec![pick(
+        "预置仅支持 Windows",
+        "Provisioning is only supported on Windows",
+    )
+    .to_string()]
 }
 
 /// 卸载：结束进程 → 移除所有用户包 → 取消预置 → 清理服务与残留。
@@ -198,7 +205,10 @@ pub fn uninstall_package(app: &AppHandle, remove_data: bool) -> Result<Vec<Strin
         let _ = (app, remove_data);
         Err(AppError::new(
             "UNSUPPORTED_OS",
-            pick("卸载仅支持 Windows", "Uninstallation is only supported on Windows"),
+            pick(
+                "卸载仅支持 Windows",
+                "Uninstallation is only supported on Windows",
+            ),
             "",
         ))
     }

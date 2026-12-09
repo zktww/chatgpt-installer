@@ -85,7 +85,10 @@ pub fn save_custom_dir(app: &AppHandle, raw: &str) -> Result<PathBuf, AppError> 
         return Err(AppError::new(
             "BAD_DIR",
             pick("目录不能为空", "Directory path cannot be empty"),
-            pick("请输入一个有效的目录路径。", "Please enter a valid folder path."),
+            pick(
+                "请输入一个有效的目录路径。",
+                "Please enter a valid folder path.",
+            ),
         ));
     }
     let path = PathBuf::from(dir);
@@ -184,7 +187,9 @@ pub fn save_check_self_update(app: &AppHandle, enabled: bool) -> Result<(), AppE
 /// 安装完成后是否保留已下载的 `.msix` 安装包（默认关闭，清理以节省空间）。
 pub fn load_keep_msix(app: &AppHandle) -> bool {
     let v = read_settings(app);
-    v.get("keep_msix").and_then(|b| b.as_bool()).unwrap_or(false)
+    v.get("keep_msix")
+        .and_then(|b| b.as_bool())
+        .unwrap_or(false)
 }
 
 pub fn save_keep_msix(app: &AppHandle, enabled: bool) -> Result<(), AppError> {

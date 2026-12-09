@@ -130,7 +130,10 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
                 match lang {
                     Lang::Zh => format!("安装包架构与本机不匹配（包为 {}）", manifest.arch),
                     Lang::En => {
-                        format!("Package architecture mismatch (package is {})", manifest.arch)
+                        format!(
+                            "Package architecture mismatch (package is {})",
+                            manifest.arch
+                        )
                     }
                 },
                 pick(
@@ -281,7 +284,10 @@ pub(crate) fn read_manifest(path: &Path) -> Result<ManifestIdentity, AppError> {
     let entry = zip.by_name("AppxManifest.xml").map_err(|_| {
         AppError::new(
             "BAD_PACKAGE",
-            pick("安装包内缺少清单文件", "AppxManifest.xml missing in package"),
+            pick(
+                "安装包内缺少清单文件",
+                "AppxManifest.xml missing in package",
+            ),
             pick(
                 "文件不完整，请重新获取官方安装包。",
                 "Package archive is incomplete. Please obtain an intact official MSIX.",
@@ -303,7 +309,10 @@ pub(crate) fn read_manifest(path: &Path) -> Result<ManifestIdentity, AppError> {
         return Err(AppError::new(
             "BAD_MANIFEST",
             pick("清单文件体积异常", "Abnormal manifest size"),
-            pick("请删除后重新下载安装包。", "Please discard and re-download."),
+            pick(
+                "请删除后重新下载安装包。",
+                "Please discard and re-download.",
+            ),
         ));
     }
     parse_identity(&xml)
@@ -367,7 +376,10 @@ fn parse_identity(xml: &str) -> Result<ManifestIdentity, AppError> {
     }
     Err(AppError::new(
         "BAD_MANIFEST",
-        pick("清单中未找到包身份", "Package Identity not found in manifest"),
+        pick(
+            "清单中未找到包身份",
+            "Package Identity not found in manifest",
+        ),
         pick("请重新下载安装包。", "Please re-download the package."),
     ))
 }

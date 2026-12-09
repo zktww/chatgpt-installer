@@ -32,8 +32,17 @@ pub fn check_env(app: &AppHandle) -> Vec<EnvItem> {
         let net = s.spawn(move || check_network(lang));
         let local = vec![check_os(lang), check_arch(lang), check_disk(app, lang)];
         let net = net.join().unwrap_or_else(|_| {
-            let detail = tr(lang, "网络检测异常退出", "Network check exited unexpectedly");
-            item("net", tr(lang, "网络连通", "Network"), detail.into(), "fail")
+            let detail = tr(
+                lang,
+                "网络检测异常退出",
+                "Network check exited unexpectedly",
+            );
+            item(
+                "net",
+                tr(lang, "网络连通", "Network"),
+                detail.into(),
+                "fail",
+            )
         });
         let mut all = local;
         all.push(net);
@@ -55,7 +64,11 @@ fn check_os(lang: Lang) -> EnvItem {
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0);
         if build == 0 {
-            let detail = tr(lang, "无法读取系统版本号", "Unable to read Windows build number");
+            let detail = tr(
+                lang,
+                "无法读取系统版本号",
+                "Unable to read Windows build number",
+            );
             return item("os", title, detail.into(), "fail");
         }
         // Win11 的 ProductName 仍写着 "Windows 10"，按 Build 号判断更准
