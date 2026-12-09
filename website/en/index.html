@@ -62,13 +62,13 @@
         "alternateName": "ChatGPT 桌面版安装助手",
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "Windows 10 (19041+), Windows 11",
-        "softwareVersion": "1.5.1",
+        "softwareVersion": "1.6.0",
         "fileSize": "5.9 MB",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://installer.zktww.cn/en/",
         "downloadUrl": "https://installer.zktww.cn/dl/chatgpt-installer.exe",
         "releaseNotes": "https://github.com/zktww/chatgpt-installer/releases/latest",
-        "screenshot": "https://installer.zktww.cn/assets/screenshot-home.png",
+        "screenshot": "https://installer.zktww.cn/assets/screenshot-home-en.png",
         "image": "https://installer.zktww.cn/assets/icon.png",
         "description": "Open-source Windows utility that downloads the official ChatGPT desktop MSIX directly from OpenAI's CDN, verifies Authenticode signatures locally, and installs or updates it without Microsoft Store.",
         "offers": {
@@ -162,11 +162,11 @@
       <div class="wrap">
         <div>
           <a class="pill" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">
-            <b>Installer <span data-release-tag>v1.5.1</span></b>
-            <span>1ms registry version check &amp; stall-watchdog auto-resume</span>
+            <b>Installer <span data-release-tag>v1.6.0</span></b>
+            <span>4-connection parallel download, bilingual UI &amp; local .msix drag-and-drop</span>
           </a>
           <h1>Install Official <em>ChatGPT</em><br>Without Microsoft Store</h1>
-          <p class="lead">Fetch the untouched ChatGPT Windows desktop MSIX directly from OpenAI's official CDN and verify its cryptographic signature locally before installation. Resumable downloads, LTSC &amp; ARM64 support, in a single 5.9 MB portable executable.</p>
+          <p class="lead">Fetch the untouched ChatGPT Windows desktop MSIX directly from OpenAI's CDN with 4-connection parallel acceleration — or drop a local <code>.msix</code> file — and verify its cryptographic signature locally before installation. Supports Windows LTSC &amp; ARM64 in a single 5.9 MB portable executable.</p>
 
           <div class="official-live" aria-label="Live OpenAI CDN package version">
             <span class="live-dot" aria-hidden="true"></span>
@@ -199,8 +199,8 @@
           <div class="meta">
             <span><i></i>Windows 10 (19041+) / 11</span>
             <span><i></i>x64 &amp; Native ARM64</span>
-            <span><i></i>MIT Licensed</span>
-            <span><i></i>Zero Ads · Zero Telemetry</span>
+            <span><i></i>English &amp; 中文 UI</span>
+            <span><i></i>MIT · Zero Telemetry</span>
           </div>
         </div>
 
@@ -210,8 +210,8 @@
             <div class="ctl" aria-hidden="true"><span>—</span><span>☐</span><span>✕</span></div>
           </div>
           <picture>
-            <source srcset="/assets/screenshot-home.webp" type="image/webp">
-            <img src="/assets/screenshot-home.png" width="1880" height="1240" fetchpriority="high" alt="ChatGPT Desktop Installer v1.5 Windows Fluent UI interface">
+            <source srcset="/assets/screenshot-home-en.webp" type="image/webp">
+            <img src="/assets/screenshot-home-en.png" width="1880" height="1240" fetchpriority="high" alt="ChatGPT Desktop Installer v1.6 Windows Fluent UI interface">
           </picture>
         </div>
       </div>
@@ -229,7 +229,7 @@
         </div>
         <div class="trust-item">
           <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
-          <span><b>Resumable Transfers</b><small>If-Range ETag safety</small></span>
+          <span><b>4x Parallel Resume</b><small>Multi-range + ETag safety</small></span>
         </div>
         <div class="trust-item">
           <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="3"/><path d="M7 10h6M10 7v6" stroke-linecap="round"/></svg></span>
@@ -278,8 +278,8 @@
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
-              <b>Pause &amp; resume with If-Range protection + custom cache drive</b>
-              <p>Resume across app restarts without splicing mismatched versions, and store cached MSIX files on D: or any drive</p>
+              <b>4-connection parallel Range resume + offline cache toggle</b>
+              <p>Saturates your bandwidth with segmented checkpoints, custom cache drives, and optional .msix retention</p>
             </div>
           </div>
 
@@ -368,8 +368,8 @@
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.6 2.5 6.6 6 8 3.5-1.4 6-4.4 6-8V5l-6-2.5Z"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round"/></svg></span>
-            <h3>4-Step Signature Guard</h3>
-            <p>Validates Authenticode signature status, OpenAI Publisher CN, Microsoft Root CA chain, and internal AppxManifest.</p>
+            <h3>4-Step Guard &amp; Local .msix Drop</h3>
+            <p>Online downloads or drag-and-dropped local <code>.msix</code> packages undergo full Authenticode, OpenAI Publisher CN, Microsoft CA, and AppxManifest verification.</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
@@ -524,7 +524,7 @@
         <div class="band-actions">
           <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">Download for Windows</a>
           <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/en/" data-done="Copied Link" data-toast="Copied installer.zktww.cn/en/ — open on your PC">Copy Link for PC</button>
-          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">Release Notes (<span data-release-tag>v1.5.1</span>)</a>
+          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">Release Notes (<span data-release-tag>v1.6.0</span>)</a>
         </div>
       </div>
     </div>

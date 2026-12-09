@@ -11,15 +11,16 @@
 - Direct NSIS Setup Download (2.1 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer-setup.exe
 - GitHub Release Portable Download: https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe
 - WinGet Package ID: `zktww.ChatGPTInstaller`
-- Current Version: v1.5.1
+- Current Version: v1.6.0
 - Supported OS: Windows 10 (Build 19041 / 2004+) & Windows 11, including Windows Enterprise LTSC / systems without Microsoft Store
 - Supported Architectures: x64 & native ARM64 (auto-detected via Win32 `IsWow64Process2`)
+- UI Languages: Native English & Simplified Chinese (auto-detected from Windows UI language, switchable in-app)
 
 ## 解决的核心问题 (Problems Solved)
 
 1. **无需微软商店，绕过商店锁区与滞后**：Windows 默认中国区无法在 Microsoft Store 获取 ChatGPT，或出现 `0x80072EFD`、一直卡在“正在开始下载”；Windows LTSC 甚至无应用商店。本工具直连 OpenAI 官方 CDN (`persistent.oaistatic.com/codex-app-prod/`) 拉取最新原包。
-2. **大文件断点续传与防串包**：官方 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix` 体积约 700 MB–1 GB+（展开约 1.65 GB）。支持暂停、断网续传、关闭软件下次续传，并通过 `If-Range: <ETag>` 防止跨版本分片错拼；支持自定义缓存目录到 D 盘等非系统盘。
-3. **安装前本地四重安全验签**：
+2. **4 连接分段并发加速 + 断点续传与防串包**：官方 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix` 体积约 700 MB–1 GB+（展开约 1.65 GB）。支持 4 连接分段并发 Range 下载加速、25 秒断流自动重连、暂停与重启软件后精确续传，并通过 `ETag` / `If-Range` 防止跨版本分片错拼；支持自定义缓存目录与安装后保留离线 `.msix` 包。
+3. **安装前本地四重安全验签（支持直接拖入本地 `.msix` 离线验签安装）**：
    - `Get-AuthenticodeSignature` 数字签名状态必须为 `Valid`
    - 签名证书发布者 `Subject` 精确匹配 OpenAI 官方 ID (`CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B`)
    - 证书颁发者 `Issuer` 必须归属 `O=Microsoft Corporation` 代码签名根链

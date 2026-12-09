@@ -111,6 +111,21 @@
   }, { once: true });
 
   document.addEventListener('click', async (event) => {
+    const langLink = event.target.closest('.lang-switch[href]');
+    if (langLink) {
+      const targetHref = langLink.getAttribute('href') || '';
+      const nextLang = targetHref.includes('/en') ? 'en' : 'zh';
+      try {
+        localStorage.setItem('installer_lang', nextLang);
+      } catch {
+        // Ignore storage errors in private mode
+      }
+      track('switch_language', {
+        target_lang: nextLang,
+        page_path: window.location.pathname,
+      });
+    }
+
     const dlLink = event.target.closest('a[href]');
     if (dlLink) {
       const href = dlLink.getAttribute('href') || '';

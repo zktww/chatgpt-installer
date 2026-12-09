@@ -12,6 +12,35 @@
   <link rel="canonical" href="https://installer.zktww.cn/">
 
   <script>
+    (function () {
+      try {
+        var ua = navigator.userAgent || '';
+        if (/bot|crawl|spider|slurp|mediapartners|inspect|lighthouse|facebookexternalhit|whatsapp|telegram|twitter|linkedin|discord|slack|bytespider|applebot|bingpreview/i.test(ua)) return;
+        var q = new URLSearchParams(window.location.search);
+        if (q.get('lang') === 'zh') {
+          localStorage.setItem('installer_lang', 'zh');
+          return;
+        }
+        if (q.get('lang') === 'en') {
+          localStorage.setItem('installer_lang', 'en');
+          window.location.replace('/en/' + window.location.hash);
+          return;
+        }
+        var saved = localStorage.getItem('installer_lang');
+        if (saved === 'zh') return;
+        if (saved === 'en') {
+          window.location.replace('/en/' + window.location.search + window.location.hash);
+          return;
+        }
+        var pref = ((navigator.languages && navigator.languages[0]) || navigator.language || '').toLowerCase();
+        if (pref && pref.indexOf('zh') !== 0) {
+          window.location.replace('/en/' + window.location.search + window.location.hash);
+        }
+      } catch (e) {}
+    })();
+  </script>
+
+  <script>
     window.dataLayer = window.dataLayer || [];
     function gtag(){dataLayer.push(arguments);}
     gtag('js', new Date());
@@ -62,7 +91,7 @@
         "alternateName": "ChatGPT Desktop Installer",
         "applicationCategory": "UtilitiesApplication",
         "operatingSystem": "Windows 10 (19041+), Windows 11",
-        "softwareVersion": "1.5.1",
+        "softwareVersion": "1.6.0",
         "fileSize": "5.9 MB",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://installer.zktww.cn/",
@@ -170,11 +199,11 @@
       <div class="wrap">
         <div>
           <a class="pill" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">
-            <b>助手 <span data-release-tag>v1.5.1</span></b>
-            <span>首页毫秒级版本检测、下载静默断流自动续传</span>
+            <b>助手 <span data-release-tag>v1.6.0</span></b>
+            <span>4 连接并发下载、中英双语界面、支持拖入本地 .msix 验签安装</span>
           </a>
           <h1>不用微软商店，<br>直装<em>官方 ChatGPT</em></h1>
-          <p class="lead">直接从 OpenAI 官方源拉取 Windows 桌面版原包，安装前在本机完成四重数字签名校验。支持大包断点续传、一键无损更新与 LTSC 系统，5.9 MB 单文件免安装即开即用。</p>
+          <p class="lead">直接从 OpenAI 官方源并发高速拉取 Windows 桌面版原包（亦支持拖入本地 .msix 离线包），安装前在本机完成四重数字签名校验。支持断点续传、中英双语界面与 LTSC 系统，5.9 MB 单文件即开即用。</p>
 
           <div class="official-live" aria-label="OpenAI 官方源实时版本">
             <span class="live-dot" aria-hidden="true"></span>
@@ -207,8 +236,8 @@
           <div class="meta">
             <span><i></i>Windows 10 (19041+) / 11</span>
             <span><i></i>原生支持 x64 &amp; ARM64</span>
-            <span><i></i>MIT 开源</span>
-            <span><i></i>无广告 · 无遥测</span>
+            <span><i></i>中 / 英双语界面</span>
+            <span><i></i>MIT 开源 · 无遥测</span>
           </div>
         </div>
 
@@ -219,7 +248,7 @@
           </div>
           <picture>
             <source srcset="/assets/screenshot-home.webp" type="image/webp">
-            <img src="/assets/screenshot-home.png" width="1880" height="1240" fetchpriority="high" alt="ChatGPT 桌面版安装助手 v1.5 欢迎与版本状态界面">
+            <img src="/assets/screenshot-home.png" width="1880" height="1240" fetchpriority="high" alt="ChatGPT 桌面版安装助手 v1.6 欢迎与版本状态界面">
           </picture>
         </div>
       </div>
@@ -237,7 +266,7 @@
         </div>
         <div class="trust-item">
           <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
-          <span><b>大包断点续传</b><small>暂停、断网重连接着下</small></span>
+          <span><b>4 连接并发续传</b><small>多线程加速 · 断网接着下</small></span>
         </div>
         <div class="trust-item">
           <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="3"/><path d="M7 10h6M10 7v6" stroke-linecap="round"/></svg></span>
@@ -286,8 +315,8 @@
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
-              <b>断点续传 + If-Range 防串包 + 自定义缓存盘</b>
-              <p>暂停、断网、关闭软件都能接着下，支持将安装包缓存目录改到 D 盘等非系统盘</p>
+              <b>4 连接分段并发加速 + 断点续传 + 自定义缓存盘</b>
+              <p>暂停、断网、关闭软件都能精确续传，支持将缓存改到非系统盘或保留离线 .msix 安装包</p>
             </div>
           </div>
 
@@ -376,8 +405,8 @@
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.6 2.5 6.6 6 8 3.5-1.4 6-4.4 6-8V5l-6-2.5Z"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round"/></svg></span>
-            <h3>四重本地安全验签</h3>
-            <p>逐一核对 Authenticode 签名有效性、OpenAI 发布者 ID、微软颁发证书链与包内架构清单。</p>
+            <h3>四重验签与本地包拖入</h3>
+            <p>在线下载或直接拖入本地 .msix 离线包，均强制核对数字签名、OpenAI 发布者 ID、微软证书链与架构清单。</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
@@ -532,7 +561,7 @@
         <div class="band-actions">
           <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">高速下载 Windows 便携版</a>
           <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制链接" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器打开即可下载">复制电脑端下载链接</button>
-          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">查看更新日志 (<span data-release-tag>v1.5.1</span>)</a>
+          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">查看更新日志 (<span data-release-tag>v1.6.0</span>)</a>
         </div>
       </div>
     </div>
