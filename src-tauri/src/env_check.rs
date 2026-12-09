@@ -3,6 +3,7 @@ use serde::Serialize;
 use tauri::AppHandle;
 
 use crate::constants::*;
+use crate::i18n::{current_lang, tr, Lang};
 use crate::sys::{is_admin, native_arch};
 
 #[derive(Debug, Clone, Serialize)]
@@ -26,20 +27,23 @@ fn item(id: &'static str, title: &'static str, detail: String, status: &'static 
 /// 执行全部检查项。任一 fail 都应阻止进入下一步。
 /// 网络检测最慢（最多 15 秒），放到独立线程与本地检测并行。
 pub fn check_env(app: &AppHandle) -> Vec<EnvItem> {
+    let lang = current_lang();
     std::thread::scope(|s| {
-        let net = s.spawn(check_network);
-        let local = vec![check_os(), check_arch(), check_disk(app)];
-        let net = net
-            .join()
-            .unwrap_or_else(|_| item("net", "网络连通", "网络检测异常退出".into(), "fail"));
+        let net = s.spawn(move || check_network(lang));
+        let local = vec![check_os(lang), check_arch(lang), check_disk(app, lang)];
+        let net = net.join().unwrap_or_else(|_| {
+            let detail = tr(lang, "网络检测异常退出", "Network check exited unexpectedly");
+            item("net", tr(lang, "网络连通", "Network"), detail.into(), "fail")
+        });
         let mut all = local;
         all.push(net);
-        all.push(check_admin());
+        all.push(check_admin(lang));
         all
     })
 }
 
-fn check_os() -> EnvItem {
+fn check_os(lang: Lang) -> EnvItem {
+    let title = tr(lang, "操作系统", "Operating System");
     #[cfg(windows)]
     {
         let key = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
@@ -51,7 +55,8 @@ fn check_os() -> EnvItem {
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0);
         if build == 0 {
-            return item("os", "操作系统", "无法读取系统版本号".into(), "fail");
+            let detail = tr(lang, "无法读取系统版本号", "Unable to read Windows build number");
+            return item("os", title, detail.into(), "fail");
         }
         // Win11 的 ProductName 仍写着 "Windows 10"，按 Build 号判断更准
         let name = if build >= 22000 {
@@ -66,30 +71,60 @@ fn check_os() -> EnvItem {
             .map(|v| format!(" {}", v.trim()))
             .unwrap_or_default();
         let ok = build >= MIN_BUILD_NUMBER;
-        item(
-            "os",
-            "操作系统",
-            format!(
-                "{}{}（Build {}）{}",
-                name,
-                display,
-                build,
-                if ok {
-                    "，满足要求".to_string()
-                } else {
-                    format!("，版本过低，需要 Build {} 及以上", MIN_BUILD_NUMBER)
-                }
+        let detail = match (lang, ok) {
+            (Lang::Zh, true) => format!("{name}{display}（Build {build}），满足要求"),
+            (Lang::Zh, false) => format!(
+                "{name}{display}（Build {build}），版本过低，需要 Build {MIN_BUILD_NUMBER} 及以上"
             ),
-            if ok { "ok" } else { "fail" },
-        )
+            (Lang::En, true) => format!("{name}{display} (Build {build}), supported"),
+            (Lang::En, false) => format!(
+                "{name}{display} (Build {build}), requires Build {MIN_BUILD_NUMBER} or later"
+            ),
+        };
+        item("os", title, detail, if ok { "ok" } else { "fail" })
     }
     #[cfg(not(windows))]
     {
-        item("os", "操作系统", "此安装器仅支持 Windows".into(), "fail")
+        let detail = tr(
+            lang,
+            "此安装器仅支持 Windows",
+            "This installer only runs on Windows",
+        );
+        item("os", title, detail.into(), "fail")
     }
 }
 
-fn check_arch() -> EnvItem {
+/// 供本地 `.msix` 直接验签/安装前快速核验 Windows 最低版本（非 Windows 测试环境返回 Ok）。
+pub fn ensure_supported_windows_build() -> Result<(), crate::errors::AppError> {
+    #[cfg(windows)]
+    {
+        let lang = current_lang();
+        let build: u32 = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+            .open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion")
+            .ok()
+            .and_then(|k| k.get_value::<String, _>("CurrentBuildNumber").ok())
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        if build > 0 && build < MIN_BUILD_NUMBER {
+            return Err(crate::errors::AppError::new(
+                "UNSUPPORTED_OS_BUILD",
+                tr(lang, "Windows 系统版本过低", "Windows version is too old"),
+                match lang {
+                    Lang::Zh => format!(
+                        "当前系统为 Build {build}，官方 ChatGPT 要求 Windows 10 Build {MIN_BUILD_NUMBER}（2004）或更高版本。"
+                    ),
+                    Lang::En => format!(
+                        "Current build is {build}; official ChatGPT requires Windows 10 Build {MIN_BUILD_NUMBER} (2004) or later."
+                    ),
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_arch(lang: Lang) -> EnvItem {
+    let title = tr(lang, "CPU 架构", "CPU Architecture");
     let arch = native_arch();
     let label = match arch {
         "x86_64" => "x64",
@@ -99,14 +134,20 @@ fn check_arch() -> EnvItem {
     match msix_filename_for_arch(arch) {
         Some(f) => item(
             "arch",
-            "CPU 架构",
-            format!("{}，已自动匹配安装包 {}", label, f),
+            title,
+            match lang {
+                Lang::Zh => format!("{label}，已自动匹配安装包 {f}"),
+                Lang::En => format!("{label}, matched package {f}"),
+            },
             "ok",
         ),
         None => item(
             "arch",
-            "CPU 架构",
-            format!("{} 不受支持（仅支持 x64 / ARM64）", label),
+            title,
+            match lang {
+                Lang::Zh => format!("{label} 不受支持（仅支持 x64 / ARM64）"),
+                Lang::En => format!("{label} is unsupported (x64 / ARM64 only)"),
+            },
             "fail",
         ),
     }
@@ -137,10 +178,13 @@ pub(crate) fn drive_letter(path: &std::path::Path) -> Option<char> {
     }
 }
 
-/// 路径所在盘的展示名（如 `D: 盘`）；非盘符路径（网络共享等）显示路径本身。
-fn drive_label(path: &std::path::Path) -> String {
+/// 路径所在盘的展示名（如 `D: 盘` / `Drive D:`）；非盘符路径显示路径本身。
+fn drive_label(path: &std::path::Path, lang: Lang) -> String {
     if let Some(d) = drive_letter(path) {
-        return format!("{d}: 盘");
+        return match lang {
+            Lang::Zh => format!("{d}: 盘"),
+            Lang::En => format!("Drive {d}:"),
+        };
     }
     path.display().to_string()
 }
@@ -162,11 +206,12 @@ pub fn has_enough_disk_space(pkg_dir: &std::path::Path) -> bool {
     }
 }
 
-fn evaluate_disk_space(
+fn evaluate_disk_space_lang(
     dl_label: &str,
     dl_free: Option<u64>,
     sys_label: Option<&str>,
     sys_free: Option<u64>,
+    lang: Lang,
 ) -> (&'static str, String) {
     const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
     // 同盘（默认都在 C 盘）
@@ -176,14 +221,20 @@ fn evaluate_disk_space(
             Some(free) => {
                 let gb = free as f64 / GIB;
                 let ok = free >= REQUIRED_DISK_BYTES;
-                (
-                    if ok { "ok" } else { "fail" },
-                    format!("{dl_label} 可用 {gb:.1} GB（需要 ≥ {need_gb:.0} GB）"),
-                )
+                let msg = match lang {
+                    Lang::Zh => format!("{dl_label} 可用 {gb:.1} GB（需要 ≥ {need_gb:.0} GB）"),
+                    Lang::En => format!("{dl_label} {gb:.1} GB free (requires ≥ {need_gb:.0} GB)"),
+                };
+                (if ok { "ok" } else { "fail" }, msg)
             }
             None => (
                 "warn",
-                format!("无法读取磁盘空间，请确保至少有 {need_gb:.0} GB 可用"),
+                match lang {
+                    Lang::Zh => format!("无法读取磁盘空间，请确保至少有 {need_gb:.0} GB 可用"),
+                    Lang::En => format!(
+                        "Unable to check free space; ensure at least {need_gb:.0} GB is available"
+                    ),
+                },
             ),
         };
     };
@@ -197,51 +248,94 @@ fn evaluate_disk_space(
             let s_gb = sf as f64 / GIB;
             let d_ok = df >= DOWNLOAD_DRIVE_BYTES;
             let s_ok = sf >= SYSTEM_DRIVE_BYTES;
-            match (d_ok, s_ok) {
-                (true, true) => (
+            match (lang, d_ok, s_ok) {
+                (Lang::Zh, true, true) => (
                     "ok",
                     format!(
                         "下载位置 {dl_label} 可用 {d_gb:.1} GB（需 ≥ {dl_need:.1} GB），系统 {sys_label} 可用 {s_gb:.1} GB（需 ≥ {sys_need:.1} GB）"
                     ),
                 ),
-                (true, false) => (
+                (Lang::Zh, true, false) => (
                     "fail",
                     format!(
                         "系统 {sys_label} 可用 {s_gb:.1} GB 不足（安装展开需 ≥ {sys_need:.1} GB；下载位置 {dl_label} 可用 {d_gb:.1} GB）"
                     ),
                 ),
-                (false, true) => (
+                (Lang::Zh, false, true) => (
                     "fail",
                     format!(
                         "下载位置 {dl_label} 可用 {d_gb:.1} GB 不足（缓存安装包需 ≥ {dl_need:.1} GB；系统 {sys_label} 可用 {s_gb:.1} GB）"
                     ),
                 ),
-                (false, false) => (
+                (Lang::Zh, false, false) => (
                     "fail",
                     format!(
                         "下载位置 {dl_label} 可用 {d_gb:.1} GB（需 ≥ {dl_need:.1} GB）、系统 {sys_label} 可用 {s_gb:.1} GB（需 ≥ {sys_need:.1} GB）均不足"
+                    ),
+                ),
+                (Lang::En, true, true) => (
+                    "ok",
+                    format!(
+                        "Download {dl_label} {d_gb:.1} GB free (≥ {dl_need:.1} GB), System {sys_label} {s_gb:.1} GB free (≥ {sys_need:.1} GB)"
+                    ),
+                ),
+                (Lang::En, true, false) => (
+                    "fail",
+                    format!(
+                        "System {sys_label} only has {s_gb:.1} GB free (needs ≥ {sys_need:.1} GB to unpack; Download {dl_label} has {d_gb:.1} GB)"
+                    ),
+                ),
+                (Lang::En, false, true) => (
+                    "fail",
+                    format!(
+                        "Download {dl_label} only has {d_gb:.1} GB free (needs ≥ {dl_need:.1} GB; System {sys_label} has {s_gb:.1} GB)"
+                    ),
+                ),
+                (Lang::En, false, false) => (
+                    "fail",
+                    format!(
+                        "Insufficient space on both Download {dl_label} ({d_gb:.1} / {dl_need:.1} GB) and System {sys_label} ({s_gb:.1} / {sys_need:.1} GB)"
                     ),
                 ),
             }
         }
         _ => (
             "warn",
-            format!(
-                "无法完整读取磁盘空间，请确保下载盘 ≥ {dl_need:.1} GB 且系统盘 ≥ {sys_need:.1} GB"
-            ),
+            match lang {
+                Lang::Zh => format!(
+                    "无法完整读取磁盘空间，请确保下载盘 ≥ {dl_need:.1} GB 且系统盘 ≥ {sys_need:.1} GB"
+                ),
+                Lang::En => format!(
+                    "Unable to check free space; ensure ≥ {dl_need:.1} GB on download drive and ≥ {sys_need:.1} GB on system drive"
+                ),
+            },
         ),
     }
 }
 
-fn check_disk(app: &AppHandle) -> EnvItem {
+#[cfg(test)]
+fn evaluate_disk_space(
+    dl_label: &str,
+    dl_free: Option<u64>,
+    sys_label: Option<&str>,
+    sys_free: Option<u64>,
+) -> (&'static str, String) {
+    evaluate_disk_space_lang(dl_label, dl_free, sys_label, sys_free, Lang::Zh)
+}
+
+fn check_disk(app: &AppHandle, lang: Lang) -> EnvItem {
+    let title = tr(lang, "磁盘空间", "Disk Space");
     // 同时检查下载目录所在盘与系统盘（用户把下载改到 D 盘时，Windows 安装 MSIX 仍需在 C 盘解压约 1.65 GB）
     let dir = match crate::cmds::pkg_dir(app) {
         Ok(d) => d,
         Err(e) => {
             return item(
                 "disk",
-                "磁盘空间",
-                format!("无法确定下载目录：{}", e.message),
+                title,
+                match lang {
+                    Lang::Zh => format!("无法确定下载目录：{}", e.message),
+                    Lang::En => format!("Unable to resolve download directory: {}", e.message),
+                },
                 "warn",
             )
         }
@@ -251,28 +345,29 @@ fn check_disk(app: &AppHandle) -> EnvItem {
         (Some(a), Some(b)) => a == b,
         _ => true,
     };
-    let dl_label = drive_label(&dir);
+    let dl_label = drive_label(&dir, lang);
     let dl_free = crate::sys::free_bytes(&dir);
     let (status, detail) = if same_drive {
-        evaluate_disk_space(&dl_label, dl_free, None, None)
+        evaluate_disk_space_lang(&dl_label, dl_free, None, None, lang)
     } else {
-        let sys_label = drive_label(&sys_root);
+        let sys_label = drive_label(&sys_root, lang);
         let sys_free = crate::sys::free_bytes(&sys_root);
-        evaluate_disk_space(&dl_label, dl_free, Some(&sys_label), sys_free)
+        evaluate_disk_space_lang(&dl_label, dl_free, Some(&sys_label), sys_free, lang)
     };
-    item("disk", "磁盘空间", detail, status)
+    item("disk", title, detail, status)
 }
 
-fn check_network() -> EnvItem {
+fn check_network(lang: Lang) -> EnvItem {
+    let title = tr(lang, "网络连通", "Network");
     let url = match msix_url_for_arch(native_arch()) {
         Some(u) => u,
         None => {
-            return item(
-                "net",
-                "网络连通",
-                "架构不受支持，无法确定下载地址".into(),
-                "fail",
-            )
+            let detail = tr(
+                lang,
+                "架构不受支持，无法确定下载地址",
+                "Unsupported architecture; cannot determine download URL",
+            );
+            return item("net", title, detail.into(), "fail");
         }
     };
     let client = match reqwest::blocking::Client::builder()
@@ -284,8 +379,11 @@ fn check_network() -> EnvItem {
         Err(e) => {
             return item(
                 "net",
-                "网络连通",
-                format!("网络组件初始化失败：{}", e),
+                title,
+                match lang {
+                    Lang::Zh => format!("网络组件初始化失败：{e}"),
+                    Lang::En => format!("Failed to initialize HTTP client: {e}"),
+                },
                 "fail",
             )
         }
@@ -294,38 +392,54 @@ fn check_network() -> EnvItem {
     match client.head(url).send() {
         Ok(resp) if resp.status().is_success() || resp.status().as_u16() == 405 => {
             // 部分 CDN 对 HEAD 返回 405，视为可达
+            let ms = start.elapsed().as_millis();
             item(
                 "net",
-                "网络连通",
-                format!("官方 CDN 可达，延迟约 {}ms", start.elapsed().as_millis()),
+                title,
+                match lang {
+                    Lang::Zh => format!("官方 CDN 可达，延迟约 {ms}ms"),
+                    Lang::En => format!("Official OpenAI CDN reachable (~{ms} ms)"),
+                },
                 "ok",
             )
         }
         Ok(resp) => item(
             "net",
-            "网络连通",
-            format!("官方 CDN 返回异常状态码 {}", resp.status()),
+            title,
+            match lang {
+                Lang::Zh => format!("官方 CDN 返回异常状态码 {}", resp.status()),
+                Lang::En => format!("Official CDN returned HTTP {}", resp.status()),
+            },
             "fail",
         ),
         Err(e) => item(
             "net",
-            "网络连通",
-            format!("无法连接官方 CDN：{}", e),
+            title,
+            match lang {
+                Lang::Zh => format!("无法连接官方 CDN：{e}"),
+                Lang::En => format!("Cannot reach official CDN: {e}"),
+            },
             "fail",
         ),
     }
 }
 
-fn check_admin() -> EnvItem {
+fn check_admin(lang: Lang) -> EnvItem {
+    let title = tr(lang, "管理员权限", "Administrator Privileges");
     if is_admin() {
-        item("admin", "管理员权限", "当前已具备管理员权限".into(), "ok")
+        let detail = tr(
+            lang,
+            "当前已具备管理员权限",
+            "Running with administrator privileges",
+        );
+        item("admin", title, detail.into(), "ok")
     } else {
-        item(
-            "admin",
-            "管理员权限",
-            "当前为普通权限：通常可直接为当前用户安装，必要时会请求一次提权".into(),
-            "warn",
-        )
+        let detail = tr(
+            lang,
+            "当前为普通权限：通常可直接为当前用户安装，必要时会请求一次提权",
+            "Standard user mode; elevation will be requested once during install if needed",
+        );
+        item("admin", title, detail.into(), "warn")
     }
 }
 
@@ -365,5 +479,15 @@ mod tests {
         let (st2, msg2) = evaluate_disk_space("D: 盘", Some(gib), Some("C: 盘"), Some(20 * gib));
         assert_eq!(st2, "fail");
         assert!(msg2.contains("D: 盘"));
+
+        let (st_en, msg_en) = evaluate_disk_space_lang(
+            "Drive D:",
+            Some(50 * gib),
+            Some("Drive C:"),
+            Some(gib),
+            Lang::En,
+        );
+        assert_eq!(st_en, "fail");
+        assert!(msg_en.contains("Drive C:"));
     }
 }

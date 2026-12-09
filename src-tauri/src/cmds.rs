@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::constants::*;
@@ -17,6 +17,7 @@ use crate::download::{self, cmp_versions, head_cdn_info, DownloadInfo, DownloadS
 use crate::elevate::restart_elevated;
 use crate::env_check::{check_env as run_env_check, EnvItem};
 use crate::errors::AppError;
+use crate::i18n::{current_lang, pick, resolve_lang, set_active_lang, window_title, Lang};
 use crate::install::{
     chatgpt_running, emit_stage, emit_stage_ex, enable_sideloading, ensure_license,
     install_for_user, installed_app_version, provision_all_users, uninstall_package, LICENSE_FILE,
@@ -32,27 +33,38 @@ pub struct LogState {
     file_started: AtomicBool,
 }
 
-/// 应用上下文：提权重启时透传的原始用户信息与续跑动作。
-/// 标准用户用另一管理员账号提权后，进程用户会变化，
-/// 安装包目录必须沿用原用户的值，不能重新计算。
+/// 应用上下文：提权重启时透传的原始用户信息、用户选定的本地包与续跑动作。
 #[derive(Default)]
 pub struct AppCtx {
     pub pkg_dir_override: Mutex<Option<PathBuf>>,
     /// 原用户的 LOCALAPPDATA（--data-dir 透传）：跨用户提权时，
     /// 设置文件与安装记录写回原用户位置，而非管理员账号的 AppData。
     pub data_dir_override: Mutex<Option<PathBuf>>,
-    /// 提权后待续跑的动作（--resume）：由前端加载完成后主动领取，
-    /// 避免后端定时推送时前端尚未注册监听而丢失。
+    /// 用户主动选择或拖入的本地外部 `.msix` 文件路径（--local-msix 透传，安装后绝不删除）。
+    pub local_msix: Mutex<Option<PathBuf>>,
+    /// 提权后待续跑的动作（--resume）：由前端加载完成后主动领取。
     pub resume_action: Mutex<Option<String>>,
 }
 
 /// 原用户的 LOCALAPPDATA（仅跨用户提权时有值）；无值时调用方回退 $env:LOCALAPPDATA。
 pub(crate) fn data_dir_override(app: &AppHandle) -> Option<PathBuf> {
-    // 注意：不能用 and_then 链式写法——MutexGuard 会借用闭包内的临时 State，
-    // 出闭包即悬空（E0515）；必须用 if let / let 绑定把 State 留在函数作用域内
     let ctx = app.try_state::<AppCtx>()?;
     let guard = ctx.data_dir_override.lock().ok()?;
     guard.clone()
+}
+
+pub(crate) fn local_msix_override(app: &AppHandle) -> Option<PathBuf> {
+    let ctx = app.try_state::<AppCtx>()?;
+    let guard = ctx.local_msix.lock().ok()?;
+    guard.clone()
+}
+
+fn set_local_msix_state(app: &AppHandle, val: Option<PathBuf>) {
+    if let Some(ctx) = app.try_state::<AppCtx>() {
+        if let Ok(mut guard) = ctx.local_msix.lock() {
+            *guard = val;
+        }
+    }
 }
 
 /* ---------------- 日志 ---------------- */
@@ -87,7 +99,6 @@ fn append_log_file(app: &AppHandle, line: &str) {
         .unwrap_or(false);
     let mut text = String::new();
     if first {
-        // 会话开始：日志过大则只保留末尾一段
         if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > LOG_MAX_BYTES {
             if let Some(tail) = read_tail(&path, LOG_KEEP_BYTES) {
                 let _ = std::fs::write(&path, tail);
@@ -123,7 +134,6 @@ pub(crate) fn push_log(app: &AppHandle, line: &str) {
         if let Ok(mut log) = state.mem.lock() {
             log.push_str(&line);
             log.push('\n');
-            // 防止无限制增长
             if log.len() > 200_000 {
                 let mut cut = log.len() - 150_000;
                 while !log.is_char_boundary(cut) {
@@ -136,7 +146,7 @@ pub(crate) fn push_log(app: &AppHandle, line: &str) {
     append_log_file(app, &line);
 }
 
-/* ---------------- 目录 ---------------- */
+/* ---------------- 目录与本地包 ---------------- */
 
 /// 安装包所在目录：提权透传 > 用户自定义 > 默认应用数据目录。
 pub(crate) fn pkg_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
@@ -150,12 +160,20 @@ pub(crate) fn pkg_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
     if let Some(custom) = crate::settings::load_custom_dir(app) {
         return Ok(custom);
     }
-    let dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| AppError::new("IO_ERROR", "无法确定数据目录", e.to_string()))?;
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| AppError::new("IO_ERROR", "无法创建数据目录", e.to_string()))?;
+    let dir = app.path().app_local_data_dir().map_err(|e| {
+        AppError::new(
+            "IO_ERROR",
+            pick("无法确定数据目录", "Unable to locate app data directory"),
+            e.to_string(),
+        )
+    })?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        AppError::new(
+            "IO_ERROR",
+            pick("无法创建数据目录", "Unable to create app data directory"),
+            e.to_string(),
+        )
+    })?;
     Ok(dir)
 }
 
@@ -173,6 +191,14 @@ pub fn get_pkg_dir(app: AppHandle) -> Result<String, AppError> {
     Ok(pkg_dir(&app)?.to_string_lossy().into())
 }
 
+/// 在资源管理器中打开当前下载目录（方便查看或复制已保留的 `.msix` 安装包）。
+#[tauri::command]
+pub async fn open_pkg_dir(app: AppHandle) -> Result<(), AppError> {
+    let dir = pkg_dir(&app)?;
+    push_log(&app, &format!("[settings] open pkg_dir: {}", dir.display()));
+    blocking(move || crate::sys::open_local_dir(&dir)).await
+}
+
 /// 设置自定义下载目录（手动输入兜底）：校验绝对路径、可创建、可写后持久化。
 #[tauri::command]
 pub fn set_pkg_dir(app: AppHandle, path: String) -> Result<String, AppError> {
@@ -188,16 +214,23 @@ pub async fn pick_pkg_dir(app: AppHandle) -> Result<Option<String>, AppError> {
     ensure_not_downloading(&app)?;
     blocking(move || {
         use tauri_plugin_dialog::DialogExt;
-        let mut builder = app.dialog().file().set_title("选择安装包下载目录");
+        let mut builder = app.dialog().file().set_title(pick(
+            "选择安装包下载目录",
+            "Select package download folder",
+        ));
         if let Ok(cur) = pkg_dir(&app) {
             builder = builder.set_directory(cur);
         }
         let Some(picked) = builder.blocking_pick_folder() else {
             return Ok(None);
         };
-        let path = picked
-            .into_path()
-            .map_err(|e| AppError::new("BAD_DIR", "无法识别所选目录", e.to_string()))?;
+        let path = picked.into_path().map_err(|e| {
+            AppError::new(
+                "BAD_DIR",
+                pick("无法识别所选目录", "Unable to resolve selected folder"),
+                e.to_string(),
+            )
+        })?;
         let dir = crate::settings::save_custom_dir(&app, &path.to_string_lossy())?;
         push_log(&app, &format!("[settings] pkg_dir -> {}", dir.display()));
         Ok(Some(dir.to_string_lossy().into()))
@@ -205,8 +238,95 @@ pub async fn pick_pkg_dir(app: AppHandle) -> Result<Option<String>, AppError> {
     .await
 }
 
-fn msix_path(app: &AppHandle) -> Result<PathBuf, AppError> {
-    Ok(download::resolve_target(app)?.1)
+#[tauri::command]
+pub fn set_keep_msix(app: AppHandle, enabled: bool) -> Result<(), AppError> {
+    crate::settings::save_keep_msix(&app, enabled)?;
+    push_log(&app, &format!("[settings] keep_msix -> {enabled}"));
+    Ok(())
+}
+
+fn validate_and_store_local_msix(app: &AppHandle, path: &Path) -> Result<String, AppError> {
+    if !path.exists() || !path.is_file() {
+        return Err(AppError::new(
+            "BAD_PACKAGE",
+            pick("找不到所选的安装包文件", "Selected package file not found"),
+            path.display().to_string(),
+        ));
+    }
+    let is_msix = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("msix"));
+    if !is_msix {
+        return Err(AppError::new(
+            "BAD_PACKAGE",
+            pick(
+                "请选择 .msix 格式的官方安装包",
+                "Please select an official .msix package file",
+            ),
+            path.display().to_string(),
+        ));
+    }
+    let stored = path.to_path_buf();
+    let display = stored.to_string_lossy().into_owned();
+    set_local_msix_state(app, Some(stored));
+    push_log(app, &format!("[local] selected msix: {display}"));
+    Ok(display)
+}
+
+/// 弹出原生文件选择器，挑选本地已有的 `.msix` 离线包进行四重验签与安装。
+#[tauri::command]
+pub async fn pick_local_msix(app: AppHandle) -> Result<Option<String>, AppError> {
+    ensure_not_downloading(&app)?;
+    blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let title = pick(
+            "选择官方 ChatGPT 安装包 (.msix)",
+            "Select official ChatGPT package (.msix)",
+        );
+        let mut builder = app
+            .dialog()
+            .file()
+            .set_title(title)
+            .add_filter("MSIX Package", &["msix"]);
+        if let Ok(cur) = pkg_dir(&app) {
+            builder = builder.set_directory(cur);
+        }
+        let Some(picked) = builder.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| {
+            AppError::new(
+                "BAD_PACKAGE",
+                pick("无法读取所选文件路径", "Unable to resolve selected file path"),
+                e.to_string(),
+            )
+        })?;
+        let saved = validate_and_store_local_msix(&app, &path)?;
+        Ok(Some(saved))
+    })
+    .await
+}
+
+/// 通过窗口拖放或路径直接指定本地 `.msix` 安装包。
+#[tauri::command]
+pub fn set_local_msix(app: AppHandle, path: String) -> Result<String, AppError> {
+    ensure_not_downloading(&app)?;
+    validate_and_store_local_msix(&app, Path::new(path.trim()))
+}
+
+/// 退出本地包模式，恢复默认在线下载目标。
+#[tauri::command]
+pub fn clear_local_msix(app: AppHandle) {
+    set_local_msix_state(&app, None);
+}
+
+/// 当前待验签/安装的目标包路径及「是否为用户外部本地文件」。
+fn active_msix_target(app: &AppHandle) -> Result<(PathBuf, bool), AppError> {
+    if let Some(local) = local_msix_override(app) {
+        return Ok((local, true));
+    }
+    Ok((download::resolve_target(app)?.1, false))
 }
 
 async fn blocking<T, F>(f: F) -> Result<T, AppError>
@@ -216,11 +336,15 @@ where
 {
     match tauri::async_runtime::spawn_blocking(f).await {
         Ok(inner) => inner,
-        Err(e) => Err(AppError::new("INTERNAL", "后台任务异常退出", e.to_string())),
+        Err(e) => Err(AppError::new(
+            "INTERNAL",
+            pick("后台任务异常退出", "Background task exited unexpectedly"),
+            e.to_string(),
+        )),
     }
 }
 
-/* ---------------- 基础信息 ---------------- */
+/* ---------------- 基础信息与语言设置 ---------------- */
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AppInfo {
@@ -229,17 +353,47 @@ pub struct AppInfo {
     pub admin: bool,
     pub auto_update_running: bool,
     pub check_self_update: bool,
+    pub keep_msix: bool,
+    pub language: String,
+    pub effective_lang: &'static str,
+    pub local_msix: Option<String>,
 }
 
 #[tauri::command]
 pub fn app_info(app: AppHandle) -> AppInfo {
+    let language = crate::settings::load_language(&app);
+    let effective = resolve_lang(&language);
+    set_active_lang(effective);
     AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         arch: crate::sys::native_arch(),
         admin: is_admin(),
         auto_update_running: crate::autoupdate::is_running(),
         check_self_update: crate::settings::load_check_self_update(&app),
+        keep_msix: crate::settings::load_keep_msix(&app),
+        language,
+        effective_lang: effective.as_str(),
+        local_msix: local_msix_override(&app).map(|p| p.to_string_lossy().into_owned()),
     }
+}
+
+#[tauri::command]
+pub fn set_language(app: AppHandle, language: String) -> Result<String, AppError> {
+    let saved = crate::settings::save_language(&app, &language)?;
+    let effective = resolve_lang(&saved);
+    set_active_lang(effective);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.set_title(window_title(effective));
+    }
+    push_log(
+        &app,
+        &format!(
+            "[settings] language -> {} (effective={})",
+            saved,
+            effective.as_str()
+        ),
+    );
+    Ok(effective.as_str().to_string())
 }
 
 /// 领取提权重启后的续跑动作（只能领取一次）。
@@ -278,6 +432,7 @@ pub(crate) fn prepare_download(
             push_log(app, "[download] local package is outdated, re-downloading");
             let _ = std::fs::remove_file(&dest);
             let _ = std::fs::remove_file(dest.with_extension("etag"));
+            let _ = std::fs::remove_file(download::segments_meta_path(&dest));
         } else {
             let total = std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
             return Ok((url, dest, Some(total)));
@@ -288,9 +443,10 @@ pub(crate) fn prepare_download(
 
 #[tauri::command]
 pub async fn start_download(app: AppHandle) -> Result<DownloadInfo, AppError> {
+    // 进入在线下载流程时清除本地外部包覆盖，避免后续校验/安装指向旧的本地包
+    set_local_msix_state(&app, None);
     {
         let state: State<DownloadState> = app.state();
-        // swap：检查与置位原子完成，防止连点触发两个下载线程
         if state.running.swap(true, Ordering::SeqCst) {
             return Err(AppError::busy());
         }
@@ -303,7 +459,6 @@ pub async fn start_download(app: AppHandle) -> Result<DownloadInfo, AppError> {
     let (url, dest, complete) = match prepared {
         Ok(t) => t,
         Err(e) => {
-            // 准备失败也要复位 running，否则之后每次点下载都会报 BUSY
             app.state::<DownloadState>()
                 .running
                 .store(false, Ordering::SeqCst);
@@ -327,9 +482,7 @@ pub async fn start_download(app: AppHandle) -> Result<DownloadInfo, AppError> {
         });
     }
 
-    let resumed_from = std::fs::metadata(dest.with_extension("part"))
-        .map(|m| m.len())
-        .unwrap_or(0);
+    let resumed_from = download::resumed_bytes(&dest);
     push_log(
         &app,
         &format!(
@@ -352,7 +505,6 @@ pub async fn start_download(app: AppHandle) -> Result<DownloadInfo, AppError> {
                 let _ = app2.emit("download-done", serde_json::json!({ "total": total }));
             }
             Err(e) if e.code == "PAUSED" => {
-                // 用户暂停不是错误：前端显示"已暂停"状态，不进失败页
                 push_log(&app2, "[download] paused by user");
                 let _ = app2.emit("download-paused", serde_json::json!({}));
             }
@@ -375,22 +527,22 @@ pub async fn start_download(app: AppHandle) -> Result<DownloadInfo, AppError> {
 #[tauri::command]
 pub fn pause_download(app: AppHandle) -> Result<(), AppError> {
     let state: State<DownloadState> = app.state();
-    // 暂停与取消共用 cancel 停掉工作线程，但用 paused 区分事件：暂停不进失败页。
-    // 工作线程退出后才会发 download-paused，前端据此再允许「继续」。
     state.paused.store(true, Ordering::SeqCst);
     state.cancel.store(true, Ordering::SeqCst);
     Ok(())
 }
 
-/// 删除本地安装包及分片（校验失败后「重试」用：强制重新下载）。
+/// 删除下载缓存中的本地安装包及分片（校验失败后「重新下载」用；绝不删除用户外部选择的本地包）。
 #[tauri::command]
 pub fn discard_package(app: AppHandle) -> Result<(), AppError> {
     ensure_not_downloading(&app)?;
-    let msix = msix_path(&app)?;
+    set_local_msix_state(&app, None);
+    let msix = download::resolve_target(&app)?.1;
     for p in [
         msix.clone(),
         msix.with_extension("part"),
         msix.with_extension("etag"),
+        download::segments_meta_path(&msix),
     ] {
         let _ = std::fs::remove_file(&p);
     }
@@ -403,8 +555,11 @@ pub fn discard_package(app: AppHandle) -> Result<(), AppError> {
 #[tauri::command]
 pub async fn verify_package(app: AppHandle) -> Result<VerifyInfo, AppError> {
     blocking(move || {
-        let path = msix_path(&app)?;
-        push_log(&app, &format!("[verify] {}", path.display()));
+        let (path, is_local) = active_msix_target(&app)?;
+        push_log(
+            &app,
+            &format!("[verify] {} (external_local={is_local})", path.display()),
+        );
         match run_verify_package(&path) {
             Ok(info) => {
                 push_log(
@@ -427,30 +582,51 @@ pub async fn verify_package(app: AppHandle) -> Result<VerifyInfo, AppError> {
 
 /* ---------------- 安装 ---------------- */
 
-/// 安装成功后清理安装包相关文件（约 1GB），只保留设置与日志。
-/// 卸载/重装都不需要这些文件，重装会重新下载。
-fn cleanup_package_files(app: &AppHandle, msix: &Path) {
-    let mut files = vec![
-        msix.to_path_buf(),
-        msix.with_extension("part"),
-        msix.with_extension("etag"),
-    ];
-    if let Some(dir) = msix.parent() {
-        files.push(dir.join(LICENSE_FILE));
+/// 安装成功后的文件清理策略：
+/// 1. 用户外部选择的本地 `.msix` 文件：绝不删除或改动原目录文件；
+/// 2. 在线下载包：始终清理临时 `.part`、`.segments.json` 与临时 `ChatGPT-License.xml`；
+///    若用户在设置中开启了「安装后保留安装包」（`keep_msix=true`），则保留完整 `.msix` 与 `.etag`。
+fn cleanup_package_files(app: &AppHandle, msix: &Path, is_external_local: bool) {
+    if let Ok(dir) = pkg_dir(app) {
+        let _ = std::fs::remove_file(dir.join(LICENSE_FILE));
     }
-    for p in files {
+    if is_external_local {
+        push_log(app, "[install] external local package left untouched");
+        return;
+    }
+
+    for p in [
+        msix.with_extension("part"),
+        download::segments_meta_path(msix),
+    ] {
         let _ = std::fs::remove_file(&p);
     }
-    push_log(app, "[install] package files cleaned");
+    if let Some(dir) = msix.parent() {
+        let _ = std::fs::remove_file(dir.join(LICENSE_FILE));
+    }
+
+    if crate::settings::load_keep_msix(app) {
+        push_log(
+            app,
+            &format!("[install] kept downloaded package at {}", msix.display()),
+        );
+    } else {
+        let _ = std::fs::remove_file(msix);
+        let _ = std::fs::remove_file(msix.with_extension("etag"));
+        push_log(app, "[install] package files cleaned");
+    }
 }
 
 /// 安装成功后记录包 ETag 与版本，供“检查更新”对比云端。
-/// 失败不致命，只影响下次检查更新的准确性。
-fn record_install(app: &AppHandle, msix: &Path, version: &str) {
-    let etag = std::fs::read_to_string(msix.with_extension("etag"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+fn record_install(app: &AppHandle, msix: &Path, is_external_local: bool, version: &str) {
+    let etag = if is_external_local {
+        None
+    } else {
+        std::fs::read_to_string(msix.with_extension("etag"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    };
     crate::settings::save_install_record(app, etag.as_deref(), version);
     push_log(
         app,
@@ -459,7 +635,14 @@ fn record_install(app: &AppHandle, msix: &Path, version: &str) {
 }
 
 fn register_package(app: &AppHandle, msix: &Path, force_shutdown: bool) -> Result<(), AppError> {
-    emit_stage(app, 1, "正在为当前用户注册应用包…");
+    emit_stage(
+        app,
+        1,
+        pick(
+            "正在为当前用户注册应用包…",
+            "Registering app package for current user…",
+        ),
+    );
     let mut result = install_for_user(msix, force_shutdown);
 
     // 若因系统禁用旁加载（0x80073CFD）失败且当前已提权，自动开启旁加载策略后重试一次
@@ -489,18 +672,41 @@ fn register_package(app: &AppHandle, msix: &Path, force_shutdown: bool) -> Resul
     result
 }
 
+/// 解析整机预置用的离线授权文件路径：
+/// 若本地 `.msix` 同目录已随附 `ChatGPT-License.xml`（完全离线部署场景），直接复用；
+/// 否则下载到可写的 `pkg_dir(app)`（避免只读 U 盘/网络共享目录写入失败）。
+fn resolve_provision_license(
+    app: &AppHandle,
+    msix: &Path,
+    is_external_local: bool,
+) -> Result<PathBuf, AppError> {
+    if is_external_local {
+        if let Some(parent) = msix.parent() {
+            let sibling = parent.join(LICENSE_FILE);
+            if sibling.is_file() {
+                return Ok(sibling);
+            }
+        }
+    }
+    let dir = pkg_dir(app)?;
+    ensure_license(app, &dir)
+}
+
 /// 安装主流程（后台线程执行）：
 /// 1. 未确认关闭且检测到 ChatGPT 运行时，立即返回 `CHATGPT_RUNNING` 由前端应用内弹窗确认；
 /// 2. 强制安全校验（签名/发布者/包身份/架构），任何实际安装入口都必须通过；
 /// 3. 已提权：当前用户注册 + 整机预置；
 /// 4. 未提权：先尝试免提权为当前用户安装，失败且疑似权限问题时才要求提权。
 pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), AppError> {
-    let msix = msix_path(app)?;
+    let (msix, is_external_local) = active_msix_target(app)?;
     if !msix.exists() {
         return Err(AppError::new(
             "NO_PACKAGE",
-            "找不到安装包",
-            "请先完成下载步骤。",
+            pick("找不到安装包", "Package file not found"),
+            pick(
+                "请先完成下载或选择有效的本地 .msix 文件。",
+                "Please finish downloading or select a valid local .msix file first.",
+            ),
         ));
     }
     if !force_shutdown && chatgpt_running() == Some(true) {
@@ -511,17 +717,20 @@ pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), 
     push_log(
         app,
         &format!(
-            "[install] verified {} {} ({} bytes)",
-            info.identity, info.version, info.size
+            "[install] verified {} {} ({} bytes, external_local={})",
+            info.identity, info.version, info.size, is_external_local
         ),
     );
 
     let registered = register_package(app, &msix, force_shutdown);
     if is_admin() {
         registered?;
-        emit_stage(app, 2, "正在为所有用户预置…");
-        let dir = pkg_dir(app)?;
-        match ensure_license(app, &dir) {
+        emit_stage(
+            app,
+            2,
+            pick("正在为所有用户预置…", "Provisioning for all users…"),
+        );
+        match resolve_provision_license(app, &msix, is_external_local) {
             Ok(license) => {
                 for w in provision_all_users(&msix, &license) {
                     push_log(app, &format!("[install] warning: {}", w));
@@ -529,27 +738,38 @@ pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), 
                 }
             }
             Err(e) => {
-                // 授权文件下载失败只影响整机预置，当前用户已可用
-                let w = format!("整机预置跳过（授权文件获取失败）：{}", e);
+                let w = match current_lang() {
+                    Lang::Zh => format!("整机预置跳过（授权文件获取失败）：{e}"),
+                    Lang::En => {
+                        format!("Machine-wide provisioning skipped (license fetch failed): {e}")
+                    }
+                };
                 push_log(app, &format!("[install] warning: {}", w));
                 let _ = app.emit("install-warning", w);
             }
         }
-        emit_stage(app, 3, "安装完成");
+        emit_stage(app, 3, pick("安装完成", "Installation complete"));
         push_log(app, "[install] success (elevated)");
-        record_install(app, &msix, &info.version);
-        cleanup_package_files(app, &msix);
+        record_install(app, &msix, is_external_local, &info.version);
+        cleanup_package_files(app, &msix, is_external_local);
         return Ok(());
     }
 
-    // 未提权：先尝试直接为当前用户安装（通常无需管理员权限）
     match registered {
         Ok(()) => {
-            emit_stage_ex(app, 2, "普通权限下跳过整机预置（不影响使用）", true);
-            emit_stage(app, 3, "安装完成");
+            emit_stage_ex(
+                app,
+                2,
+                pick(
+                    "普通权限下跳过整机预置（不影响使用）",
+                    "Skipped machine-wide provisioning (standard user)",
+                ),
+                true,
+            );
+            emit_stage(app, 3, pick("安装完成", "Installation complete"));
             push_log(app, "[install] success (per-user, no elevation)");
-            record_install(app, &msix, &info.version);
-            cleanup_package_files(app, &msix);
+            record_install(app, &msix, is_external_local, &info.version);
+            cleanup_package_files(app, &msix, is_external_local);
             Ok(())
         }
         Err(e) if e.is_elevation_error() => {
@@ -580,29 +800,35 @@ pub async fn install_package(app: AppHandle, force_shutdown: Option<bool>) -> Re
 }
 
 /// 提权重启。action: "install" | "install-force" | "uninstall" | "uninstall-data"。
-/// 会把当前用户的安装包目录与数据目录透传给提权后的进程，避免用户上下文切换导致找不到包。
-/// UAC 通过后当前进程立即退出，由新进程接管；UAC 被取消则返回 `UAC_CANCELLED`。
+/// 会把当前用户的安装包目录、原用户数据目录以及用户所选的外部本地 `.msix` 路径透传给提权后的进程。
 #[tauri::command]
 pub async fn restart_elevated_cmd(app: AppHandle, action: String) -> Result<(), AppError> {
     if !matches!(
         action.as_str(),
         "install" | "install-force" | "uninstall" | "uninstall-data"
     ) {
-        return Err(AppError::new("BAD_ACTION", "未知的续跑动作", action));
+        return Err(AppError::new(
+            "BAD_ACTION",
+            pick("未知的续跑动作", "Unknown resume action"),
+            action,
+        ));
     }
     let dir = pkg_dir(&app)?;
     let mut args = vec![
         format!("--resume={}", action),
         format!("--pkg-dir={}", dir.display()),
     ];
-    // 原用户的 LOCALAPPDATA：用另一管理员账号提权时进程用户会变化，
-    // 设置/安装记录/数据清理必须作用回原用户，不能跟着管理员账号走
     if let Some(dd) = data_dir_override(&app)
         .map(|p| p.to_string_lossy().into_owned())
         .or_else(|| std::env::var("LOCALAPPDATA").ok())
         .filter(|s| !s.is_empty())
     {
         args.push(format!("--data-dir={dd}"));
+    }
+    if matches!(action.as_str(), "install" | "install-force") {
+        if let Some(local) = local_msix_override(&app) {
+            args.push(format!("--local-msix={}", local.display()));
+        }
     }
     push_log(&app, &format!("[elevate] request: {}", action));
     let result = blocking(move || restart_elevated(&args)).await;
@@ -662,31 +888,40 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateCheck, AppError> {
 }
 
 pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError> {
+    let lang = current_lang();
     let installed_version = installed_app_version();
     let Some(ver) = installed_version else {
+        let note = pick(
+            "本机尚未安装 ChatGPT",
+            "ChatGPT is not installed on this PC",
+        );
         return Ok(UpdateCheck {
             installed: false,
             installed_version: None,
             latest_version: None,
             has_update: false,
-            note: "本机尚未安装 ChatGPT".into(),
+            note: note.into(),
         });
     };
     let record = crate::settings::load_install_record(app);
-    // 版本漂移检测：本机当前版本 vs 本工具上次安装记录的版本。
-    // 微软商店自动更新等其他渠道会改变本机版本，我们控制不了，但能识别出来并如实告知。
     let drift_note: Option<String> = record
         .as_ref()
         .and_then(|r| r.version.clone())
         .filter(|rv| rv != &ver)
-        .map(|rv| format!("（本工具上次安装的是 v{rv}，可能已通过其他渠道更新）"));
+        .map(|rv| match lang {
+            Lang::Zh => format!("（本工具上次安装的是 v{rv}，可能已通过其他渠道更新）"),
+            Lang::En => format!(" (last installed v{rv} via this tool; updated elsewhere)"),
+        });
     let suffix = drift_note.unwrap_or_default();
-    // 每次检查都先请求 CDN 拿官方版本元数据，不依赖历史 ETag。
+
     let url = msix_url_for_arch(crate::sys::native_arch()).ok_or_else(|| {
         AppError::new(
             "NO_PACKAGE",
-            "不支持的 CPU 架构",
-            "当前架构没有对应的官方安装包。",
+            pick("不支持的 CPU 架构", "Unsupported CPU architecture"),
+            pick(
+                "当前架构没有对应的官方安装包。",
+                "No official package is available for this CPU architecture.",
+            ),
         )
     })?;
     let Some(info) = head_cdn_info(url) else {
@@ -695,17 +930,31 @@ pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError>
             installed_version: Some(ver.clone()),
             latest_version: None,
             has_update: false,
-            note: format!("本机已安装 v{ver}，暂时无法获取云端版本{suffix}"),
+            note: match lang {
+                Lang::Zh => format!("本机已安装 v{ver}，暂时无法获取云端版本{suffix}"),
+                Lang::En => {
+                    format!("Installed v{ver}; unable to reach OpenAI CDN right now{suffix}")
+                }
+            },
         });
     };
-    // 优先用官方版本号做精确对比
+
     if let Some(cdn_ver) = info.version {
         let (has_update, note) = match cmp_versions(&cdn_ver, &ver) {
             Some(std::cmp::Ordering::Greater) => (
                 true,
-                format!("发现新版本 v{cdn_ver}（本机 v{ver}）{suffix}"),
+                match lang {
+                    Lang::Zh => format!("发现新版本 v{cdn_ver}（本机 v{ver}）{suffix}"),
+                    Lang::En => format!("Update available: v{cdn_ver} (installed v{ver}){suffix}"),
+                },
             ),
-            _ => (false, format!("本机 v{ver} 已是最新{suffix}")),
+            _ => (
+                false,
+                match lang {
+                    Lang::Zh => format!("本机 v{ver} 已是最新{suffix}"),
+                    Lang::En => format!("Installed v{ver} is up to date{suffix}"),
+                },
+            ),
         };
         return Ok(UpdateCheck {
             installed: true,
@@ -715,17 +964,33 @@ pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError>
             note,
         });
     }
-    // 回退：ETag 启发式（官方若去掉版本元数据时仍可用）。
-    // 只有"云端 ETag 与历史 ETag 都在"时才能对比；缺任何一边都如实告知无法判断。
+
     let stored_etag = record.as_ref().and_then(|r| r.etag.clone());
     let (has_update, note) = match (info.etag, stored_etag) {
-        (Some(cur), Some(stored)) if cur == stored => {
-            (false, format!("本机 v{ver} 已是最新{suffix}"))
-        }
-        (Some(_), Some(_)) => (true, format!("云端安装包有更新（本机 v{ver}）{suffix}")),
+        (Some(cur), Some(stored)) if cur == stored => (
+            false,
+            match lang {
+                Lang::Zh => format!("本机 v{ver} 已是最新{suffix}"),
+                Lang::En => format!("Installed v{ver} is up to date{suffix}"),
+            },
+        ),
+        (Some(_), Some(_)) => (
+            true,
+            match lang {
+                Lang::Zh => format!("云端安装包有更新（本机 v{ver}）{suffix}"),
+                Lang::En => format!("New package detected on CDN (installed v{ver}){suffix}"),
+            },
+        ),
         _ => (
             false,
-            format!("本机已安装 v{ver}，无法判断是否有新版，可重新安装以确保最新{suffix}"),
+            match lang {
+                Lang::Zh => {
+                    format!("本机已安装 v{ver}，无法判断是否有新版，可重新安装以确保最新{suffix}")
+                }
+                Lang::En => format!(
+                    "Installed v{ver}; reinstall anytime to ensure the latest build{suffix}"
+                ),
+            },
         ),
     };
     Ok(UpdateCheck {
@@ -754,7 +1019,7 @@ pub async fn set_auto_update(
     blocking(move || crate::autoupdate::set(&app, &mode)).await
 }
 
-/* ---------------- 安装助手自身版本提醒与开源仓库 ---------------- */
+/* ---------------- 安装助手自身版本提醒与官方站点 ---------------- */
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SelfUpdateInfo {
@@ -764,30 +1029,69 @@ pub struct SelfUpdateInfo {
     pub has_update: bool,
 }
 
+#[derive(Debug, Deserialize)]
+struct SiteLatestPayload {
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    tag: Option<String>,
+}
+
+/// 清洗并校验纯数字点分版本号（如 `"v1.5.1"` -> `Some("1.5.1")`；预发布如 `"1.6.0-rc1"` 返回 `None`）。
+pub(crate) fn clean_version_tag(raw: &str) -> Option<String> {
+    let ver = raw.trim().trim_start_matches(['v', 'V']);
+    if ver.is_empty() {
+        return None;
+    }
+    cmp_versions(ver, "0.0.0")?;
+    Some(ver.to_string())
+}
+
+/// 解析官网 `/api/latest` JSON 响应中的最新安装助手版本号。
+pub(crate) fn parse_site_latest_json(raw: &str) -> Option<String> {
+    let payload: SiteLatestPayload = serde_json::from_str(raw).ok()?;
+    payload
+        .version
+        .as_deref()
+        .and_then(clean_version_tag)
+        .or_else(|| payload.tag.as_deref().and_then(clean_version_tag))
+}
+
 /// 从 GitHub `/releases/latest` 的 302 `Location` 头中提取正式版本号（去掉前导 `v`/`V`）。
 pub(crate) fn parse_release_tag(location: &str) -> Option<String> {
     let (_, tail) = location.trim().split_once("/releases/tag/")?;
-    let raw_tag = tail
-        .split(['?', '#', '/'])
-        .next()?
-        .trim()
-        .trim_start_matches(['v', 'V']);
-    if raw_tag.is_empty() {
-        return None;
-    }
-    cmp_versions(raw_tag, "0.0.0")?;
-    Some(raw_tag.to_string())
+    let raw_tag = tail.split(['?', '#', '/']).next()?;
+    clean_version_tag(raw_tag)
 }
 
+/// 优先请求官网边缘高速接口 `installer.zktww.cn/api/latest`（国内毫秒级可达），失败或超时回退 GitHub Releases。
 fn fetch_latest_self_version() -> Option<String> {
-    let client = reqwest::blocking::Client::builder()
+    let ua = concat!("chatgpt-installer/", env!("CARGO_PKG_VERSION"));
+    if let Ok(site_client) = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(3))
+        .timeout(std::time::Duration::from_secs(4))
+        .user_agent(ua)
+        .build()
+    {
+        if let Ok(resp) = site_client.get(SITE_LATEST_API_URL).send() {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text() {
+                    if let Some(ver) = parse_site_latest_json(&body) {
+                        return Some(ver);
+                    }
+                }
+            }
+        }
+    }
+
+    let gh_client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(std::time::Duration::from_secs(5))
-        .timeout(std::time::Duration::from_secs(6))
-        .user_agent(concat!("chatgpt-installer/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(std::time::Duration::from_secs(4))
+        .timeout(std::time::Duration::from_secs(5))
+        .user_agent(ua)
         .build()
         .ok()?;
-    let resp = client.head(REPO_RELEASES_LATEST_URL).send().ok()?;
+    let resp = gh_client.head(REPO_RELEASES_LATEST_URL).send().ok()?;
     if !resp.status().is_redirection() {
         return None;
     }
@@ -842,14 +1146,24 @@ pub fn set_self_update_check(app: AppHandle, enabled: bool) -> Result<(), AppErr
     Ok(())
 }
 
-/// 打开本项目 GitHub 仓库相关页面（白名单：`"repo"` | `"releases"` | `"issues"`）。
+/// 打开本项目官方网站或 GitHub 仓库页面（白名单：`"website"` | `"repo"` | `"releases"` | `"issues"`）。
 #[tauri::command]
 pub async fn open_repo_url(app: AppHandle, target: String) -> Result<(), AppError> {
     let url = match target.as_str() {
+        "website" => match current_lang() {
+            Lang::Zh => SITE_URL_ZH,
+            Lang::En => SITE_URL_EN,
+        },
         "repo" => REPO_URL,
         "releases" => REPO_RELEASES_LATEST_URL,
         "issues" => REPO_ISSUES_URL,
-        _ => return Err(AppError::new("BAD_URL", "未知的链接类型", target)),
+        _ => {
+            return Err(AppError::new(
+                "BAD_URL",
+                pick("未知的链接类型", "Unknown link target"),
+                target,
+            ))
+        }
     };
     push_log(&app, &format!("[app] open url: {url}"));
     blocking(move || crate::sys::open_https_url(url)).await
@@ -864,14 +1178,24 @@ pub fn launch_app(app: AppHandle) -> Result<(), AppError> {
         std::process::Command::new("explorer.exe")
             .arg(format!("shell:AppsFolder\\{}", APP_AUMID))
             .spawn()
-            .map_err(|e| AppError::new("LAUNCH_FAILED", "无法启动 ChatGPT", e.to_string()))?;
+            .map_err(|e| {
+                AppError::new(
+                    "LAUNCH_FAILED",
+                    pick("无法启动 ChatGPT", "Unable to launch ChatGPT"),
+                    e.to_string(),
+                )
+            })?;
         push_log(&app, "[app] launched ChatGPT");
         Ok(())
     }
     #[cfg(not(windows))]
     {
         let _ = app;
-        Err(AppError::new("UNSUPPORTED_OS", "启动仅支持 Windows", ""))
+        Err(AppError::new(
+            "UNSUPPORTED_OS",
+            pick("启动仅支持 Windows", "Launching is only supported on Windows"),
+            "",
+        ))
     }
 }
 
@@ -897,7 +1221,7 @@ pub fn exit_app(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_release_tag;
+    use super::{parse_release_tag, parse_site_latest_json};
 
     #[test]
     fn parse_github_release_location() {
@@ -923,6 +1247,22 @@ mod tests {
         );
         assert_eq!(
             parse_release_tag("https://github.com/zktww/chatgpt-installer/releases/tag/"),
+            None
+        );
+    }
+
+    #[test]
+    fn parse_official_site_latest_payload() {
+        assert_eq!(
+            parse_site_latest_json(r#"{"version":"1.5.1","tag":"v1.5.1"}"#),
+            Some("1.5.1".into())
+        );
+        assert_eq!(
+            parse_site_latest_json(r#"{"tag":"v1.6.0"}"#),
+            Some("1.6.0".into())
+        );
+        assert_eq!(
+            parse_site_latest_json(r#"{"version":"1.6.0-beta.1"}"#),
             None
         );
     }

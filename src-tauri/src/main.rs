@@ -11,6 +11,7 @@ mod download;
 mod elevate;
 mod env_check;
 mod errors;
+mod i18n;
 mod install;
 mod ps;
 mod settings;
@@ -25,12 +26,14 @@ use tauri::Manager;
 
 fn main() {
     // 提权重启透参：
-    //   --resume=install | uninstall | uninstall-data
+    //   --resume=install | install-force | uninstall | uninstall-data
     //   --pkg-dir=<原用户安装包目录>（标准用户用另一管理员账号提权时，进程用户会变化）
     //   --data-dir=<原用户 LOCALAPPDATA>（同上，设置与安装记录写回原用户位置）
+    //   --local-msix=<用户选定的外部本地 .msix 路径>
     let mut resume_action: Option<String> = None;
     let mut pkg_dir: Option<PathBuf> = None;
     let mut data_dir: Option<PathBuf> = None;
+    let mut local_msix: Option<PathBuf> = None;
     // 计划任务触发的后台检查（见 autoupdate.rs）：窗口保持隐藏
     let mut auto_update = false;
     for arg in std::env::args().skip(1) {
@@ -46,6 +49,10 @@ fn main() {
             if !v.is_empty() {
                 data_dir = Some(PathBuf::from(v));
             }
+        } else if let Some(v) = arg.strip_prefix("--local-msix=") {
+            if !v.is_empty() {
+                local_msix = Some(PathBuf::from(v));
+            }
         }
     }
     if auto_update {
@@ -56,17 +63,14 @@ fn main() {
     let mut builder = tauri::Builder::default();
 
     // 单实例：再次双击时聚焦已有窗口，避免两个进程同时写同一个下载分片。
-    // 提权重启出来的实例（带 --resume）不注册：它启动时旧进程可能还没退出，
-    // 注册的话会被当成“第二个实例”直接退出，提权就白做了。
+    // 提权重启出来的实例（带 --resume）不注册：它启动时旧进程可能还没退出。
     #[cfg(windows)]
     {
         if resume_action.is_none() {
             builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-                // 计划任务撞上已打开的窗口：已有实例在跑，什么都不用做
                 if argv.iter().any(|a| a == autoupdate::ARG) {
                     return;
                 }
-                // 用户手动打开：聚焦已有窗口（自动模式的隐藏实例也会就此弹出并保持运行）
                 autoupdate::show_main(app);
             }));
         }
@@ -79,6 +83,7 @@ fn main() {
         .manage(AppCtx::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            set_language,
             take_resume_action,
             check_env,
             start_download,
@@ -91,8 +96,13 @@ fn main() {
             launch_app,
             get_last_log,
             get_pkg_dir,
+            open_pkg_dir,
             set_pkg_dir,
             pick_pkg_dir,
+            set_keep_msix,
+            pick_local_msix,
+            set_local_msix,
+            clear_local_msix,
             exit_app,
             check_update,
             get_auto_update,
@@ -103,7 +113,6 @@ fn main() {
         ])
         .setup(move |app| {
             if let Some(ctx) = app.try_state::<AppCtx>() {
-                // 把透传的包目录 / 原用户数据目录存入上下文，后续命令优先使用
                 if let Some(dir) = pkg_dir {
                     if let Ok(mut guard) = ctx.pkg_dir_override.lock() {
                         *guard = Some(dir);
@@ -114,27 +123,35 @@ fn main() {
                         *guard = Some(dir);
                     }
                 }
-                // 续跑动作由前端加载完成后通过 take_resume_action 主动领取
+                if let Some(msix) = local_msix {
+                    if let Ok(mut guard) = ctx.local_msix.lock() {
+                        *guard = Some(msix);
+                    }
+                }
                 if let Some(action) = resume_action.clone() {
                     if let Ok(mut guard) = ctx.resume_action.lock() {
                         *guard = Some(action);
                     }
                 }
             }
+            let handle = app.handle().clone();
+            let lang = i18n::resolve_lang(&settings::load_language(&handle));
+            i18n::set_active_lang(lang);
+
             if let Some(w) = app.get_webview_window("main") {
                 sys::apply_window_icon(&w);
-                // 窗口在配置里默认隐藏（visible=false），普通启动时才显示，
-                // 这样计划任务触发的后台检查不会闪出窗口
+                let _ = w.set_title(i18n::window_title(lang));
                 if !auto_update {
                     let _ = w.show();
                 }
             }
-            let handle = app.handle().clone();
             push_log(
                 &handle,
                 &format!(
-                    "[app] start, resume={:?} auto={}",
-                    resume_action, auto_update
+                    "[app] start, resume={:?} auto={} lang={}",
+                    resume_action,
+                    auto_update,
+                    lang.as_str()
                 ),
             );
             if auto_update {

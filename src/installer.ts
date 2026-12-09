@@ -1,8 +1,10 @@
 import { appError } from './backend';
 import type {
-  AppError, AppInfo, AutoMode, AutoUpdateInfo, DownloadProgress, EnvironmentCheck,
+  AppError, AppInfo, AutoMode, AutoUpdateInfo, DownloadProgress, EnvironmentCheck, FileDropPayload,
   InstallerBackend, InstallProgress, RepoTarget, ResumeAction, SelfUpdateInfo, UpdateCheck, VerifiedPackage,
 } from './backend';
+import { detectBrowserLocale, t } from './i18n';
+import type { LanguagePref, Locale } from './i18n';
 
 export type Step = 'welcome' | 'environment' | 'download' | 'verify' | 'install' | 'complete';
 type Elevation = 'needed' | 'requesting' | null;
@@ -45,6 +47,11 @@ type Notice = { intent: 'success' | 'info' | 'error'; text: string };
 export type InstallerState = {
   screen: Screen;
   app: AppInfo | null;
+  locale: Locale;
+  languagePref: LanguagePref;
+  keepMsix: boolean;
+  localPackage: string | null;
+  draggingFile: boolean;
   update: UpdateState;
   selfUpdate: SelfUpdateInfo | null;
   selfUpdateDismissed: boolean;
@@ -68,10 +75,22 @@ function downloading(state: DownloadState): boolean {
   return state.status === 'connecting' || state.status === 'running' || state.status === 'pausing';
 }
 
+function syncDocumentLocale(locale: Locale) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN';
+    document.title = t(locale).windowTitle;
+  }
+}
+
 export class Installer {
   private state: InstallerState = {
     screen: { step: 'welcome' },
     app: null,
+    locale: detectBrowserLocale(),
+    languagePref: 'auto',
+    keepMsix: false,
+    localPackage: null,
+    draggingFile: false,
     update: { status: 'checking' },
     selfUpdate: null,
     selfUpdateDismissed: false,
@@ -91,7 +110,9 @@ export class Installer {
   private downloadRequest = 0;
   private samples: { time: number; bytes: number }[] = [];
 
-  constructor(private readonly backend: InstallerBackend) {}
+  constructor(private readonly backend: InstallerBackend) {
+    syncDocumentLocale(this.state.locale);
+  }
 
   get demo() { return this.backend.demo; }
 
@@ -113,6 +134,39 @@ export class Installer {
 
   private fail(error: unknown, source: Step, retry: Retry, code?: string) {
     this.show({ step: 'error', source, error: appError(error, code), retry });
+  }
+
+  private canAcceptLocalPackage(): boolean {
+    const { ready, app, screen, localPackage } = this.state;
+    if (!ready || app?.auto_update_running) return false;
+    if (screen.step === 'welcome') return true;
+    if (screen.step === 'verify' && !screen.checking && localPackage !== null) return true;
+    if (screen.step === 'error' && localPackage !== null) return true;
+    return false;
+  }
+
+  private onFileDrop(event: FileDropPayload) {
+    if (event.type === 'leave') {
+      if (this.state.draggingFile) this.patch({ draggingFile: false });
+      return;
+    }
+    if (!this.canAcceptLocalPackage()) {
+      if (this.state.draggingFile) this.patch({ draggingFile: false });
+      return;
+    }
+    if (event.type === 'over') {
+      if (!this.state.draggingFile) this.patch({ draggingFile: true });
+      return;
+    }
+    this.patch({ draggingFile: false });
+    const msixPath = event.paths.find((p) => p.trim().toLowerCase().endsWith('.msix'));
+    if (!msixPath) {
+      if (event.paths.length > 0) {
+        this.notify('error', t(this.state.locale).drop.invalidFile);
+      }
+      return;
+    }
+    void this.selectAndVerifyLocalPackage(msixPath);
   }
 
   private async subscribeToBackend() {
@@ -143,6 +197,7 @@ export class Installer {
         if (screen.step === 'uninstall') this.patch({ screen: { ...screen, text } });
       }),
       this.backend.listen('auto-update-show', () => { void this.refreshAfterAutoUpdate(); }),
+      this.backend.onFileDrop((payload) => this.onFileDrop(payload)),
     ]);
 
     for (const subscription of subscriptions) {
@@ -163,8 +218,13 @@ export class Installer {
       if (!this.listeners.length) await this.subscribeToBackend();
       const app = await this.backend.invoke('app_info');
       const resume = await this.backend.invoke('take_resume_action');
+      syncDocumentLocale(app.effective_lang);
       this.patch({
         app,
+        locale: app.effective_lang,
+        languagePref: app.language,
+        keepMsix: app.keep_msix,
+        localPackage: app.local_msix,
         ready: true,
         selfUpdate: {
           enabled: app.check_self_update,
@@ -196,11 +256,42 @@ export class Installer {
     this.autoRefreshPending = false;
     try {
       const app = await this.backend.invoke('app_info');
-      this.patch({ app });
+      syncDocumentLocale(app.effective_lang);
+      this.patch({
+        app,
+        locale: app.effective_lang,
+        languagePref: app.language,
+        keepMsix: app.keep_msix,
+      });
       if (this.state.screen.step === 'welcome' && !app.auto_update_running) {
         if (app.check_self_update && !this.state.selfUpdate?.latest_version) void this.checkSelfUpdate();
         await this.checkUpdate(true);
       }
+    } catch (error) {
+      this.reportError(error);
+    }
+  }
+
+  async setLanguage(pref: LanguagePref) {
+    const effective = await this.backend.invoke('set_language', { language: pref });
+    syncDocumentLocale(effective);
+    const prevLocale = this.state.locale;
+    this.patch({
+      languagePref: pref,
+      locale: effective,
+      app: this.state.app ? { ...this.state.app, language: pref, effective_lang: effective } : null,
+    });
+    if (effective !== prevLocale) {
+      const { screen } = this.state;
+      if (screen.step === 'welcome') void this.checkUpdate(true);
+      else if (screen.step === 'environment' && screen.checks !== null) void this.checkEnvironment();
+    }
+  }
+
+  async quickToggleLanguage() {
+    const next: LanguagePref = this.state.locale === 'zh' ? 'en' : 'zh';
+    try {
+      await this.setLanguage(next);
     } catch (error) {
       this.reportError(error);
     }
@@ -221,6 +312,10 @@ export class Installer {
 
   async checkEnvironment() {
     if (!this.state.ready || this.state.app?.auto_update_running) return;
+    if (this.state.localPackage !== null) {
+      this.patch({ localPackage: null, verified: null });
+      void this.backend.invoke('clear_local_msix').catch(() => {});
+    }
     const pending = { step: 'environment', checks: null } as const;
     this.show(pending);
     try {
@@ -231,18 +326,56 @@ export class Installer {
     }
   }
 
+  async pickLocalPackage() {
+    if (!this.canAcceptLocalPackage()) return;
+    try {
+      const picked = await this.backend.invoke('pick_local_msix');
+      if (!picked) return;
+      await this.verifyLocalPackage(picked);
+    } catch (error) {
+      this.reportError(error);
+    }
+  }
+
+  async selectAndVerifyLocalPackage(rawPath: string) {
+    if (!this.canAcceptLocalPackage()) return;
+    try {
+      const saved = await this.backend.invoke('set_local_msix', { path: rawPath });
+      await this.verifyLocalPackage(saved);
+    } catch (error) {
+      this.reportError(error);
+    }
+  }
+
+  private async verifyLocalPackage(path: string) {
+    this.patch({ localPackage: path, verified: null, download: emptyDownload });
+    this.show({ step: 'verify', checking: true });
+    try {
+      const verified = await this.backend.invoke('verify_package');
+      this.patch({ verified, screen: { step: 'verify', checking: false } });
+    } catch (error) {
+      this.fail(error, 'verify', () => this.verifyLocalPackage(path), 'VERIFY_FAILED');
+    }
+  }
+
   home() {
     if (!this.state.ready) return;
-    this.patch({ download: emptyDownload, verified: null });
+    if (this.state.localPackage !== null) {
+      void this.backend.invoke('clear_local_msix').catch(() => {});
+    }
+    this.patch({ download: emptyDownload, verified: null, localPackage: null });
     this.show({ step: 'welcome' });
     void this.checkUpdate(true);
   }
 
   back() {
-    const { screen, download } = this.state;
+    const { screen, download, localPackage } = this.state;
     if (screen.step === 'environment' || screen.step === 'error' || screen.step === 'uninstalled') this.home();
     else if (screen.step === 'download' && !downloading(download)) void this.checkEnvironment();
-    else if (screen.step === 'verify' && !screen.checking) this.show({ step: 'download' });
+    else if (screen.step === 'verify' && !screen.checking) {
+      if (localPackage !== null) this.home();
+      else this.show({ step: 'download' });
+    }
   }
 
   enterDownload() {
@@ -256,7 +389,7 @@ export class Installer {
     if (screen.step !== 'download' || downloading(download) || download.status === 'complete') return;
     const request = ++this.downloadRequest;
     this.samples = [];
-    this.patch({ verified: null, download: { ...download, status: 'connecting', speed: 0, resumedFrom: 0 } });
+    this.patch({ localPackage: null, verified: null, download: { ...download, status: 'connecting', speed: 0, resumedFrom: 0 } });
     try {
       const info = await this.backend.invoke('start_download');
       if (request !== this.downloadRequest || !downloading(this.state.download)) return;
@@ -355,9 +488,10 @@ export class Installer {
   async install(forceShutdown = false) {
     const current = this.state.screen;
     if (current.step === 'install' && !current.confirmClose && !current.elevation) return;
+    const msg = t(this.state.locale);
     this.show({
       step: 'install',
-      progress: { stage: 0, text: '正在重新核验安装包…', skipped: false },
+      progress: { stage: 0, text: msg.install.reVerifying, skipped: false },
       elevation: null,
       confirmClose: false,
       forceShutdown,
@@ -378,7 +512,7 @@ export class Installer {
           screen: {
             ...screen,
             confirmClose: true,
-            progress: { stage: 0, text: '等待确认关闭运行中的 ChatGPT…', skipped: false },
+            progress: { stage: 0, text: msg.install.waitingConfirmText, skipped: false },
           },
         });
       } else if (problem.code === 'NEED_ELEVATION' && screen.step === 'install') {
@@ -404,7 +538,7 @@ export class Installer {
 
   async uninstall(removeData: boolean) {
     if (this.state.screen.step === 'uninstall') return;
-    this.show({ step: 'uninstall', text: '正在卸载 ChatGPT…', removeData, elevation: null });
+    this.show({ step: 'uninstall', text: t(this.state.locale).uninstallScreen.uninstallingText, removeData, elevation: null });
     try {
       const warnings = await this.backend.invoke('uninstall_package_cmd', { removeData });
       this.show({ step: 'uninstalled', warnings, removeData });
@@ -454,6 +588,14 @@ export class Installer {
     }
   }
 
+  async openDirectory() {
+    try {
+      await this.backend.invoke('open_pkg_dir');
+    } catch (error) {
+      this.reportError(error);
+    }
+  }
+
   async changeDirectory(path?: string) {
     const directory = path === undefined
       ? await this.backend.invoke('pick_pkg_dir')
@@ -463,8 +605,18 @@ export class Installer {
     this.patch({ directory, download: emptyDownload, verified: null });
     const { step } = this.state.screen;
     if (step === 'environment' || step === 'download') void this.checkEnvironment();
-    this.notify('success', '下载目录已保存');
+    this.notify('success', t(this.state.locale).notices.dirSaved);
     return true;
+  }
+
+  async toggleKeepMsix(enabled: boolean) {
+    await this.backend.invoke('set_keep_msix', { enabled });
+    this.patch({
+      keepMsix: enabled,
+      app: this.state.app ? { ...this.state.app, keep_msix: enabled } : null,
+    });
+    const notices = t(this.state.locale).notices;
+    this.notify('success', enabled ? notices.keepOnSaved : notices.keepOffSaved);
   }
 
   async loadAutoUpdate() {
@@ -473,7 +625,8 @@ export class Installer {
 
   async saveAutoUpdate(mode: AutoMode) {
     this.patch({ autoUpdate: await this.backend.invoke('set_auto_update', { mode }) });
-    this.notify('success', mode === 'off' ? '已关闭定时检查' : '已保存自动更新设置');
+    const notices = t(this.state.locale).notices;
+    this.notify('success', mode === 'off' ? notices.autoOffSaved : notices.autoOnSaved);
   }
 
   async checkSelfUpdate() {

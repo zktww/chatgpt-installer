@@ -152,12 +152,17 @@ pub fn apply_window_icon(_window: &tauri::WebviewWindow) {}
 #[cfg(windows)]
 pub fn open_https_url(url: &str) -> Result<(), crate::errors::AppError> {
     use crate::errors::AppError;
+    use crate::i18n::pick;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
     if !url.starts_with("https://") {
-        return Err(AppError::new("BAD_URL", "仅允许打开 HTTPS 链接", url));
+        return Err(AppError::new(
+            "BAD_URL",
+            pick("仅允许打开 HTTPS 链接", "Only HTTPS URLs are allowed"),
+            url,
+        ));
     }
     let op: Vec<u16> = std::ffi::OsStr::new("open")
         .encode_wide()
@@ -181,7 +186,7 @@ pub fn open_https_url(url: &str) -> Result<(), crate::errors::AppError> {
     if (ret as isize) <= 32 {
         return Err(AppError::new(
             "OPEN_URL_FAILED",
-            "无法打开系统浏览器",
+            pick("无法打开系统浏览器", "Unable to open default browser"),
             format!("ShellExecuteW code {}", ret as isize),
         ));
     }
@@ -193,7 +198,57 @@ pub fn open_https_url(url: &str) -> Result<(), crate::errors::AppError> {
     let _ = url;
     Err(crate::errors::AppError::new(
         "UNSUPPORTED_OS",
-        "仅支持在 Windows 上打开外部链接",
+        crate::i18n::pick(
+            "仅支持在 Windows 上打开外部链接",
+            "Opening external links is only supported on Windows",
+        ),
+        "",
+    ))
+}
+
+/// 在 Windows 资源管理器中打开指定本地文件夹。
+#[cfg(windows)]
+pub fn open_local_dir(dir: &std::path::Path) -> Result<(), crate::errors::AppError> {
+    use crate::errors::AppError;
+    use crate::i18n::pick;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let op: Vec<u16> = std::ffi::OsStr::new("explore")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let target: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: op 与 target 均以 NUL 结尾；打开文件夹传空父窗口句柄合法
+    let ret = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (ret as isize) <= 32 {
+        return Err(AppError::new(
+            "OPEN_DIR_FAILED",
+            pick("无法打开文件夹", "Unable to open folder"),
+            format!("ShellExecuteW code {}", ret as isize),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn open_local_dir(_dir: &std::path::Path) -> Result<(), crate::errors::AppError> {
+    Err(crate::errors::AppError::new(
+        "UNSUPPORTED_OS",
+        crate::i18n::pick(
+            "仅支持在 Windows 上打开文件夹",
+            "Opening folders is only supported on Windows",
+        ),
         "",
     ))
 }

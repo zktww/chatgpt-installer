@@ -17,6 +17,7 @@ use crate::cmds::{install_flow, pkg_dir, prepare_download, push_log, run_check_u
 use crate::download::{self, DownloadState};
 use crate::env_check::has_enough_disk_space;
 use crate::errors::AppError;
+use crate::i18n::pick;
 use crate::install::chatgpt_running;
 
 /// 计划任务启动本程序时携带的参数
@@ -85,12 +86,22 @@ fn bin_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
 /// 便携版可能被用户挪走或删除，所以不能直接用当前路径。
 fn install_self_copy(app: &AppHandle) -> Result<PathBuf, AppError> {
     let dir = bin_dir(app)?;
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| AppError::new("IO_ERROR", "无法创建程序目录", e.to_string()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        AppError::new(
+            "IO_ERROR",
+            pick("无法创建程序目录", "Unable to create binary directory"),
+            e.to_string(),
+        )
+    })?;
     let target = dir.join("chatgpt-installer.exe");
     let marker = dir.join("version.txt");
-    let cur = std::env::current_exe()
-        .map_err(|e| AppError::new("IO_ERROR", "无法定位当前程序", e.to_string()))?;
+    let cur = std::env::current_exe().map_err(|e| {
+        AppError::new(
+            "IO_ERROR",
+            pick("无法定位当前程序", "Unable to locate current executable"),
+            e.to_string(),
+        )
+    })?;
     let same_file = std::fs::canonicalize(&cur).ok() == std::fs::canonicalize(&target).ok();
     let up_to_date = target.exists()
         && std::fs::read_to_string(&marker).ok().as_deref() == Some(env!("CARGO_PKG_VERSION"));
@@ -98,7 +109,11 @@ fn install_self_copy(app: &AppHandle) -> Result<PathBuf, AppError> {
         if let Err(e) = std::fs::copy(&cur, &target) {
             // 正在运行的副本无法覆盖：旧副本仍可用，下次再刷新
             if !target.exists() {
-                return Err(AppError::new("IO_ERROR", "无法复制程序", e.to_string()));
+                return Err(AppError::new(
+                    "IO_ERROR",
+                    pick("无法复制程序", "Unable to copy installer binary"),
+                    e.to_string(),
+                ));
             }
             push_log(app, &format!("[auto] self copy skipped: {e}"));
         } else {
@@ -167,7 +182,13 @@ fn schtasks(args: &[&str]) -> Result<std::process::Output, AppError> {
         .args(args)
         .creation_flags(crate::ps::NO_WINDOW)
         .output()
-        .map_err(|e| AppError::new("TASK_FAILED", "无法调用任务计划程序", e.to_string()))
+        .map_err(|e| {
+            AppError::new(
+                "TASK_FAILED",
+                pick("无法调用任务计划程序", "Unable to invoke Windows Task Scheduler"),
+                e.to_string(),
+            )
+        })
 }
 
 #[cfg(not(windows))]
@@ -193,15 +214,20 @@ fn create_task(app: &AppHandle, exe: &Path) -> Result<(), AppError> {
         bytes.extend_from_slice(&u.to_le_bytes());
     }
     let file = bin_dir(app)?.join("autoupdate-task.xml");
-    std::fs::write(&file, bytes)
-        .map_err(|e| AppError::new("IO_ERROR", "无法写入任务配置", e.to_string()))?;
+    std::fs::write(&file, bytes).map_err(|e| {
+        AppError::new(
+            "IO_ERROR",
+            pick("无法写入任务配置", "Unable to write scheduled task XML"),
+            e.to_string(),
+        )
+    })?;
     let file_s = file.to_string_lossy().into_owned();
     let out = schtasks(&["/Create", "/TN", TASK_NAME, "/XML", &file_s, "/F"])?;
     let _ = std::fs::remove_file(&file);
     if !out.status.success() {
         return Err(AppError::new(
             "TASK_FAILED",
-            "创建计划任务失败",
+            pick("创建计划任务失败", "Failed to create scheduled task"),
             crate::ps::snippet(&out, 300),
         ));
     }

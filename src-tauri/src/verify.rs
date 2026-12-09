@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::constants::*;
 use crate::errors::AppError;
+use crate::i18n::{current_lang, pick, Lang};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VerifyInfo {
@@ -51,20 +52,39 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
         let _ = msix_path;
         Err(AppError::new(
             "UNSUPPORTED_OS",
-            "校验仅支持在 Windows 上执行",
-            "请在 Windows 10（19041+）/ Windows 11 上运行本程序。",
+            pick(
+                "校验仅支持在 Windows 上执行",
+                "Verification is only supported on Windows",
+            ),
+            pick(
+                "请在 Windows 10（19041+）/ Windows 11 上运行本程序。",
+                "Please run this installer on Windows 10 (build 19041+) or Windows 11.",
+            ),
         ))
     }
     #[cfg(windows)]
     {
-        let size = std::fs::metadata(msix_path)
-            .map(|m| m.len())
-            .map_err(|e| AppError::new("IO_ERROR", "无法读取安装包", e.to_string()))?;
+        crate::env_check::ensure_supported_windows_build()?;
+
+        let lang = current_lang();
+        let size = std::fs::metadata(msix_path).map(|m| m.len()).map_err(|e| {
+            AppError::new(
+                "IO_ERROR",
+                pick("无法读取安装包", "Unable to read package file"),
+                e.to_string(),
+            )
+        })?;
         if size < 10 * 1024 * 1024 {
             return Err(AppError::new(
                 "BAD_PACKAGE",
-                "安装包体积异常（可能下载不完整）",
-                "请删除安装包后重新下载，下载支持断点续传。",
+                pick(
+                    "安装包体积异常（可能下载不完整）",
+                    "Abnormal package size (file may be incomplete)",
+                ),
+                pick(
+                    "请检查所选文件或删除安装包后重新下载。",
+                    "Check the selected file or re-download the package.",
+                ),
             ));
         }
 
@@ -73,8 +93,14 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
         if manifest.name != EXPECTED_IDENTITY {
             return Err(AppError::new(
                 "BAD_IDENTITY",
-                format!("包身份异常（{}）", manifest.name),
-                "安装包不是官方 ChatGPT 桌面版，已中止安装。",
+                match lang {
+                    Lang::Zh => format!("包身份异常（{}）", manifest.name),
+                    Lang::En => format!("Unexpected package identity ({})", manifest.name),
+                },
+                pick(
+                    "该文件不是官方 ChatGPT 桌面版安装包，已中止安装。",
+                    "This file is not the official ChatGPT desktop package. Installation aborted.",
+                ),
             ));
         }
         if !manifest.publisher.is_empty()
@@ -82,16 +108,35 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
         {
             return Err(AppError::new(
                 "BAD_PUBLISHER",
-                "包清单发布者与官方不一致",
-                format!("清单发布者：{}。为安全起见已中止安装。", manifest.publisher),
+                pick(
+                    "包清单发布者与官方不一致",
+                    "Manifest publisher does not match OpenAI",
+                ),
+                match lang {
+                    Lang::Zh => {
+                        format!("清单发布者：{}。为安全起见已中止安装。", manifest.publisher)
+                    }
+                    Lang::En => format!(
+                        "Manifest publisher: {}. Installation aborted for safety.",
+                        manifest.publisher
+                    ),
+                },
             ));
         }
         let host_arch = crate::sys::native_arch();
         if !arch_matches_host(&manifest.arch, host_arch) {
             return Err(AppError::new(
                 "BAD_ARCH",
-                format!("安装包架构与本机不匹配（包为 {}）", manifest.arch),
-                "请删除安装包后重新下载与本机 CPU 架构一致的版本。",
+                match lang {
+                    Lang::Zh => format!("安装包架构与本机不匹配（包为 {}）", manifest.arch),
+                    Lang::En => {
+                        format!("Package architecture mismatch (package is {})", manifest.arch)
+                    }
+                },
+                pick(
+                    "请选择或重新下载与本机 CPU 架构一致的版本。",
+                    "Please choose or download the package matching your CPU architecture.",
+                ),
             ));
         }
 
@@ -106,20 +151,30 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
         );
         let raw = crate::ps::text(&script)?;
         let sig: SigInfo = serde_json::from_str(&raw).map_err(|_| {
+            let preview = raw.chars().take(200).collect::<String>();
             AppError::new(
                 "BAD_SIGNATURE",
-                "无法读取数字签名信息",
-                format!(
-                    "签名查询返回了无法识别的结果：{}",
-                    raw.chars().take(200).collect::<String>()
+                pick(
+                    "无法读取数字签名信息",
+                    "Unable to inspect Authenticode signature",
                 ),
+                match lang {
+                    Lang::Zh => format!("签名查询返回了无法识别的结果：{preview}"),
+                    Lang::En => format!("Unexpected signature check output: {preview}"),
+                },
             )
         })?;
         if sig.status.trim() != "Valid" {
             return Err(AppError::new(
                 "BAD_SIGNATURE",
-                format!("数字签名无效（{}）", sig.status.trim()),
-                "安装包可能已损坏或被篡改。请删除后重新下载；若反复出现请更换网络环境。",
+                match lang {
+                    Lang::Zh => format!("数字签名无效（{}）", sig.status.trim()),
+                    Lang::En => format!("Invalid digital signature ({})", sig.status.trim()),
+                },
+                pick(
+                    "安装包可能已损坏或被篡改。请勿安装来源不明的安装包，或重新从官方源下载。",
+                    "The package may be corrupted or tampered with. Do not install untrusted files—re-download from the official CDN.",
+                ),
             ));
         }
 
@@ -128,8 +183,16 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
         if !dn_has(&subject, &format!("CN={}", EXPECTED_PUBLISHER_CN)) {
             return Err(AppError::new(
                 "BAD_PUBLISHER",
-                "签名发布者与官方不一致",
-                format!("实际发布者：{}。为安全起见已中止安装。", subject),
+                pick(
+                    "签名发布者与官方不一致",
+                    "Certificate publisher does not match OpenAI",
+                ),
+                match lang {
+                    Lang::Zh => format!("实际发布者：{subject}。为安全起见已中止安装。"),
+                    Lang::En => {
+                        format!("Actual publisher: {subject}. Installation aborted for safety.")
+                    }
+                },
             ));
         }
 
@@ -139,8 +202,16 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
         if !dn_has(&issuer, EXPECTED_ISSUER_O) {
             return Err(AppError::new(
                 "BAD_ISSUER",
-                "签名证书颁发者不是微软",
-                format!("实际颁发者：{}。为安全起见已中止安装。", issuer),
+                pick(
+                    "签名证书颁发者不是微软",
+                    "Certificate was not issued by Microsoft",
+                ),
+                match lang {
+                    Lang::Zh => format!("实际颁发者：{issuer}。为安全起见已中止安装。"),
+                    Lang::En => {
+                        format!("Actual issuer: {issuer}. Installation aborted for safety.")
+                    }
+                },
             ));
         }
 
@@ -190,32 +261,49 @@ fn arch_matches_host(manifest_arch: &str, host_arch: &str) -> bool {
 
 /// 从 MSIX（zip 格式）中读取 AppxManifest.xml 的 Identity 元数据（上限 1 MB，防畸形压缩流）。
 pub(crate) fn read_manifest(path: &Path) -> Result<ManifestIdentity, AppError> {
-    let file = std::fs::File::open(path)
-        .map_err(|e| AppError::new("IO_ERROR", "无法打开安装包", e.to_string()))?;
+    let file = std::fs::File::open(path).map_err(|e| {
+        AppError::new(
+            "IO_ERROR",
+            pick("无法打开安装包", "Unable to open package file"),
+            e.to_string(),
+        )
+    })?;
     let mut zip = zip::ZipArchive::new(file).map_err(|_| {
         AppError::new(
             "BAD_PACKAGE",
-            "安装包格式错误",
-            "文件不是有效的 MSIX（zip）格式，请重新下载。",
+            pick("安装包格式错误", "Invalid MSIX archive format"),
+            pick(
+                "文件不是有效的 MSIX（zip）格式，请检查文件或重新下载。",
+                "File is not a valid MSIX archive. Please check the file or re-download.",
+            ),
         )
     })?;
     let entry = zip.by_name("AppxManifest.xml").map_err(|_| {
         AppError::new(
             "BAD_PACKAGE",
-            "安装包内缺少清单文件",
-            "文件不完整，请重新下载。",
+            pick("安装包内缺少清单文件", "AppxManifest.xml missing in package"),
+            pick(
+                "文件不完整，请重新获取官方安装包。",
+                "Package archive is incomplete. Please obtain an intact official MSIX.",
+            ),
         )
     })?;
     let mut xml = String::new();
     entry
         .take(MAX_MANIFEST_BYTES + 1)
         .read_to_string(&mut xml)
-        .map_err(|_| AppError::new("BAD_PACKAGE", "清单文件读取失败", "请重新下载安装包。"))?;
+        .map_err(|_| {
+            AppError::new(
+                "BAD_PACKAGE",
+                pick("清单文件读取失败", "Failed to read AppxManifest.xml"),
+                pick("请重新下载安装包。", "Please re-download the package."),
+            )
+        })?;
     if xml.len() as u64 > MAX_MANIFEST_BYTES {
         return Err(AppError::new(
             "BAD_MANIFEST",
-            "清单文件体积异常",
-            "请删除后重新下载安装包。",
+            pick("清单文件体积异常", "Abnormal manifest size"),
+            pick("请删除后重新下载安装包。", "Please discard and re-download."),
         ));
     }
     parse_identity(&xml)
@@ -239,7 +327,11 @@ fn parse_identity(xml: &str) -> Result<ManifestIdentity, AppError> {
                 let mut arch = String::new();
                 for attr in e.attributes() {
                     let attr = attr.map_err(|_| {
-                        AppError::new("BAD_MANIFEST", "清单解析失败", "请重新下载安装包。")
+                        AppError::new(
+                            "BAD_MANIFEST",
+                            pick("清单解析失败", "Failed to parse manifest XML"),
+                            pick("请重新下载安装包。", "Please re-download the package."),
+                        )
                     })?;
                     let val = || {
                         attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
@@ -265,8 +357,8 @@ fn parse_identity(xml: &str) -> Result<ManifestIdentity, AppError> {
             Err(_) => {
                 return Err(AppError::new(
                     "BAD_MANIFEST",
-                    "清单解析失败",
-                    "请重新下载安装包。",
+                    pick("清单解析失败", "Failed to parse manifest XML"),
+                    pick("请重新下载安装包。", "Please re-download the package."),
                 ))
             }
             _ => {}
@@ -275,8 +367,8 @@ fn parse_identity(xml: &str) -> Result<ManifestIdentity, AppError> {
     }
     Err(AppError::new(
         "BAD_MANIFEST",
-        "清单中未找到包身份",
-        "请重新下载安装包。",
+        pick("清单中未找到包身份", "Package Identity not found in manifest"),
+        pick("请重新下载安装包。", "Please re-download the package."),
     ))
 }
 

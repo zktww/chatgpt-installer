@@ -1,4 +1,4 @@
-//! 用户设置：下载目录自定义。
+//! 用户设置：下载目录、自动更新、语言偏好与安装包保留策略。
 //!
 //! 设置文件（settings.json）固定放在默认应用数据目录，
 //! 不跟随自定义目录走，避免“搬家后找不到设置”。
@@ -8,12 +8,16 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 use crate::errors::AppError;
+use crate::i18n::pick;
 
 pub(crate) fn default_data_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
-    let dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| AppError::new("IO_ERROR", "无法确定数据目录", e.to_string()))?;
+    let dir = app.path().app_local_data_dir().map_err(|e| {
+        AppError::new(
+            "IO_ERROR",
+            pick("无法确定数据目录", "Unable to locate app data directory"),
+            e.to_string(),
+        )
+    })?;
     // 跨用户提权时（--data-dir 透传），设置与安装记录写回原用户的 AppData，
     // 而不是提权用的管理员账号的 AppData，否则"检查更新"会对不上记录
     let dir = match crate::cmds::data_dir_override(app) {
@@ -23,8 +27,13 @@ pub(crate) fn default_data_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
         },
         None => dir,
     };
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| AppError::new("IO_ERROR", "无法创建数据目录", e.to_string()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        AppError::new(
+            "IO_ERROR",
+            pick("无法创建数据目录", "Unable to create app data directory"),
+            e.to_string(),
+        )
+    })?;
     Ok(dir)
 }
 
@@ -45,8 +54,13 @@ fn read_settings(app: &AppHandle) -> serde_json::Value {
 
 fn write_settings(app: &AppHandle, v: &serde_json::Value) -> Result<(), AppError> {
     let file = settings_file(app)?;
-    std::fs::write(&file, serde_json::to_string_pretty(v).unwrap())
-        .map_err(|e| AppError::new("IO_ERROR", "无法保存设置", e.to_string()))
+    std::fs::write(&file, serde_json::to_string_pretty(v).unwrap()).map_err(|e| {
+        AppError::new(
+            "IO_ERROR",
+            pick("无法保存设置", "Unable to save settings"),
+            e.to_string(),
+        )
+    })
 }
 
 /// 读取用户自定义的下载目录；未设置或目录已不存在时返回 None（调用方回退默认）。
@@ -70,22 +84,22 @@ pub fn save_custom_dir(app: &AppHandle, raw: &str) -> Result<PathBuf, AppError> 
     if dir.is_empty() {
         return Err(AppError::new(
             "BAD_DIR",
-            "目录不能为空",
-            "请输入一个有效的目录路径。",
+            pick("目录不能为空", "Directory path cannot be empty"),
+            pick("请输入一个有效的目录路径。", "Please enter a valid folder path."),
         ));
     }
     let path = PathBuf::from(dir);
     if !path.is_absolute() {
         return Err(AppError::new(
             "BAD_DIR",
-            "请填写绝对路径",
-            "例如 D:\\Downloads",
+            pick("请填写绝对路径", "Please enter an absolute path"),
+            pick("例如 D:\\Downloads", "For example: D:\\Downloads"),
         ));
     }
     std::fs::create_dir_all(&path).map_err(|e| {
         AppError::new(
             "BAD_DIR",
-            "无法创建目录",
+            pick("无法创建目录", "Unable to create directory"),
             format!("{}：{}", path.display(), e),
         )
     })?;
@@ -96,7 +110,7 @@ pub fn save_custom_dir(app: &AppHandle, raw: &str) -> Result<PathBuf, AppError> 
         .map_err(|e| {
             AppError::new(
                 "BAD_DIR",
-                "目录不可写",
+                pick("目录不可写", "Directory is not writable"),
                 format!("{}：{}", path.display(), e),
             )
         })?;
@@ -165,4 +179,44 @@ pub fn save_check_self_update(app: &AppHandle, enabled: bool) -> Result<(), AppE
     let mut v = read_settings(app);
     v["check_self_update"] = serde_json::json!(enabled);
     write_settings(app, &v)
+}
+
+/// 安装完成后是否保留已下载的 `.msix` 安装包（默认关闭，清理以节省空间）。
+pub fn load_keep_msix(app: &AppHandle) -> bool {
+    let v = read_settings(app);
+    v.get("keep_msix").and_then(|b| b.as_bool()).unwrap_or(false)
+}
+
+pub fn save_keep_msix(app: &AppHandle, enabled: bool) -> Result<(), AppError> {
+    let mut v = read_settings(app);
+    v["keep_msix"] = serde_json::json!(enabled);
+    write_settings(app, &v)
+}
+
+/// 界面语言偏好："auto" | "zh" | "en"（默认 "auto"）。
+pub fn load_language(app: &AppHandle) -> String {
+    let v = read_settings(app);
+    match v.get("language").and_then(|s| s.as_str()) {
+        Some(l @ ("zh" | "en" | "auto")) => l.to_string(),
+        _ => "auto".to_string(),
+    }
+}
+
+pub fn save_language(app: &AppHandle, pref: &str) -> Result<String, AppError> {
+    let normalized = match pref.trim().to_ascii_lowercase().as_str() {
+        "zh" => "zh",
+        "en" => "en",
+        "auto" => "auto",
+        other => {
+            return Err(AppError::new(
+                "BAD_LANG",
+                pick("不支持的语言选项", "Unsupported language option"),
+                other,
+            ))
+        }
+    };
+    let mut v = read_settings(app);
+    v["language"] = serde_json::json!(normalized);
+    write_settings(app, &v)?;
+    Ok(normalized.to_string())
 }

@@ -5,6 +5,7 @@
 //! 管理员检测见 sys.rs（Win32 API）。
 
 use crate::errors::AppError;
+use crate::i18n::pick;
 
 /// 以管理员身份启动本程序的新实例（UAC 弹窗），并透传参数。
 ///
@@ -17,8 +18,13 @@ use crate::errors::AppError;
 #[cfg(windows)]
 pub fn restart_elevated(extra_args: &[String]) -> Result<(), AppError> {
     use crate::ps;
-    let exe = std::env::current_exe()
-        .map_err(|e| AppError::new("ELEVATE_FAILED", "无法定位程序路径", e.to_string()))?;
+    let exe = std::env::current_exe().map_err(|e| {
+        AppError::new(
+            "ELEVATE_FAILED",
+            pick("无法定位程序路径", "Unable to locate installer executable"),
+            e.to_string(),
+        )
+    })?;
     let params = extra_args
         .iter()
         .map(|a| ps::win_quote_arg(a))
@@ -36,7 +42,7 @@ pub fn restart_elevated(extra_args: &[String]) -> Result<(), AppError> {
         Some(1223) => Err(AppError::uac_cancelled()),
         _ => Err(AppError::new(
             "ELEVATE_FAILED",
-            "请求管理员权限失败",
+            pick("请求管理员权限失败", "Failed to request administrator privileges"),
             ps::snippet(&out, 200),
         )),
     }
@@ -46,7 +52,10 @@ pub fn restart_elevated(extra_args: &[String]) -> Result<(), AppError> {
 pub fn restart_elevated(_extra_args: &[String]) -> Result<(), AppError> {
     Err(AppError::new(
         "UNSUPPORTED_OS",
-        "提权重启仅支持 Windows",
+        pick(
+            "提权重启仅支持 Windows",
+            "Elevated restart is only supported on Windows",
+        ),
         "",
     ))
 }

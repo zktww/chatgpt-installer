@@ -1,7 +1,7 @@
 //! 固定常量：官方下载地址与包身份标识。
 //!
 //! 安装包全部来自 OpenAI 官方 CDN，本程序不做任何二次打包或修改，
-//! 也不托管任何二进制文件。
+//! 也不托管任何第三方修改包。
 
 /// x64 官方安装包（直连，内容随官方发布更新）
 pub const X64_URL: &str = "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix";
@@ -21,6 +21,11 @@ pub const EXPECTED_ISSUER_O: &str = "O=Microsoft Corporation";
 pub const PACKAGE_FAMILY: &str = "OpenAI.Codex_2p2nqsd0c76g0";
 /// 应用用户模型 ID，用于启动已安装的应用
 pub const APP_AUMID: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
+
+/// 本项目官方网站（国内与全球边缘加速）及版本查询接口
+pub const SITE_URL_ZH: &str = "https://installer.zktww.cn";
+pub const SITE_URL_EN: &str = "https://installer.zktww.cn/en/";
+pub const SITE_LATEST_API_URL: &str = "https://installer.zktww.cn/api/latest";
 
 /// 本项目 GitHub 开源仓库与固定页面地址（仅允许打开此白名单内的链接）
 pub const REPO_URL: &str = "https://github.com/zktww/chatgpt-installer";

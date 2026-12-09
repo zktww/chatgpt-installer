@@ -14,6 +14,7 @@ use crate::constants::{EXPECTED_IDENTITY, PACKAGE_FAMILY};
 use crate::download::cmp_versions;
 use crate::download::download_small_file;
 use crate::errors::AppError;
+use crate::i18n::{current_lang, pick, Lang};
 #[cfg(windows)]
 use crate::ps;
 
@@ -44,11 +45,15 @@ pub fn emit_stage_ex(app: &AppHandle, stage: u8, text: &str, skipped: bool) {
     );
 }
 
-/// 确保离线授权文件存在（整机预置需要）。
+/// 确保离线授权文件存在（整机预置需要）；若本地 `.msix` 同目录已有同名或 `ChatGPT-License.xml` 则优先复用。
 pub fn ensure_license(app: &AppHandle, dir: &Path) -> Result<PathBuf, AppError> {
     let lic = dir.join(LICENSE_FILE);
     if !lic.exists() {
-        emit_stage(app, 0, "正在获取离线授权文件…");
+        emit_stage(
+            app,
+            0,
+            pick("正在获取离线授权文件…", "Fetching offline license file…"),
+        );
         download_small_file(LICENSE_URL, &lic)?;
     }
     Ok(lic)
@@ -78,10 +83,25 @@ pub fn enable_sideloading() -> Result<(), AppError> {
     let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
     let (unlock_key, _) = hklm
         .create_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock")
-        .map_err(|e| AppError::new("UNLOCK_FAILED", "无法打开旁加载注册表项", e.to_string()))?;
+        .map_err(|e| {
+            AppError::new(
+                "UNLOCK_FAILED",
+                pick(
+                    "无法打开旁加载注册表项",
+                    "Unable to open sideloading registry key",
+                ),
+                e.to_string(),
+            )
+        })?;
     unlock_key
         .set_value("AllowAllTrustedApps", &1u32)
-        .map_err(|e| AppError::new("UNLOCK_FAILED", "无法写入旁加载策略", e.to_string()))?;
+        .map_err(|e| {
+            AppError::new(
+                "UNLOCK_FAILED",
+                pick("无法写入旁加载策略", "Unable to write sideloading policy"),
+                e.to_string(),
+            )
+        })?;
 
     if let Ok(policy_key) = hklm.open_subkey_with_flags(
         "SOFTWARE\\Policies\\Microsoft\\Windows\\Appx",
@@ -96,7 +116,11 @@ pub fn enable_sideloading() -> Result<(), AppError> {
 
 #[cfg(not(windows))]
 pub fn enable_sideloading() -> Result<(), AppError> {
-    Err(AppError::new("UNSUPPORTED_OS", "仅支持 Windows", ""))
+    Err(AppError::new(
+        "UNSUPPORTED_OS",
+        pick("仅支持 Windows", "Supported on Windows only"),
+        "",
+    ))
 }
 
 /// 为当前用户注册应用包（一般不需要管理员权限）。
@@ -126,6 +150,7 @@ pub fn install_for_user(msix: &Path, force_shutdown: bool) -> Result<(), AppErro
 /// 当前用户注册已成功的话，应用已经可用。
 #[cfg(windows)]
 pub fn provision_all_users(msix: &Path, license: &Path) -> Vec<String> {
+    let lang = current_lang();
     let mut warnings = Vec::new();
     let script = format!(
         "Add-AppxProvisionedPackage -Online -PackagePath {} -LicensePath {}",
@@ -134,23 +159,35 @@ pub fn provision_all_users(msix: &Path, license: &Path) -> Vec<String> {
     );
     match ps::run(&script) {
         Ok(o) if o.status.success() => {}
-        Ok(o) => warnings.push(format!(
-            "整机预置未成功（不影响当前用户使用）：{}",
-            ps::snippet(&o, 200)
-        )),
-        Err(e) => warnings.push(format!("整机预置跳过：{}", e)),
+        Ok(o) => {
+            let snip = ps::snippet(&o, 200);
+            warnings.push(match lang {
+                Lang::Zh => format!("整机预置未成功（不影响当前用户使用）：{snip}"),
+                Lang::En => format!(
+                    "Machine-wide provisioning skipped (current user install succeeded): {snip}"
+                ),
+            });
+        }
+        Err(e) => warnings.push(match lang {
+            Lang::Zh => format!("整机预置跳过：{e}"),
+            Lang::En => format!("Machine-wide provisioning skipped: {e}"),
+        }),
     }
     warnings
 }
 
 #[cfg(not(windows))]
 pub fn install_for_user(_msix: &Path, _force_shutdown: bool) -> Result<(), AppError> {
-    Err(AppError::new("UNSUPPORTED_OS", "安装仅支持 Windows", ""))
+    Err(AppError::new(
+        "UNSUPPORTED_OS",
+        pick("安装仅支持 Windows", "Installation is only supported on Windows"),
+        "",
+    ))
 }
 
 #[cfg(not(windows))]
 pub fn provision_all_users(_msix: &Path, _license: &Path) -> Vec<String> {
-    vec!["预置仅支持 Windows".to_string()]
+    vec![pick("预置仅支持 Windows", "Provisioning is only supported on Windows").to_string()]
 }
 
 /// 卸载：结束进程 → 移除所有用户包 → 取消预置 → 清理服务与残留。
@@ -159,16 +196,33 @@ pub fn uninstall_package(app: &AppHandle, remove_data: bool) -> Result<Vec<Strin
     #[cfg(not(windows))]
     {
         let _ = (app, remove_data);
-        Err(AppError::new("UNSUPPORTED_OS", "卸载仅支持 Windows", ""))
+        Err(AppError::new(
+            "UNSUPPORTED_OS",
+            pick("卸载仅支持 Windows", "Uninstallation is only supported on Windows"),
+            "",
+        ))
     }
     #[cfg(windows)]
     {
+        let lang = current_lang();
         let mut warnings = Vec::new();
         let steps: Vec<(&str, &str)> = vec![
-            ("正在结束残留进程…", "Get-Process -Name 'ChatGPT','codex' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue"),
-            ("正在移除所有用户的应用包…", "Get-AppxPackage -Name 'OpenAI.Codex' -AllUsers | Remove-AppxPackage -AllUsers"),
-            ("正在取消整机预置…", "$p = Get-AppxProvisionedPackage -Online | Where-Object { $_.PackageName -like 'OpenAI.Codex*' }; if ($p) { Remove-AppxProvisionedPackage -Online -PackageName $p.PackageName }"),
-            ("正在清理残留服务…", "sc.exe delete 'CodexSandboxService.OpenAI.Codex' | Out-Null"),
+            (
+                pick("正在结束残留进程…", "Stopping running processes…"),
+                "Get-Process -Name 'ChatGPT','codex' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue",
+            ),
+            (
+                pick("正在移除所有用户的应用包…", "Removing app package for all users…"),
+                "Get-AppxPackage -Name 'OpenAI.Codex' -AllUsers | Remove-AppxPackage -AllUsers",
+            ),
+            (
+                pick("正在取消整机预置…", "Removing machine-wide provisioned package…"),
+                "$p = Get-AppxProvisionedPackage -Online | Where-Object { $_.PackageName -like 'OpenAI.Codex*' }; if ($p) { Remove-AppxProvisionedPackage -Online -PackageName $p.PackageName }",
+            ),
+            (
+                pick("正在清理残留服务…", "Cleaning up sandbox service…"),
+                "sc.exe delete 'CodexSandboxService.OpenAI.Codex' | Out-Null",
+            ),
         ];
         let mut stage = 1u8;
         for (text, script) in steps {
@@ -182,8 +236,8 @@ pub fn uninstall_package(app: &AppHandle, remove_data: bool) -> Result<Vec<Strin
             );
             match ps::run(script) {
                 Ok(o) if o.status.success() => {}
-                Ok(o) => warnings.push(format!("{}：{}", text, ps::snippet(&o, 160))),
-                Err(e) => warnings.push(format!("{}：{}", text, e)),
+                Ok(o) => warnings.push(format!("{text}: {}", ps::snippet(&o, 160))),
+                Err(e) => warnings.push(format!("{text}: {e}")),
             }
             stage += 1;
         }
@@ -192,7 +246,7 @@ pub fn uninstall_package(app: &AppHandle, remove_data: bool) -> Result<Vec<Strin
                 "uninstall-progress",
                 InstallStage {
                     stage,
-                    text: "正在清理用户数据…".into(),
+                    text: pick("正在清理用户数据…", "Cleaning up local user data…").into(),
                     skipped: false,
                 },
             );
@@ -217,7 +271,10 @@ pub fn uninstall_package(app: &AppHandle, remove_data: bool) -> Result<Vec<Strin
                 base_ps, base_ps
             );
             if let Err(e) = ps::run(&script) {
-                warnings.push(format!("清理用户数据：{}", e));
+                warnings.push(match lang {
+                    Lang::Zh => format!("清理用户数据：{e}"),
+                    Lang::En => format!("Clean user data: {e}"),
+                });
             }
         }
         Ok(warnings)

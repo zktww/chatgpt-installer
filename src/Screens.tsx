@@ -4,26 +4,20 @@ import {
 import {
   ArrowCircleUp24Regular, ArrowClockwise20Regular, ArrowDownload24Regular, ArrowSync24Regular, Box24Regular, CheckmarkCircle20Regular,
   CheckmarkCircle24Regular, ClipboardTaskListLtr24Regular, CloudArrowDown24Regular, Desktop20Regular,
-  DesktopArrowDown24Regular, ErrorCircle24Regular, Info16Regular, Info24Regular, LockClosed24Regular, ShieldCheckmark24Regular,
-  Warning20Regular, Warning24Regular,
+  DesktopArrowDown24Regular, ErrorCircle24Regular, FolderOpen20Regular, Info16Regular, Info24Regular, LockClosed24Regular,
+  ShieldCheckmark24Regular, Warning20Regular, Warning24Regular,
 } from '@fluentui/react-icons';
 import type { ReactNode } from 'react';
 import officialIcon from './assets/chatgpt-official.png';
 import type { CheckStatus, EnvironmentCheck } from './backend';
+import { t } from './i18n';
+import type { Locale, Messages } from './i18n';
 import type { Installer, InstallerState, Step } from './installer';
 
 const mib = 1024 ** 2;
 const gib = 1024 ** 3;
-const stages = ['为当前用户注册', '为所有用户预置', '安装完成'];
 
-export const steps = [
-  { id: 'welcome', label: '欢迎' },
-  { id: 'environment', label: '环境检测' },
-  { id: 'download', label: '下载' },
-  { id: 'verify', label: '安全校验' },
-  { id: 'install', label: '安装' },
-  { id: 'complete', label: '完成' },
-] as const satisfies readonly { id: Step; label: string }[];
+export const stepIds = ['welcome', 'environment', 'download', 'verify', 'install', 'complete'] as const satisfies readonly Step[];
 
 export function architecture(arch?: string) {
   return arch === 'aarch64' ? 'ARM64' : arch === 'x86_64' ? 'x64' : 'x64 / ARM64';
@@ -33,10 +27,10 @@ function bytes(size: number) {
   return size >= gib ? `${(size / gib).toFixed(2)} GB` : `${(size / mib).toFixed(1)} MB`;
 }
 
-function eta(seconds: number) {
-  if (seconds < 60) return `剩余约 ${Math.ceil(seconds)} 秒`;
-  if (seconds < 3600) return `剩余约 ${Math.ceil(seconds / 60)} 分钟`;
-  return `剩余约 ${(seconds / 3600).toFixed(1)} 小时`;
+function eta(seconds: number, msg: Messages['download']) {
+  if (seconds < 60) return msg.etaSec(Math.ceil(seconds));
+  if (seconds < 3600) return msg.etaMin(Math.ceil(seconds / 60));
+  return msg.etaHour((seconds / 3600).toFixed(1));
 }
 
 function Heading({ icon, title, description, tone = 'brand' }: {
@@ -54,18 +48,19 @@ function Heading({ icon, title, description, tone = 'brand' }: {
 }
 
 function UpdateCard({ state, installer }: { state: InstallerState; installer: Installer }) {
-  const { update, app } = state;
+  const { update, app, locale } = state;
+  const msg = t(locale).welcome;
   const background = app?.auto_update_running;
   const checked = update.status === 'checked' ? update.result : null;
   const checking = update.status === 'checking' || background;
   const failed = update.status === 'failed';
-  const title = background ? '正在后台更新' : checking ? '正在检查版本'
-    : failed ? '暂时无法检查更新' : checked?.has_update ? '发现新版本'
-    : !checked?.installed ? '尚未安装 ChatGPT'
-    : checked.latest_version ? '已是最新版本' : '已安装 ChatGPT';
+  const title = background ? msg.bgUpdating : checking ? msg.checkingVersion
+    : failed ? msg.checkFailed : checked?.has_update ? msg.newVersionFound
+    : !checked?.installed ? msg.notInstalled
+    : checked.latest_version ? msg.upToDate : msg.installed;
   return (
     <section className="version-section" aria-labelledby="version-label">
-      <h2 id="version-label">版本状态</h2>
+      <h2 id="version-label">{msg.versionSection}</h2>
       <div className="surface version-card">
         <div className="version-content" role="status">
           <span className="item-icon" data-tone={failed ? 'warning' : 'brand'} aria-hidden="true">
@@ -77,37 +72,38 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
           <div className="version-text">
             <h3>{title}</h3>
             <p title={checked?.note}>
-              {background ? '计划任务完成后即可继续操作。'
-                : checking ? '正在读取本机安装状态…'
+              {background ? msg.bgUpdatingDesc
+                : checking ? msg.readingLocalDesc
                 : update.status === 'failed' ? update.error.message
                 : checked?.has_update && checked.latest_version ? (
                   <>
-                    本机 <span className="digits">v{checked.installed_version}</span>
+                    {msg.localPrefix} <span className="digits">v{checked.installed_version}</span>
                     <span className="version-divider" aria-hidden="true" />
-                    最新 <strong className="digits">v{checked.latest_version}</strong>
+                    {msg.latestPrefix} <strong className="digits">v{checked.latest_version}</strong>
                   </>
-                ) : checked?.installed ? checked.note : '可直接下载安装 Windows 版 ChatGPT。'}
+                ) : checked?.installed ? checked.note : msg.readyToInstallDesc}
             </p>
           </div>
         </div>
         <Button appearance="secondary" icon={<ArrowClockwise20Regular />} disabled={!!checking}
-          onClick={() => void installer.checkUpdate()}>检查更新</Button>
+          onClick={() => void installer.checkUpdate()}>{msg.checkUpdateBtn}</Button>
       </div>
     </section>
   );
 }
 
 export function WelcomeScreen({ state, installer }: { state: InstallerState; installer: Installer }) {
+  const msg = t(state.locale).welcome;
   return (
     <div className="welcome-screen">
       <section className="hero">
         <div className="hero-copy">
-          <p className="platform"><Desktop20Regular aria-hidden="true" /> Windows 桌面应用</p>
-          <h1 data-screen-title tabIndex={-1}>ChatGPT 桌面版</h1>
-          <p className="hero-description">直接从 OpenAI 下载官方安装包，在 Windows 上安装或更新 ChatGPT。</p>
+          <p className="platform"><Desktop20Regular aria-hidden="true" /> {msg.platformTag}</p>
+          <h1 data-screen-title tabIndex={-1}>{msg.heroTitle}</h1>
+          <p className="hero-description">{msg.heroDesc}</p>
           <p className="platform-details">Windows 10 19041+ / 11 <span aria-hidden="true">·</span> {architecture(state.app?.arch)}</p>
         </div>
-        <div className="hero-art" aria-label="ChatGPT 官方应用图标" role="img">
+        <div className="hero-art" aria-label={msg.heroArtAria} role="img">
           <div className="art-glow" />
           <div className="art-panel art-panel-back" />
           <div className="art-panel art-panel-front"><span /><span /><span /></div>
@@ -120,34 +116,39 @@ export function WelcomeScreen({ state, installer }: { state: InstallerState; ins
       <ul className="feature-grid">
         <li className="surface feature">
           <span className="item-icon" data-tone="brand"><CloudArrowDown24Regular aria-hidden="true" /></span>
-          <div><h3>官方直连</h3><p>OpenAI 官方分发源</p></div>
+          <div><h3>{msg.feat1Title}</h3><p>{msg.feat1Desc}</p></div>
         </li>
         <li className="surface feature">
           <span className="item-icon" data-tone="success"><ShieldCheckmark24Regular aria-hidden="true" /></span>
-          <div><h3>安装前验签</h3><p>核验签名与发布者</p></div>
+          <div><h3>{msg.feat2Title}</h3><p>{msg.feat2Desc}</p></div>
         </li>
         <li className="surface feature">
           <span className="item-icon" data-tone="violet"><ArrowSync24Regular aria-hidden="true" /></span>
-          <div><h3>断点续传</h3><p>暂停后继续下载</p></div>
+          <div><h3>{msg.feat3Title}</h3><p>{msg.feat3Desc}</p></div>
         </li>
       </ul>
     </div>
   );
 }
 
-const statusDetails = {
-  ok: { icon: CheckmarkCircle20Regular, color: 'success', text: '通过' },
-  warn: { icon: Warning20Regular, color: 'warning', text: '注意' },
-  fail: { icon: ErrorCircle24Regular, color: 'danger', text: '未通过' },
-  checking: { icon: null, color: 'brand', text: '校验中' },
-  pending: { icon: Info24Regular, color: 'subtle', text: '待验证' },
+const statusMeta = {
+  ok: { icon: CheckmarkCircle20Regular, color: 'success' },
+  warn: { icon: Warning20Regular, color: 'warning' },
+  fail: { icon: ErrorCircle24Regular, color: 'danger' },
+  checking: { icon: null, color: 'brand' },
+  pending: { icon: Info24Regular, color: 'subtle' },
 } as const;
 
-function CheckList({ items }: { items: (Omit<EnvironmentCheck, 'status'> & { status: CheckStatus | 'checking' | 'pending' })[] }) {
+function CheckList({ items, locale }: {
+  items: (Omit<EnvironmentCheck, 'status'> & { status: CheckStatus | 'checking' | 'pending' })[];
+  locale: Locale;
+}) {
+  const labels = t(locale).checkStatus;
   return (
     <ul className="surface check-list">
       {items.map(({ id, title, detail, status }) => {
-        const { icon: Icon, color, text } = statusDetails[status];
+        const { icon: Icon, color } = statusMeta[status];
+        const text = labels[status];
         return (
           <li className="check-row" key={id}>
             <span className="item-icon" data-tone={color}>
@@ -162,15 +163,18 @@ function CheckList({ items }: { items: (Omit<EnvironmentCheck, 'status'> & { sta
   );
 }
 
-function EnvironmentScreen({ screen }: { screen: Extract<InstallerState['screen'], { step: 'environment' }> }) {
+function EnvironmentScreen({ screen, locale }: {
+  screen: Extract<InstallerState['screen'], { step: 'environment' }>;
+  locale: Locale;
+}) {
+  const msg = t(locale).env;
   return (
     <>
-      <Heading icon={<ClipboardTaskListLtr24Regular />} title="环境检测"
-        description="确认系统版本、CPU 架构、可用空间和网络连接。" />
+      <Heading icon={<ClipboardTaskListLtr24Regular />} title={msg.title} description={msg.desc} />
       {screen.error ? (
         <MessageBar intent="error"><MessageBarBody>{screen.error.message} {screen.error.hint}</MessageBarBody></MessageBar>
-      ) : screen.checks ? <CheckList items={screen.checks} /> : (
-        <Skeleton className="surface check-list" aria-label="正在检测系统环境">
+      ) : screen.checks ? <CheckList items={screen.checks} locale={locale} /> : (
+        <Skeleton className="surface check-list" aria-label={msg.skeletonAria}>
           {['os', 'arch', 'disk', 'net', 'admin'].map((key) => (
             <div className="check-row" key={key}>
               <SkeletonItem shape="square" size={36} />
@@ -185,86 +189,106 @@ function EnvironmentScreen({ screen }: { screen: Extract<InstallerState['screen'
 }
 
 function DownloadScreen({ state, editDirectory }: { state: InstallerState; editDirectory: () => void }) {
-  const { download: data, app, directory } = state;
+  const { download: data, app, directory, locale } = state;
+  const msg = t(locale).download;
   const restoreFocus = useRestoreFocusTarget();
   const filename = data.filename ?? `ChatGPT-${app?.arch === 'aarch64' ? 'arm64' : 'x64'}.msix`;
   const percent = data.total ? `${Math.min(100, data.percent).toFixed(1)}%` : '';
   const paused = data.status === 'paused';
   const complete = data.status === 'complete';
   const connecting = data.status === 'connecting';
-  const title = complete ? data.cached ? '安装包已就绪' : '下载完成'
-    : paused ? '下载已暂停' : data.status === 'pausing' ? '正在暂停…' : connecting ? '正在连接官方分发源…'
-    : data.resumedFrom && !data.speed ? `从 ${bytes(data.resumedFrom)} 处继续下载` : '正在下载';
+  const title = complete ? data.cached ? msg.pkgReady : msg.complete
+    : paused ? msg.paused : data.status === 'pausing' ? msg.pausing : connecting ? msg.connecting
+    : data.resumedFrom && !data.speed ? msg.resumingFrom(bytes(data.resumedFrom)) : msg.running;
   return (
     <>
-      <Heading icon={<ArrowDownload24Regular />} title="下载安装包"
-        description="下载完成后，安装助手会自动验证此安装包。" />
+      <Heading icon={<ArrowDownload24Regular />} title={msg.title} description={msg.desc} />
       <div className="surface download-card">
         <div className="file-heading">
           <span className="screen-emblem"><Box24Regular aria-hidden="true" /></span>
           <div><h2>{filename}</h2><p>persistent.oaistatic.com</p></div>
-          {paused && <Badge appearance="tint" color="warning">已暂停</Badge>}
+          {paused && <Badge appearance="tint" color="warning">{msg.pausedBadge}</Badge>}
         </div>
         <div className="progress-heading"><strong>{title}</strong><strong className="digits">{percent}</strong></div>
         <ProgressBar thickness="large" shape="rounded" value={data.total || paused ? data.percent / 100 : undefined}
-          color={complete ? 'success' : 'brand'} aria-label="安装包下载进度" />
+          color={complete ? 'success' : 'brand'} aria-label={msg.progressAria} />
         <div className="download-stats digits">
           <span>{bytes(data.downloaded)}{data.total ? ` / ${bytes(data.total)}` : ''}</span>
           {data.speed > 0 && !paused && !complete && (
-            <span>{(data.speed / mib).toFixed(1)} MB/s{data.total > data.downloaded ? ` · ${eta((data.total - data.downloaded) / data.speed)}` : ''}</span>
+            <span>{(data.speed / mib).toFixed(1)} MB/s{data.total > data.downloaded ? ` · ${eta((data.total - data.downloaded) / data.speed, msg)}` : ''}</span>
           )}
         </div>
         <div className="file-directory">
-          <div><strong>保存位置</strong><p title={directory ?? undefined}>{directory ?? '暂无目录信息'}</p></div>
-          <Button {...restoreFocus} size="small" appearance="subtle" disabled={!paused} onClick={editDirectory}>更改目录</Button>
+          <div><strong>{msg.saveLocation}</strong><p title={directory ?? undefined}>{directory ?? msg.noDir}</p></div>
+          <Button {...restoreFocus} size="small" appearance="subtle" disabled={!paused} onClick={editDirectory}>{msg.changeDir}</Button>
         </div>
       </div>
       <p className="download-footnote">
         <Info16Regular aria-hidden="true" />
-        <span>暂停或关闭窗口后会自动保留下载进度，下次打开可继续下载。</span>
+        <span>{msg.footnote}</span>
       </p>
     </>
   );
 }
 
-function VerifyScreen({ state, checking }: { state: InstallerState; checking: boolean }) {
+function VerifyScreen({ state, installer, checking }: { state: InstallerState; installer: Installer; checking: boolean }) {
   const info = state.verified;
+  const msg = t(state.locale).verify;
   const status = info ? 'ok' : checking ? 'checking' : 'pending';
+  const localName = state.localPackage ? (state.localPackage.split(/[\\/]/).pop() || state.localPackage) : null;
   return (
     <>
-      <Heading icon={<ShieldCheckmark24Regular />} title="安全校验"
-        description="Windows 将验证安装包签名，安装助手会比对证书和包清单。" />
-      <CheckList items={[
-        { id: 'signature', title: '数字签名', detail: info ? `${info.signature} · Authenticode 签名有效` : 'Authenticode 签名完整性', status },
-        { id: 'publisher', title: '发布者', detail: info ? `CN=${info.publisher}` : 'OpenAI 的发布者证书', status },
-        { id: 'issuer', title: '证书颁发者', detail: info?.issuer || 'Microsoft Marketplace 代码签名证书', status },
-        { id: 'identity', title: '包清单', detail: info ? `${info.identity} · v${info.version} · ${bytes(info.size)}` : '包标识、发布者和目标 CPU 架构', status },
+      <Heading icon={<ShieldCheckmark24Regular />} title={msg.title} description={msg.desc} />
+      {state.localPackage && (
+        <div className="surface local-pkg-banner">
+          <span className="item-icon" data-tone="brand"><Box24Regular aria-hidden="true" /></span>
+          <div className="local-pkg-copy">
+            <div className="local-pkg-title">
+              <strong>{localName}</strong>
+              <Badge appearance="tint" color="brand" size="small">{msg.localBadge}</Badge>
+            </div>
+            <p title={state.localPackage}>{state.localPackage}</p>
+          </div>
+          <Button size="small" appearance="subtle" icon={<FolderOpen20Regular />} disabled={checking}
+            aria-label={msg.changeLocalAria} title={msg.changeLocalAria}
+            onClick={() => void installer.pickLocalPackage()} />
+        </div>
+      )}
+      <CheckList locale={state.locale} items={[
+        { id: 'signature', title: msg.sigTitle, detail: info ? msg.sigValid(info.signature) : msg.sigPending, status },
+        { id: 'publisher', title: msg.pubTitle, detail: info ? `CN=${info.publisher}` : msg.pubPending, status },
+        { id: 'issuer', title: msg.issuerTitle, detail: info?.issuer || msg.issuerPending, status },
+        { id: 'identity', title: msg.manifestTitle, detail: info ? `${info.identity} · v${info.version} · ${bytes(info.size)}` : msg.manifestPending, status },
       ]} />
     </>
   );
 }
 
-function InstallScreen({ screen }: { screen: Extract<InstallerState['screen'], { step: 'install' }> }) {
+function InstallScreen({ screen, locale }: {
+  screen: Extract<InstallerState['screen'], { step: 'install' }>;
+  locale: Locale;
+}) {
   const { progress, elevation, confirmClose, skippedProvision } = screen;
+  const msg = t(locale).install;
+  const stages = msg.stages;
   const waitingUser = !!elevation || confirmClose;
   return (
     <>
-      <Heading icon={<DesktopArrowDown24Regular />} title="安装 ChatGPT"
-        description="安装通常需要 1–3 分钟。请在完成前保持窗口打开。" />
+      <Heading icon={<DesktopArrowDown24Regular />} title={msg.title} description={msg.desc} />
       {elevation && (
         <MessageBar intent="warning">
           <MessageBarBody>
-            {elevation === 'requesting' ? '请在 Windows 系统提示中确认管理员权限。' : '此设备需要管理员权限才能继续安装。'}
+            {elevation === 'requesting' ? msg.confirmUacPrompt : msg.deviceNeedsAdmin}
           </MessageBarBody>
         </MessageBar>
       )}
       <div className="surface install-card">
         <div className="progress-heading" role="status">
-          <strong>{elevation ? '等待管理员权限' : confirmClose ? '等待确认关闭 ChatGPT' : progress.text}</strong>
+          <strong>{elevation ? msg.waitingAdminHeading : confirmClose ? msg.waitingCloseHeading : progress.text}</strong>
         </div>
         <ProgressBar thickness="large" shape="rounded"
           value={progress.stage ? progress.stage / stages.length : waitingUser ? 0 : undefined}
-          aria-label="安装进度" />
+          aria-label={msg.progressAria} />
         <ol className="install-stages">
           {stages.map((label, index) => {
             const stage = index + 1;
@@ -273,7 +297,7 @@ function InstallScreen({ screen }: { screen: Extract<InstallerState['screen'], {
             return (
               <li key={label} data-state={skipped ? 'skipped' : done ? 'done' : stage === progress.stage ? 'active' : 'pending'}>
                 <span className="stage-dot" aria-hidden="true">{done && !skipped ? <CheckmarkCircle20Regular /> : stage}</span>
-                <span>{label}{skipped && <small>已跳过</small>}</span>
+                <span>{label}{skipped && <small>{msg.skipped}</small>}</span>
               </li>
             );
           })}
@@ -283,20 +307,22 @@ function InstallScreen({ screen }: { screen: Extract<InstallerState['screen'], {
   );
 }
 
-function ResultScreen({ version, warnings, removed, removeData }: {
-  version?: string | null; warnings: string[]; removed?: boolean; removeData?: boolean;
+function ResultScreen({ version, warnings, removed, removeData, locale }: {
+  version?: string | null; warnings: string[]; removed?: boolean; removeData?: boolean; locale: Locale;
 }) {
+  const msg = t(locale).result;
   const description = removed
-    ? removeData && !warnings.length ? '已移除 ChatGPT 和本地数据。' : '已从本机移除 ChatGPT。'
-    : 'ChatGPT 已就绪。你可以从这里或 Windows 开始菜单打开它。';
+    ? removeData && !warnings.length ? msg.removedWithData : msg.removedOnly
+    : msg.readyDesc;
   return (
     <>
-      <Heading icon={<CheckmarkCircle24Regular />} title={removed ? '卸载完成' : '安装成功'} description={description} tone="success" />
+      <Heading icon={<CheckmarkCircle24Regular />} title={removed ? msg.uninstallDone : msg.installDone}
+        description={description} tone="success" />
       {!removed && (
         <div className="surface complete-package">
           <img src={officialIcon} alt="" width="52" height="52" />
-          <div><strong>ChatGPT</strong><p>{version ? `版本 v${version}` : 'Windows 桌面版'}</p></div>
-          <Badge color="success" appearance="tint">已安装</Badge>
+          <div><strong>ChatGPT</strong><p>{version ? msg.versionLabel(version) : msg.desktopEdition}</p></div>
+          <Badge color="success" appearance="tint">{msg.installedBadge}</Badge>
         </div>
       )}
       {warnings.map((warning, index) => (
@@ -309,32 +335,34 @@ function ResultScreen({ version, warnings, removed, removeData }: {
 export function ScreenContent({ state, installer, editDirectory }: {
   state: InstallerState; installer: Installer; editDirectory: () => void;
 }) {
-  const { screen } = state;
+  const { screen, locale } = state;
+  const msg = t(locale);
   switch (screen.step) {
     case 'welcome': return <WelcomeScreen state={state} installer={installer} />;
-    case 'environment': return <EnvironmentScreen screen={screen} />;
+    case 'environment': return <EnvironmentScreen screen={screen} locale={locale} />;
     case 'download': return <DownloadScreen state={state} editDirectory={editDirectory} />;
-    case 'verify': return <VerifyScreen state={state} checking={screen.checking} />;
-    case 'install': return <InstallScreen screen={screen} />;
-    case 'complete': return <ResultScreen version={screen.version} warnings={screen.warnings} />;
-    case 'uninstalled': return <ResultScreen removed removeData={screen.removeData} warnings={screen.warnings} />;
+    case 'verify': return <VerifyScreen state={state} installer={installer} checking={screen.checking} />;
+    case 'install': return <InstallScreen screen={screen} locale={locale} />;
+    case 'complete': return <ResultScreen version={screen.version} warnings={screen.warnings} locale={locale} />;
+    case 'uninstalled': return <ResultScreen removed removeData={screen.removeData} warnings={screen.warnings} locale={locale} />;
     case 'uninstall':
       return (
         <>
-          <Heading icon={<LockClosed24Regular />} title="卸载 ChatGPT" description="移除应用包和适用于所有用户的预置。" />
+          <Heading icon={<LockClosed24Regular />} title={msg.uninstallScreen.title} description={msg.uninstallScreen.desc} />
           <div className="surface activity-card" role="status">
             {screen.elevation === 'needed' ? <Warning24Regular /> : <Spinner size="tiny" />}
-            <span>{screen.elevation === 'needed' ? '卸载需要 Windows 管理员权限。'
-              : screen.elevation === 'requesting' ? '请在 Windows 系统提示中确认管理员权限。' : screen.text}</span>
+            <span>{screen.elevation === 'needed' ? msg.uninstallScreen.needsAdmin
+              : screen.elevation === 'requesting' ? msg.uninstallScreen.confirmUac : screen.text}</span>
           </div>
         </>
       );
     case 'error': {
-      const step = steps.find((item) => item.id === screen.source);
+      const stepLabel = msg.steps[screen.source];
       return (
         <>
-          <Heading icon={<ErrorCircle24Regular />} title={screen.source === 'welcome' ? '操作未完成' : `${step?.label}遇到问题`}
-            description="可根据提示处理后重试，或复制诊断日志用于排查。" tone="danger" />
+          <Heading icon={<ErrorCircle24Regular />}
+            title={screen.source === 'welcome' ? msg.errorScreen.welcomeFailed : msg.errorScreen.stepFailed(stepLabel)}
+            description={msg.errorScreen.desc} tone="danger" />
           <div className="surface error-card">
             <Badge color="danger" appearance="tint" className="digits">{screen.error.code}</Badge>
             <h2>{screen.error.message}</h2>

@@ -4,14 +4,16 @@ import {
 } from '@fluentui/react-components';
 import type { BrandVariants } from '@fluentui/react-components';
 import {
-  ArrowClockwise20Regular, ArrowLeft20Regular, ArrowRight20Regular, Checkmark16Regular, Copy20Regular,
-  Dismiss16Regular, LockClosed20Regular, Open20Regular, Pause20Regular, Play20Regular, Settings20Regular,
-  Warning16Regular, Warning24Regular,
+  ArrowClockwise20Regular, ArrowLeft20Regular, ArrowRight20Regular, Box24Regular, Checkmark16Regular, Copy20Regular,
+  Dismiss16Regular, FolderOpen20Regular, LockClosed20Regular, Open20Regular, Pause20Regular, Play20Regular,
+  Settings20Regular, Warning16Regular, Warning24Regular,
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import appIcon from '../src-tauri/icons/icon.png';
-import { ScreenContent, steps } from './Screens';
+import { t } from './i18n';
+import type { Locale } from './i18n';
+import { ScreenContent, stepIds } from './Screens';
 import { SettingsDialog } from './SettingsDialog';
 import type { DialogEntry } from './SettingsDialog';
 import { environmentPassed } from './installer';
@@ -45,40 +47,46 @@ const subscribeTheme = (change: () => void) => {
 };
 
 function Sidebar({ state, installer }: { state: InstallerState; installer: Installer }) {
-  const { screen, app } = state;
+  const { screen, app, locale, localPackage } = state;
+  const msg = t(locale);
   const current = screen.step === 'error' ? screen.source
     : screen.step === 'uninstall' || screen.step === 'uninstalled' ? 'welcome' : screen.step;
-  const currentIndex = steps.findIndex((step) => step.id === current);
+  const currentIndex = stepIds.indexOf(current);
   return (
     <aside className="sidebar">
       <nav aria-labelledby="steps-label">
-        <h2 id="steps-label">安装流程</h2>
+        <h2 id="steps-label">{msg.workflowTitle}</h2>
         <ol className="step-list">
-          {steps.map(({ id, label }, index) => {
+          {stepIds.map((id, index) => {
             const active = id === current;
             const error = active && screen.step === 'error';
-            const done = index < currentIndex || (active && screen.step === 'complete');
+            const skippedLocal = localPackage !== null && (id === 'environment' || id === 'download');
+            const done = !skippedLocal && (index < currentIndex || (active && screen.step === 'complete'));
             return (
               <li key={id} aria-current={active ? 'step' : undefined}
                 data-state={error ? 'error' : active ? 'current' : done ? 'done' : 'pending'}>
                 <span className="step-marker" aria-hidden="true">
                   {error ? <Warning16Regular /> : done ? <Checkmark16Regular /> : index + 1}
                 </span>
-                <span className="step-label">{label}</span>
+                <span className="step-label">{msg.steps[id]}</span>
               </li>
             );
           })}
         </ol>
       </nav>
       <div className="app-meta">
-        <span className="digits">{app?.version ? `v${app.version} · ` : ''}MIT 开源</span>
+        <span className="digits">{app?.version ? `v${app.version} · ` : ''}{msg.mitOpenSource}</span>
         <div className="app-meta-links">
+          <button type="button" className="meta-text-link" onClick={() => void installer.openRepoUrl('website')}>
+            {msg.websiteLink}
+          </button>
+          <span aria-hidden="true">·</span>
           <button type="button" className="meta-text-link" onClick={() => void installer.openRepoUrl('repo')}>
-            GitHub 仓库
+            {msg.githubRepo}
           </button>
           <span aria-hidden="true">·</span>
           <button type="button" className="meta-text-link" onClick={() => void installer.openRepoUrl('issues')}>
-            问题反馈
+            {msg.feedback}
           </button>
         </div>
       </div>
@@ -86,7 +94,7 @@ function Sidebar({ state, installer }: { state: InstallerState; installer: Insta
   );
 }
 
-function CloseCountdown({ installer }: { installer: Installer }) {
+function CloseCountdown({ installer, locale }: { installer: Installer; locale: Locale }) {
   const [seconds, setSeconds] = useState(10);
   useEffect(() => {
     const timer = window.setInterval(() => setSeconds((value) => Math.max(0, value - 1)), 1_000);
@@ -105,89 +113,109 @@ function CloseCountdown({ installer }: { installer: Installer }) {
   useEffect(() => {
     if (seconds === 0) void installer.exit();
   }, [installer, seconds]);
-  return seconds > 0 ? <span className="digits">{seconds} 秒后自动关闭 · 交互可取消</span> : null;
+  return seconds > 0 ? <span className="digits">{t(locale).footer.autoClose(seconds)}</span> : null;
 }
 
 function Footer({ state, installer, copyLog }: {
   state: InstallerState; installer: Installer; copyLog: () => void;
 }) {
-  const { screen, update, app, download } = state;
+  const { screen, update, app, download, locale } = state;
+  const msg = t(locale).footer;
   const restoreFocus = useRestoreFocusTarget();
   let status: ReactNode;
   let actions: ReactNode;
   const back = (disabled = false) => (
-    <Button appearance="subtle" disabled={disabled} icon={<ArrowLeft20Regular />} onClick={() => installer.back()}>上一步</Button>
+    <Button appearance="subtle" disabled={disabled} icon={<ArrowLeft20Regular />} onClick={() => installer.back()}>
+      {msg.back}
+    </Button>
   );
   const next = (label: string, onClick: () => void, disabled = false) => (
-    <Button appearance="primary" icon={<ArrowRight20Regular />} iconPosition="after" disabled={disabled} onClick={onClick}>{label}</Button>
+    <Button appearance="primary" icon={<ArrowRight20Regular />} iconPosition="after" disabled={disabled} onClick={onClick}>
+      {label}
+    </Button>
   );
 
   switch (screen.step) {
     case 'welcome': {
       const result = update.status === 'checked' ? update.result : null;
-      const label = result?.has_update ? '开始更新' : result?.installed ? '重新安装' : '开始安装';
-      status = app?.auto_update_running ? '计划任务正在运行' : '开始后先检测系统环境';
-      actions = next(label, () => void installer.checkEnvironment(), !state.ready || !!app?.auto_update_running);
+      const label = result?.has_update ? msg.startUpdate : result?.installed ? msg.reinstall : msg.startInstall;
+      const locked = !state.ready || !!app?.auto_update_running;
+      status = app?.auto_update_running ? msg.scheduledRunning : msg.welcomeHint;
+      actions = <>
+        <Button appearance="secondary" icon={<FolderOpen20Regular />} disabled={locked}
+          onClick={() => void installer.pickLocalPackage()}>
+          {msg.installLocal}
+        </Button>
+        {next(label, () => void installer.checkEnvironment(), locked)}
+      </>;
       break;
     }
     case 'environment':
-      status = screen.checks ? environmentPassed(screen) ? '可以继续下载' : '请处理未通过的项目' : '';
+      status = screen.checks ? environmentPassed(screen) ? msg.canContinueDownload : msg.fixFailedChecks : '';
       actions = <>
         {back()}
         <Button appearance="secondary" disabled={screen.checks === null && !screen.error} icon={<ArrowClockwise20Regular />}
-          onClick={() => void installer.checkEnvironment()}>重新检测</Button>
-        {next('下一步', () => installer.enterDownload(), !environmentPassed(screen))}
+          onClick={() => void installer.checkEnvironment()}>{msg.recheck}</Button>
+        {next(msg.next, () => installer.enterDownload(), !environmentPassed(screen))}
       </>;
       break;
     case 'download': {
       const paused = download.status === 'paused';
       const complete = download.status === 'complete';
-      status = paused ? '已保留下载进度' : '';
+      status = paused ? msg.progressSaved : '';
       actions = <>
         {back(!paused && !complete)}
-        {complete ? next('验证安装包', () => void installer.verify()) : paused ? (
-          <Button appearance="primary" icon={<Play20Regular />} onClick={() => void installer.startDownload()}>继续下载</Button>
+        {complete ? next(msg.verifyPackage, () => void installer.verify()) : paused ? (
+          <Button appearance="primary" icon={<Play20Regular />} onClick={() => void installer.startDownload()}>
+            {msg.resumeDownload}
+          </Button>
         ) : (
           <Button appearance="secondary" disabled={download.status !== 'running'} icon={<Pause20Regular />}
             onClick={() => void installer.pauseDownload()}>
-            {download.status === 'pausing' ? '正在暂停…' : '暂停下载'}
+            {download.status === 'pausing' ? msg.pausing : msg.pauseDownload}
           </Button>
         )}
       </>;
       break;
     }
     case 'verify':
-      status = screen.checking ? '正在验证安装包…' : '四项安全校验均已通过';
-      actions = <>{back(screen.checking)}{next('安装', () => void installer.install(), !state.verified)}</>;
+      status = screen.checking ? msg.verifying : msg.allChecksPassed;
+      actions = <>{back(screen.checking)}{next(msg.install, () => void installer.install(), !state.verified)}</>;
       break;
     case 'install':
     case 'uninstall':
-      status = screen.elevation ? '需要 Windows 管理员权限'
-        : (screen.step === 'install' && screen.confirmClose) ? '请确认是否关闭正在运行的 ChatGPT'
-        : '请保持此窗口打开';
+      status = screen.elevation ? msg.needAdmin
+        : (screen.step === 'install' && screen.confirmClose) ? msg.confirmCloseStatus
+        : msg.keepWindowOpen;
       if (screen.elevation === 'needed') {
         actions = <>
-          <Button onClick={() => installer.cancelElevation()}>取消</Button>
-          <Button appearance="primary" icon={<LockClosed20Regular />} onClick={() => void installer.elevate()}>继续</Button>
+          <Button onClick={() => installer.cancelElevation()}>{msg.cancel}</Button>
+          <Button appearance="primary" icon={<LockClosed20Regular />} onClick={() => void installer.elevate()}>
+            {msg.continueBtn}
+          </Button>
         </>;
       }
       break;
     case 'complete':
-      status = <CloseCountdown installer={installer} />;
+      status = <CloseCountdown installer={installer} locale={locale} />;
       actions = <>
-        <Button onClick={() => void installer.exit()}>关闭</Button>
+        <Button onClick={() => void installer.exit()}>{msg.close}</Button>
         <Button appearance="primary" icon={<Open20Regular />} iconPosition="after"
-          onClick={() => void installer.launch()}>启动 ChatGPT</Button>
+          onClick={() => void installer.launch()}>{msg.launchChatGPT}</Button>
       </>;
       break;
     case 'uninstalled':
-      actions = <Button appearance="primary" onClick={() => installer.home()}>返回首页</Button>;
+      actions = <Button appearance="primary" onClick={() => installer.home()}>{msg.backHome}</Button>;
       break;
     case 'error':
       actions = <>
-        <Button appearance="subtle" disabled={!state.ready} icon={<ArrowLeft20Regular />} onClick={() => installer.back()}>返回首页</Button>
-        <Button {...restoreFocus} icon={<Copy20Regular />} onClick={copyLog}>复制诊断日志</Button>
-        <Button appearance="primary" icon={<ArrowClockwise20Regular />} onClick={() => void screen.retry()}>重试</Button>
+        <Button appearance="subtle" disabled={!state.ready} icon={<ArrowLeft20Regular />} onClick={() => installer.back()}>
+          {msg.backHome}
+        </Button>
+        <Button {...restoreFocus} icon={<Copy20Regular />} onClick={copyLog}>{msg.copyLog}</Button>
+        <Button appearance="primary" icon={<ArrowClockwise20Regular />} onClick={() => void screen.retry()}>
+          {msg.retry}
+        </Button>
       </>;
       break;
   }
@@ -205,6 +233,7 @@ function Footer({ state, installer, copyLog }: {
 export function App({ installer }: { installer: Installer }) {
   const state = useSyncExternalStore(installer.subscribe, installer.getSnapshot);
   const dark = useSyncExternalStore(subscribeTheme, () => colorScheme.matches);
+  const msg = t(state.locale);
   const [dialog, setDialog] = useState<{ entry: DialogEntry; open: boolean }>({ entry: 'settings', open: false });
   const [log, setLog] = useState('');
   const restoreFocus = useRestoreFocusTarget();
@@ -212,7 +241,8 @@ export function App({ installer }: { installer: Installer }) {
   const previousStep = useRef(state.screen.step);
   const canOpenSettings = state.ready && !state.app?.auto_update_running && (
     state.screen.step === 'welcome' || state.screen.step === 'environment' ||
-    (state.screen.step === 'download' && state.download.status === 'paused')
+    (state.screen.step === 'download' && state.download.status === 'paused') ||
+    (state.screen.step === 'verify' && !state.screen.checking)
   );
   const showSelfUpdate = !!state.selfUpdate?.enabled && state.selfUpdate.has_update &&
     !!state.selfUpdate.latest_version && !state.selfUpdateDismissed && !state.app?.auto_update_running;
@@ -226,10 +256,10 @@ export function App({ installer }: { installer: Installer }) {
 
   async function copyLog() {
     try {
-      const text = await installer.readLog() || '暂无诊断日志';
+      const text = await installer.readLog() || msg.notices.noLog;
       try {
         await navigator.clipboard.writeText(text);
-        installer.notify('success', '诊断日志已复制');
+        installer.notify('success', msg.notices.logCopied);
       } catch {
         setLog(text);
         setDialog({ entry: 'log', open: true });
@@ -243,7 +273,7 @@ export function App({ installer }: { installer: Installer }) {
     if (installer.demo) return;
     const onContextMenu = (event: MouseEvent) => {
       const target = event.target;
-      if (target instanceof Element && target.closest('input, textarea, .selectable, .error-card, .file-directory p, .check-copy p')) {
+      if (target instanceof Element && target.closest('input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .local-pkg-banner p')) {
         return;
       }
       event.preventDefault();
@@ -259,7 +289,7 @@ export function App({ installer }: { installer: Installer }) {
           <img src={appIcon} width="32" height="32" alt="" />
           <div className="brand-lockup">
             <strong>ChatGPT</strong>
-            <span>Installer · 安装助手</span>
+            <span>{msg.brandSubtitle}</span>
           </div>
         </div>
         <div className="app-bar-actions">
@@ -267,20 +297,25 @@ export function App({ installer }: { installer: Installer }) {
             <div className="appbar-update-pill" role="status">
               <span className="update-pill-dot" aria-hidden="true" />
               <span className="update-pill-text">
-                助手有新版 <strong className="digits">v{state.selfUpdate.latest_version}</strong>
+                {msg.updatePillLabel} <strong className="digits">v{state.selfUpdate.latest_version}</strong>
               </span>
-              <button type="button" className="update-pill-cta" onClick={() => void installer.openRepoUrl('releases')}>
-                前往下载
+              <button type="button" className="update-pill-cta" onClick={() => void installer.openRepoUrl('website')}>
+                {msg.updatePillCta}
               </button>
-              <button type="button" className="update-pill-close" aria-label="本次关闭新版提醒"
+              <button type="button" className="update-pill-close" aria-label={msg.updatePillCloseAria}
                 onClick={() => installer.dismissSelfUpdate()}>
                 <Dismiss16Regular />
               </button>
             </div>
           )}
-          {installer.demo && <Badge appearance="tint" color="informative">演示模式</Badge>}
+          {installer.demo && <Badge appearance="tint" color="informative">{msg.demoBadge}</Badge>}
+          <Button appearance="subtle" size="small" className="lang-quick-btn"
+            aria-label={msg.langQuickSwitchAria} disabled={!canOpenSettings}
+            onClick={() => void installer.quickToggleLanguage()}>
+            {msg.langQuickSwitch}
+          </Button>
           <Button {...restoreFocus} appearance="subtle" icon={<Settings20Regular />} disabled={!canOpenSettings}
-            onClick={() => setDialog({ entry: 'settings', open: true })}>设置</Button>
+            onClick={() => setDialog({ entry: 'settings', open: true })}>{msg.settingsBtn}</Button>
         </div>
       </header>
       <div className="app-layout">
@@ -293,7 +328,7 @@ export function App({ installer }: { installer: Installer }) {
                 <MessageBar intent={state.notice.intent} className="notice">
                   <MessageBarBody>{state.notice.text}</MessageBarBody>
                   <MessageBarActions containerAction={
-                    <Button appearance="transparent" icon={<Dismiss16Regular />} aria-label="关闭提示"
+                    <Button appearance="transparent" icon={<Dismiss16Regular />} aria-label={msg.closeNoticeAria}
                       onClick={() => installer.dismissNotice()} />
                   } />
                 </MessageBar>
@@ -303,14 +338,25 @@ export function App({ installer }: { installer: Installer }) {
           <Footer state={state} installer={installer} copyLog={() => void copyLog()} />
         </main>
       </div>
+      {state.draggingFile && (
+        <div className="drop-overlay" role="status">
+          <div className="drop-overlay-card">
+            <span className="screen-emblem" aria-hidden="true"><Box24Regular /></span>
+            <strong>{msg.drop.title}</strong>
+            <p>{msg.drop.subtitle}</p>
+          </div>
+        </div>
+      )}
       <SettingsDialog open={dialog.open} entry={dialog.entry} installer={installer} state={state}
         log={log} onClose={() => setDialog((current) => ({ ...current, open: false }))} />
-      <ConfirmCloseDialog open={state.screen.step === 'install' && state.screen.confirmClose} installer={installer} />
+      <ConfirmCloseDialog open={state.screen.step === 'install' && state.screen.confirmClose}
+        installer={installer} locale={state.locale} />
     </FluentProvider>
   );
 }
 
-function ConfirmCloseDialog({ open, installer }: { open: boolean; installer: Installer }) {
+function ConfirmCloseDialog({ open, installer, locale }: { open: boolean; installer: Installer; locale: Locale }) {
+  const msg = t(locale).confirmClose;
   return (
     <Dialog open={open} modalType="alert" onOpenChange={(_, data) => {
       if (!data.open) installer.cancelCloseConfirm();
@@ -322,15 +368,15 @@ function ConfirmCloseDialog({ open, installer }: { open: boolean; installer: Ins
               <span className="item-icon" data-tone="warning" aria-hidden="true">
                 <Warning24Regular />
               </span>
-              <span>ChatGPT 正在运行</span>
+              <span>{msg.title}</span>
             </span>
           </DialogTitle>
           <DialogContent className="confirm-content">
-            <p>继续安装将自动关闭正在运行的 ChatGPT 客户端。请先确认未完成的对话或工作已妥善保存。</p>
+            <p>{msg.body}</p>
           </DialogContent>
           <DialogActions>
-            <Button appearance="secondary" onClick={() => installer.cancelCloseConfirm()}>取消</Button>
-            <Button appearance="primary" onClick={() => installer.confirmCloseAndInstall()}>关闭并安装</Button>
+            <Button appearance="secondary" onClick={() => installer.cancelCloseConfirm()}>{msg.cancel}</Button>
+            <Button appearance="primary" onClick={() => installer.confirmCloseAndInstall()}>{msg.confirm}</Button>
           </DialogActions>
         </DialogBody>
       </DialogSurface>
