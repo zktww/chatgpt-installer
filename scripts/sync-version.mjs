@@ -68,13 +68,15 @@ const llms = fs.readFileSync(llmsPath, 'utf8').replace(
 );
 fs.writeFileSync(llmsPath, llms);
 
-const readmePath = path.join(root, 'README.md');
-if (fs.existsSync(readmePath)) {
-  const readme = fs.readFileSync(readmePath, 'utf8').replace(
-    /https:\/\/img\.shields\.io\/badge\/release-v[0-9]+\.[0-9]+\.[0-9]+-0f8f6e/g,
-    `https://img.shields.io/badge/release-v${nextVer}-0f8f6e`
-  );
-  fs.writeFileSync(readmePath, readme);
+for (const docName of ['README.md', 'README_EN.md']) {
+  const docPath = path.join(root, docName);
+  if (fs.existsSync(docPath)) {
+    const doc = fs.readFileSync(docPath, 'utf8').replace(
+      /https:\/\/img\.shields\.io\/badge\/release-v[0-9]+\.[0-9]+\.[0-9]+-0f8f6e/g,
+      `https://img.shields.io/badge/release-v${nextVer}-0f8f6e`
+    );
+    fs.writeFileSync(docPath, doc);
+  }
 }
 
 console.log(`Synced version v${nextVer} across package.json, lockfiles, tauri.conf.json, Cargo.toml, and website/`);

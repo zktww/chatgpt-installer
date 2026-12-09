@@ -2,9 +2,9 @@
 
 直连 OpenAI 官方源，在 Windows 上一键**下载、验签、安装与更新**官方 ChatGPT 桌面客户端的开源小工具——**无需打开微软商店，告别区域限制与商店版本滞后**。
 
-[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.6.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~5.9MB%20单文件-0f8f6e)
+[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.6.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.0MB%20单文件-0f8f6e)
 
-[官方网站](https://installer.zktww.cn) · [English Website](https://installer.zktww.cn/en/) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
+**简体中文** · [English](README_EN.md) · [官方网站](https://installer.zktww.cn) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
 ![应用截图](docs/screenshot-home.png)
 
@@ -123,27 +123,29 @@ chatgpt-installer/
 ├── index.html                # Vite 页面入口
 ├── website/                  # 双语响应式官网 (installer.zktww.cn)
 ├── src/                      # React + TypeScript + Fluent UI v9
-│   ├── App.tsx               # 应用布局、步骤导航和操作栏
+│   ├── App.tsx               # 应用布局、步骤导航、拖放蒙层与操作栏
 │   ├── Screens.tsx           # 安装、校验、下载与结果页面
-│   ├── SettingsDialog.tsx    # 下载目录、自动更新、卸载与诊断日志
+│   ├── SettingsDialog.tsx    # 下载目录、保留离线包、自动更新、语言与诊断日志
+│   ├── i18n.ts               # 前端中/英双语词典与语言检测
 │   ├── installer.ts          # 安装向导状态与异步流程
 │   ├── backend.ts            # 类型化的 Tauri 命令与事件
 │   └── demo.ts               # 浏览器演示的模拟后端
 └── src-tauri/
     ├── src/
     │   ├── main.rs           # Tauri 入口、跨账号提权参数透传、单实例锁
-    │   ├── cmds.rs           # 前端 IPC 命令、异步线程封装与诊断日志
+    │   ├── cmds.rs           # 前端 IPC 命令、本地包管理与双源版本检查
+    │   ├── i18n.rs           # 后端系统界面语言识别与双语辅助
     │   ├── constants.rs      # OpenAI 官方 CDN 地址与签名证书常量
-    │   ├── env_check.rs      # 系统版本、原生架构、磁盘空间与网络检测
-    │   ├── download.rs       # 断点续传、If-Range 校验与云端版本对比
+    │   ├── env_check.rs      # 系统版本、原生架构、双盘空间与网络检测
+    │   ├── download.rs       # 4 连接分段并发下载、断点检查点与云端版本对比
     │   ├── verify.rs         # Authenticode 签名/发布者/颁发者/Manifest 四重校验
-    │   ├── install.rs        # MSIX 安装、旁加载自动开启、整机预置与卸载
+    │   ├── install.rs        # MSIX 安装、注册表毫秒查版、旁加载开启与卸载
     │   ├── elevate.rs        # RunAs 提权重启与 UAC 取消识别
     │   ├── autoupdate.rs     # 可选的定时自动更新（计划任务 + 后台检查/安装）
-    │   ├── sys.rs            # 原生 Win32 API（管理员检测/原生架构/磁盘空间/任务栏大小图标）
+    │   ├── sys.rs            # 原生 Win32 API（管理员检测/原生架构/磁盘空间/任务栏图标）
     │   ├── ps.rs             # 无窗口 PowerShell 调用封装与安全转义
-    │   ├── settings.rs       # 下载目录与已安装版本指纹持久化
-    │   └── errors.rs         # HRESULT 错误码 → 中文排障提示映射
+    │   ├── settings.rs       # 下载目录、语言偏好与版本指纹持久化
+    │   └── errors.rs         # HRESULT 错误码 → 中英双语排障提示映射
     ├── icons/                # 标准多尺寸 DIB/PNG 应用图标
     ├── windows/hooks.nsh     # NSIS 卸载钩子（删除自动更新计划任务）
     ├── capabilities/         # Tauri v2 最小权限配置
@@ -173,7 +175,7 @@ chatgpt-installer/
 *(This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.)*
 
 - **纯本地运行**：本工具无任何后端服务器、无账号体系、无统计埋点、无遥测回传。
-- **网络请求完全透明**：程序仅在用户触发「检查更新」、「环境检测」或「下载安装包」时，直接连接 OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置时另取 `ChatGPT-License.xml`）；开启「ChatGPT 自动更新」后，计划任务每天会做一次同样的版本检查。此外，窗口启动时会向本项目 GitHub 发布页（`https://github.com/zktww/chatgpt-installer/releases/latest`）发送一次不跟随跳转的 `HEAD` 请求以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。
+- **网络请求完全透明**：程序仅在用户触发「检查更新」、「环境检测」或「下载安装包」时，直接连接 OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置时另取 `ChatGPT-License.xml`）；开启「ChatGPT 自动更新」后，计划任务每天会做一次同样的版本检查。此外，窗口启动时会请求本项目官网公开版本接口（`https://installer.zktww.cn/api/latest`，失败时回退 GitHub Releases `HEAD`）以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。
 - **非官方声明**：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属关系；安装完成后使用 ChatGPT 仍需登录你自己的 OpenAI 账号。
 
 ---
