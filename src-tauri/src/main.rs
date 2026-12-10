@@ -83,6 +83,7 @@ fn main() {
         .manage(AppCtx::default())
         .invoke_handler(tauri::generate_handler![
             app_info,
+            show_window,
             set_language,
             take_resume_action,
             check_env,
@@ -141,9 +142,6 @@ fn main() {
             if let Some(w) = app.get_webview_window("main") {
                 sys::apply_window_icon(&w);
                 let _ = w.set_title(i18n::window_title(lang));
-                if !auto_update {
-                    let _ = w.show();
-                }
             }
             push_log(
                 &handle,
@@ -157,6 +155,13 @@ fn main() {
             if auto_update {
                 std::thread::spawn(move || autoupdate::run(&handle));
             } else {
+                let fallback_handle = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(900));
+                    if !autoupdate::is_ui_shown() {
+                        autoupdate::reveal_initial(&fallback_handle);
+                    }
+                });
                 std::thread::spawn(move || autoupdate::refresh_on_startup(&handle));
             }
             Ok(())

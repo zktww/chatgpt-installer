@@ -1,6 +1,7 @@
 const REPO = 'zktww/chatgpt-installer';
 const LATEST_RELEASE_URL = `https://github.com/${REPO}/releases/latest`;
 const PORTABLE_LATEST_URL = `https://github.com/${REPO}/releases/latest/download/chatgpt-installer.exe`;
+const CHECKSUMS_LATEST_URL = `https://github.com/${REPO}/releases/latest/download/SHA256SUMS.txt`;
 
 function parseVersionFromLocation(location) {
   if (!location) return null;
@@ -20,13 +21,17 @@ async function resolveLatestVersion(signal) {
 
 async function handle(request) {
   const url = new URL(request.url);
-  const kind = url.searchParams.get('kind') === 'setup' ? 'setup' : 'portable';
+  const rawKind = url.searchParams.get('kind');
+  const kind = rawKind === 'setup' ? 'setup' : rawKind === 'checksums' ? 'checksums' : 'portable';
 
   let upstreamUrl = PORTABLE_LATEST_URL;
   let filename = 'chatgpt-installer.exe';
 
   try {
-    if (kind === 'setup') {
+    if (kind === 'checksums') {
+      upstreamUrl = CHECKSUMS_LATEST_URL;
+      filename = 'SHA256SUMS.txt';
+    } else if (kind === 'setup') {
       const ver = await resolveLatestVersion(request.signal);
       if (!ver) {
         return Response.redirect(LATEST_RELEASE_URL, 302);
@@ -54,8 +59,13 @@ async function handle(request) {
     }
 
     const headers = new Headers();
-    headers.set('Content-Type', 'application/octet-stream');
-    headers.set('Content-Disposition', `attachment; filename="${filename}"`);
+    if (kind === 'checksums') {
+      headers.set('Content-Type', 'text/plain; charset=utf-8');
+      headers.set('Content-Disposition', 'inline; filename="SHA256SUMS.txt"');
+    } else {
+      headers.set('Content-Type', 'application/octet-stream');
+      headers.set('Content-Disposition', `attachment; filename="${filename}"`);
+    }
     headers.set('X-Content-Type-Options', 'nosniff');
 
     for (const key of ['content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {

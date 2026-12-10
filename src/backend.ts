@@ -9,6 +9,7 @@ export type AppInfo = {
   version: string;
   arch: string;
   admin: boolean;
+  cross_account_admin: boolean;
   auto_update_running: boolean;
   check_self_update: boolean;
   keep_msix: boolean;
@@ -70,6 +71,7 @@ export type FileDropPayload =
 
 type Commands = {
   app_info: [AppInfo];
+  show_window: [void];
   set_language: [Locale, { language: LanguagePref }];
   take_resume_action: [ResumeAction | null];
   check_update: [UpdateCheck];

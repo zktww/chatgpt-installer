@@ -85,6 +85,7 @@ export async function GET(request) {
         ...(installer || {}),
         portableUrl: '/dl/chatgpt-installer.exe',
         setupUrl: '/dl/chatgpt-installer-setup.exe',
+        checksumsUrl: '/dl/SHA256SUMS.txt',
         official,
       },
       {

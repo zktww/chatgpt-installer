@@ -18,6 +18,7 @@ type Screen =
   | {
       step: 'install';
       progress: InstallProgress;
+      skippedUser: boolean;
       skippedProvision: boolean;
       elevation: Elevation;
       confirmClose: boolean;
@@ -183,7 +184,10 @@ export class Installer {
         const { screen } = this.state;
         if (screen.step !== 'install' || screen.elevation || screen.confirmClose) return;
         this.patch({ screen: {
-          ...screen, progress, skippedProvision: screen.skippedProvision || (progress.stage === 2 && progress.skipped),
+          ...screen,
+          progress,
+          skippedUser: screen.skippedUser || (progress.stage === 1 && progress.skipped),
+          skippedProvision: screen.skippedProvision || (progress.stage === 2 && progress.skipped),
         } });
       }),
       this.backend.listen('install-warning', (warning) => {
@@ -241,8 +245,12 @@ export class Installer {
         void this.checkUpdate(true);
         if (app.check_self_update) void this.checkSelfUpdate();
       }
+      if (!app.auto_update_running) {
+        requestAnimationFrame(() => { void this.backend.invoke('show_window').catch(() => {}); });
+      }
     } catch (error) {
       this.fail(error, 'welcome', () => this.start(), 'STARTUP_FAILED');
+      requestAnimationFrame(() => { void this.backend.invoke('show_window').catch(() => {}); });
     } finally {
       this.starting = false;
     }
@@ -495,6 +503,7 @@ export class Installer {
       elevation: null,
       confirmClose: false,
       forceShutdown,
+      skippedUser: false,
       skippedProvision: false,
       warnings: [],
     });
@@ -672,6 +681,14 @@ export class Installer {
 
   readLog() {
     return this.backend.invoke('get_last_log');
+  }
+
+  async openInstalled() {
+    try {
+      await this.backend.invoke('launch_app');
+    } catch (error) {
+      this.reportError(error);
+    }
   }
 
   async launch() {

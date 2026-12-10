@@ -19,8 +19,9 @@ use crate::env_check::{check_env as run_env_check, EnvItem};
 use crate::errors::AppError;
 use crate::i18n::{current_lang, pick, resolve_lang, set_active_lang, window_title, Lang};
 use crate::install::{
-    chatgpt_running, emit_stage, emit_stage_ex, enable_sideloading, ensure_license,
-    install_for_user, installed_app_version, provision_all_users, uninstall_package, LICENSE_FILE,
+    chatgpt_running, emit_stage, emit_stage_ex, enable_sideloading, ensure_appx_services_ready,
+    ensure_license, install_for_user, installed_app_version, provision_all_users,
+    provision_all_users_strict, uninstall_package, LICENSE_FILE,
 };
 use crate::sys::is_admin;
 use crate::verify::{verify_package as run_verify_package, VerifyInfo};
@@ -51,6 +52,32 @@ pub(crate) fn data_dir_override(app: &AppHandle) -> Option<PathBuf> {
     let ctx = app.try_state::<AppCtx>()?;
     let guard = ctx.data_dir_override.lock().ok()?;
     guard.clone()
+}
+
+pub(crate) fn normalize_win_path_str(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let no_prefix = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed);
+    no_prefix.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
+pub(crate) fn paths_differ_win(a: &str, b: &str) -> bool {
+    let na = normalize_win_path_str(a);
+    let nb = normalize_win_path_str(b);
+    !na.is_empty() && !nb.is_empty() && na != nb
+}
+
+/// 当前是否处于「标准用户借用另一个管理员账号通过 UAC 提权」会话。
+pub(crate) fn is_cross_account_elevation(app: &AppHandle) -> bool {
+    if !is_admin() {
+        return false;
+    }
+    let Some(orig) = data_dir_override(app) else {
+        return false;
+    };
+    let Some(cur) = std::env::var_os("LOCALAPPDATA") else {
+        return false;
+    };
+    paths_differ_win(&orig.to_string_lossy(), &cur.to_string_lossy())
 }
 
 pub(crate) fn local_msix_override(app: &AppHandle) -> Option<PathBuf> {
@@ -354,6 +381,7 @@ pub struct AppInfo {
     pub version: &'static str,
     pub arch: &'static str,
     pub admin: bool,
+    pub cross_account_admin: bool,
     pub auto_update_running: bool,
     pub check_self_update: bool,
     pub keep_msix: bool,
@@ -371,12 +399,21 @@ pub fn app_info(app: AppHandle) -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         arch: crate::sys::native_arch(),
         admin: is_admin(),
+        cross_account_admin: is_cross_account_elevation(&app),
         auto_update_running: crate::autoupdate::is_running(),
         check_self_update: crate::settings::load_check_self_update(&app),
         keep_msix: crate::settings::load_keep_msix(&app),
         language,
         effective_lang: effective.as_str(),
         local_msix: local_msix_override(&app).map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
+/// 前端完成首帧渲染后主动通知后端显示主窗口（消除深色模式下 WebView2 启动白闪）。
+#[tauri::command]
+pub fn show_window(app: AppHandle) {
+    if !crate::autoupdate::is_running() {
+        crate::autoupdate::reveal_initial(&app);
     }
 }
 
@@ -695,14 +732,135 @@ fn resolve_provision_license(
     ensure_license(app, &dir)
 }
 
+struct StageDirGuard(PathBuf);
+
+impl Drop for StageDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// 跨账号管理员提权安装：
+/// 将原用户目录中的 `.msix` 与离线授权文件安全暂存至 `%ProgramData%` 下的独立临时目录并二次验签，
+/// 随后直接执行整机预置（`Add-AppxProvisionedPackage`），避免把应用错装到管理员个人账号名下或遭遇跨目录权限隔离。
+fn install_cross_account_provisioned(
+    app: &AppHandle,
+    msix: &Path,
+    is_external_local: bool,
+    force_shutdown: bool,
+) -> Result<VerifyInfo, AppError> {
+    if force_shutdown {
+        let _ = crate::ps::run(
+            "Get-Process -Name 'ChatGPT','codex' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue",
+        );
+    }
+
+    let (_, _, gpo_allow, unlock_allow) = crate::env_check::inspect_appx_state();
+    if gpo_allow == Some(0) || unlock_allow == Some(0) {
+        if let Err(e) = enable_sideloading() {
+            push_log(app, &format!("[install] cross-account unlock note: {e}"));
+        }
+    }
+
+    let prog_data = std::env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    let stage_dir = prog_data
+        .join("com.github.chatgpt-installer")
+        .join(format!("stage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    std::fs::create_dir_all(&stage_dir).map_err(|e| {
+        AppError::new(
+            "STAGE_FAILED",
+            pick(
+                "无法创建公共安装暂存目录",
+                "Unable to create ProgramData staging folder",
+            ),
+            e.to_string(),
+        )
+    })?;
+    let _stage_guard = StageDirGuard(stage_dir.clone());
+
+    let staged_msix = stage_dir.join("ChatGPT.msix");
+    std::fs::copy(msix, &staged_msix).map_err(|e| {
+        AppError::new(
+            "STAGE_FAILED",
+            pick(
+                "无法将安装包复制到暂存目录",
+                "Unable to copy package to staging folder",
+            ),
+            e.to_string(),
+        )
+    })?;
+
+    // 对暂存副本再次执行完整四重验签，消除跨目录复制的 TOCTOU 风险
+    let staged_info = run_verify_package(&staged_msix)?;
+
+    let src_license = resolve_provision_license(app, msix, is_external_local)?;
+    let staged_license = stage_dir.join(LICENSE_FILE);
+    std::fs::copy(&src_license, &staged_license).map_err(|e| {
+        AppError::new(
+            "STAGE_FAILED",
+            pick(
+                "无法准备离线授权文件",
+                "Unable to stage offline license file",
+            ),
+            e.to_string(),
+        )
+    })?;
+
+    emit_stage_ex(
+        app,
+        1,
+        pick(
+            "跨账号提权：跳过管理员个人账户注册",
+            "Cross-account elevation: skipped admin profile registration",
+        ),
+        true,
+    );
+    emit_stage(
+        app,
+        2,
+        pick(
+            "正在为整机所有用户预置安装…",
+            "Provisioning package for all users on this PC…",
+        ),
+    );
+
+    let mut prov = provision_all_users_strict(&staged_msix, &staged_license);
+    if matches!(&prov, Err(e) if e.code == "0x80073CFD") && enable_sideloading().is_ok() {
+        push_log(
+            app,
+            "[install] enabled sideloading after 0x80073CFD, retrying provisioning",
+        );
+        prov = provision_all_users_strict(&staged_msix, &staged_license);
+    }
+    prov?;
+    Ok(staged_info)
+}
+
 /// 安装主流程（后台线程执行）：
 /// 1. 未确认关闭且检测到 ChatGPT 运行时，立即返回 `CHATGPT_RUNNING` 由前端应用内弹窗确认；
 /// 2. 强制安全校验（签名/发布者/包身份/架构），任何实际安装入口都必须通过；
-/// 3. 已提权：当前用户注册 + 整机预置；
-/// 4. 未提权：先尝试免提权为当前用户安装，失败且疑似权限问题时才要求提权。
+/// 3. 已提权：自动恢复被禁用的部署服务；跨账号提权走整机安全暂存预置，同账号提权走当前用户注册 + 整机预置；
+/// 4. 未提权：先尝试免提权为当前用户安装，失败且疑似权限或服务禁用问题时才要求提权。
 pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), AppError> {
     let (msix, is_external_local) = active_msix_target(app)?;
+    let cross_account = is_cross_account_elevation(app);
     if !msix.exists() {
+        if cross_account {
+            return Err(AppError::new(
+                "CROSS_ACCOUNT_PATH_UNREACHABLE",
+                pick(
+                    "提权后的管理员会话无法访问安装包路径",
+                    "Elevated administrator session cannot access package path",
+                ),
+                pick(
+                    "安装包可能位于原账号专属的映射网络盘或受限目录。请将 .msix 文件复制到本机公共目录（如 C:\\Users\\Public\\Downloads）后重试。",
+                    "The package may reside on a per-user mapped network drive. Copy the .msix file to a shared local folder (e.g. C:\\Users\\Public\\Downloads) and retry.",
+                ),
+            ));
+        }
         return Err(AppError::new(
             "NO_PACKAGE",
             pick("找不到安装包", "Package file not found"),
@@ -720,14 +878,34 @@ pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), 
     push_log(
         app,
         &format!(
-            "[install] verified {} {} ({} bytes, external_local={})",
-            info.identity, info.version, info.size, is_external_local
+            "[install] verified {} {} ({} bytes, external_local={}, cross_account={})",
+            info.identity, info.version, info.size, is_external_local, cross_account
         ),
     );
 
-    let registered = register_package(app, &msix, force_shutdown);
     if is_admin() {
-        registered?;
+        let restored = ensure_appx_services_ready();
+        if !restored.is_empty() {
+            push_log(
+                app,
+                &format!(
+                    "[install] restored disabled services: {}",
+                    restored.join(", ")
+                ),
+            );
+        }
+
+        if cross_account {
+            let staged_info =
+                install_cross_account_provisioned(app, &msix, is_external_local, force_shutdown)?;
+            emit_stage(app, 3, pick("安装完成", "Installation complete"));
+            push_log(app, "[install] success (cross-account provisioned)");
+            record_install(app, &msix, is_external_local, &staged_info.version);
+            cleanup_package_files(app, &msix, is_external_local);
+            return Ok(());
+        }
+
+        register_package(app, &msix, force_shutdown)?;
         emit_stage(
             app,
             2,
@@ -758,6 +936,7 @@ pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), 
         return Ok(());
     }
 
+    let registered = register_package(app, &msix, force_shutdown);
     match registered {
         Ok(()) => {
             emit_stage_ex(
@@ -775,7 +954,11 @@ pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), 
             cleanup_package_files(app, &msix, is_external_local);
             Ok(())
         }
-        Err(e) if e.is_elevation_error() => {
+        Err(e)
+            if e.is_elevation_error()
+                || (matches!(e.code.as_str(), "0x80073CF9" | "0x80070422")
+                    && crate::env_check::has_disabled_appx_service()) =>
+        {
             push_log(
                 app,
                 &format!("[install] per-user install needs elevation: {}", e),
@@ -1176,6 +1359,19 @@ pub async fn open_repo_url(app: AppHandle, target: String) -> Result<(), AppErro
 
 #[tauri::command]
 pub fn launch_app(app: AppHandle) -> Result<(), AppError> {
+    if is_cross_account_elevation(&app) {
+        return Err(AppError::new(
+            "CROSS_ACCOUNT_LAUNCH",
+            pick(
+                "当前窗口运行在借用的管理员账号下",
+                "Running under a different administrator account",
+            ),
+            pick(
+                "请先关闭安装助手，再从当前桌面的 Windows 开始菜单打开 ChatGPT。",
+                "Close this installer first, then open ChatGPT from your Windows Start Menu.",
+            ),
+        ));
+    }
     #[cfg(windows)]
     {
         std::process::Command::new("explorer.exe")
@@ -1205,17 +1401,167 @@ pub fn launch_app(app: AppHandle) -> Result<(), AppError> {
     }
 }
 
-/// 诊断日志：优先读落盘文件（含提权前后多个会话），读不到时用内存日志。
-#[tauri::command]
-pub fn get_last_log(app: AppHandle) -> Result<String, AppError> {
-    if let Some(text) = log_path(&app).and_then(|p| read_tail(&p, 200_000)) {
-        if !text.trim().is_empty() {
-            return Ok(text);
+fn replace_ascii_ci(input: &str, needle: &str, replacement: &str) -> String {
+    if needle.is_empty() || input.len() < needle.len() {
+        return input.to_string();
+    }
+    let n_bytes = needle.as_bytes();
+    let h_bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut last = 0usize;
+    let mut i = 0usize;
+    while i + n_bytes.len() <= h_bytes.len() {
+        if input.is_char_boundary(i)
+            && input.is_char_boundary(i + n_bytes.len())
+            && h_bytes[i..i + n_bytes.len()].eq_ignore_ascii_case(n_bytes)
+        {
+            out.push_str(&input[last..i]);
+            out.push_str(replacement);
+            i += n_bytes.len();
+            last = i;
+        } else {
+            i += 1;
         }
     }
-    let state: State<LogState> = app.state();
-    let mem = state.mem.lock().map(|l| l.clone()).unwrap_or_default();
-    Ok(mem)
+    out.push_str(&input[last..]);
+    out
+}
+
+fn redact_users_dir_segments(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut last = 0usize;
+    let mut prev_alnum = false;
+
+    for (i, ch) in input.char_indices() {
+        if i < last {
+            prev_alnum = ch.is_ascii_alphanumeric();
+            continue;
+        }
+        let is_drive = ch.is_ascii_alphabetic() && !prev_alnum;
+        prev_alnum = ch.is_ascii_alphanumeric();
+        if !is_drive || i + 9 > bytes.len() {
+            continue;
+        }
+        let sep_prefix = &bytes[i + 1..i + 9];
+        let matched = sep_prefix.eq_ignore_ascii_case(b":\\users\\")
+            || sep_prefix.eq_ignore_ascii_case(b":/users/");
+        if !matched || !input.is_char_boundary(i + 9) {
+            continue;
+        }
+        let seg_start = i + 9;
+        let rest = &input[seg_start..];
+        let line_bound = rest.find(['"', '\'', '\r', '\n', '\t']).unwrap_or(rest.len());
+        let token = &rest[..line_bound];
+        let seg_len = if let Some(slash_pos) = token.find(['\\', '/']) {
+            slash_pos
+        } else {
+            token
+                .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | ',' | ';'))
+                .unwrap_or(token.len())
+        };
+        if seg_len == 0 {
+            continue;
+        }
+        let seg = &token[..seg_len];
+        let keep = matches!(
+            seg.to_ascii_lowercase().as_str(),
+            "public" | "default" | "default user" | "all users" | "<redacted>"
+        );
+        if !keep {
+            out.push_str(&input[last..seg_start]);
+            out.push_str("<REDACTED>");
+            last = seg_start + seg_len;
+        }
+    }
+    out.push_str(&input[last..]);
+    out
+}
+
+/// 对导出的诊断日志做本地路径隐私脱敏，隐藏真实 Windows 用户名。
+pub(crate) fn redact_log_pii(raw: &str, known_roots: &[(String, &'static str)]) -> String {
+    let mut sorted: Vec<(String, &'static str)> = known_roots
+        .iter()
+        .filter_map(|(path, tag)| {
+            let trimmed = path.trim().trim_end_matches(['\\', '/']).to_string();
+            (trimmed.len() >= 4).then_some((trimmed, *tag))
+        })
+        .collect();
+    // 长路径优先替换（例如先替换 `%LOCALAPPDATA%` 再替换 `%USERPROFILE%`）
+    sorted.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+
+    let mut text = raw.to_string();
+    for (root, placeholder) in &sorted {
+        let backslash = root.replace('/', "\\");
+        let slash = root.replace('\\', "/");
+        text = replace_ascii_ci(&text, &backslash, placeholder);
+        if slash != backslash {
+            text = replace_ascii_ci(&text, &slash, placeholder);
+        }
+    }
+    redact_users_dir_segments(&text)
+}
+
+fn collect_redaction_roots(app: &AppHandle) -> Vec<(String, &'static str)> {
+    let mut roots = Vec::new();
+    if let Some(orig) = data_dir_override(app) {
+        let s = orig.to_string_lossy().into_owned();
+        if let Some(profile) = orig.parent().and_then(|p| p.parent()) {
+            roots.push((profile.to_string_lossy().into_owned(), "%ORIG_USERPROFILE%"));
+        }
+        roots.push((s, "%ORIG_LOCALAPPDATA%"));
+    }
+    for (var, tag) in [
+        ("LOCALAPPDATA", "%LOCALAPPDATA%"),
+        ("APPDATA", "%APPDATA%"),
+        ("USERPROFILE", "%USERPROFILE%"),
+    ] {
+        if let Ok(val) = std::env::var(var) {
+            if !val.trim().is_empty() {
+                roots.push((val, tag));
+            }
+        }
+    }
+    roots
+}
+
+fn diagnostic_header(app: &AppHandle) -> String {
+    let (appx, clip, gpo, unlock) = crate::env_check::inspect_appx_state();
+    format!(
+        "===== Diagnostic Summary (PII Redacted) =====\n\
+         Installer : v{} (arch={}, admin={}, cross_account={}, lang={})\n\
+         OS        : {}\n\
+         AppX      : AppXSvc={:?}, ClipSVC={:?}, GPO={:?}, Unlock={:?}\n\
+         =============================================\n",
+        env!("CARGO_PKG_VERSION"),
+        crate::sys::native_arch(),
+        is_admin(),
+        is_cross_account_elevation(app),
+        current_lang().as_str(),
+        crate::env_check::os_summary_line(),
+        appx,
+        clip,
+        gpo,
+        unlock,
+    )
+}
+
+/// 诊断日志：优先读落盘文件（含提权前后多个会话），读不到时用内存日志；输出前自动脱敏并附上环境摘要。
+#[tauri::command]
+pub fn get_last_log(app: AppHandle) -> Result<String, AppError> {
+    let raw = log_path(&app)
+        .and_then(|p| read_tail(&p, 200_000))
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| {
+            let state: State<LogState> = app.state();
+            state.mem.lock().map(|l| l.clone()).unwrap_or_default()
+        });
+    if raw.trim().is_empty() {
+        return Ok(String::new());
+    }
+    let roots = collect_redaction_roots(&app);
+    let sanitized = redact_log_pii(&raw, &roots);
+    Ok(format!("{}{}", diagnostic_header(&app), sanitized))
 }
 
 /// 退出程序：安装成功页的「关闭」按钮 / 自动关闭倒计时。
@@ -1227,7 +1573,7 @@ pub fn exit_app(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_release_tag, parse_site_latest_json};
+    use super::{parse_release_tag, parse_site_latest_json, paths_differ_win, redact_log_pii};
 
     #[test]
     fn parse_github_release_location() {
@@ -1271,5 +1617,41 @@ mod tests {
             parse_site_latest_json(r#"{"version":"1.6.0-beta.1"}"#),
             None
         );
+    }
+
+    #[test]
+    fn compares_windows_appdata_paths_for_cross_account_uac() {
+        assert!(!paths_differ_win(
+            r"C:\Users\Alice\AppData\Local\",
+            r"c:/users/alice/appdata/local"
+        ));
+        assert!(paths_differ_win(
+            r"C:\Users\Alice\AppData\Local",
+            r"C:\Users\AdminBob\AppData\Local"
+        ));
+    }
+
+    #[test]
+    fn redacts_pii_usernames_while_preserving_public_paths() {
+        let roots = vec![
+            (
+                r"C:\Users\Alice\AppData\Local".to_string(),
+                "%LOCALAPPDATA%",
+            ),
+            (r"C:\Users\Alice".to_string(), "%USERPROFILE%"),
+        ];
+        let log = "[  1.2s] [settings] pkg_dir -> c:\\users\\alice\\appdata\\local\\com.github.chatgpt-installer\n\
+                   [  2.4s] [local] selected msix: C:\\Users\\Alice\\Downloads\\ChatGPT-x64.msix\n\
+                   [  3.1s] [other] admin path C:\\Users\\张三\\Desktop\\test.msix and D:/Users/John Doe/pkg.msix\n\
+                   [  4.0s] [shared] C:\\Users\\Public\\Downloads\\ChatGPT-x64.msix";
+        let out = redact_log_pii(log, &roots);
+        assert!(!out.to_lowercase().contains("alice"));
+        assert!(!out.contains("张三"));
+        assert!(!out.contains("John Doe"));
+        assert!(out.contains("%LOCALAPPDATA%\\com.github.chatgpt-installer"));
+        assert!(out.contains("%USERPROFILE%\\Downloads\\ChatGPT-x64.msix"));
+        assert!(out.contains(r"C:\Users\<REDACTED>\Desktop\test.msix"));
+        assert!(out.contains("D:/Users/<REDACTED>/pkg.msix"));
+        assert!(out.contains(r"C:\Users\Public\Downloads\ChatGPT-x64.msix"));
     }
 }

@@ -52,10 +52,10 @@
 - **物理 CPU 原生架构识别**：通过 Win32 `IsWow64Process2` 识别机器真实的物理架构。哪怕在 Surface / 骁龙 X Elite 等 **ARM64 设备**上以 x64 模拟模式运行本安装器，也会自动匹配并下载原生 `ARM64` 版本的 ChatGPT。
 - **最小权限原则 + 跨账号 UAC 无缝接力**：
   - 默认以普通用户权限安装，不弹 UAC；
-  - 仅在系统禁用旁加载（`0x80073CFD`）或策略受限时，才请求一次管理员提权，自动开启系统旁加载策略并完成整机预置（`Add-AppxProvisionedPackage`）；
-  - **支持企业/标准用户跨账号提权**：当普通用户借用另一个管理员账号通过 UAC 提权时，自动透传原用户的包路径与 `%LOCALAPPDATA%`，避免在管理员账户下重复下载 1 GB 安装包。
+  - 仅在系统禁用旁加载（`0x80073CFD`）、关键部署服务（`AppXSvc` / `ClipSVC`）被禁用或首次注册策略受限时，才请求一次管理员提权，自动恢复服务并完成整机预置（`Add-AppxProvisionedPackage`）；
+  - **企业/标准用户跨账号提权保护**：当标准用户借用另一个管理员账号通过 UAC 提权时，自动将原用户的安装包暂存至 `%ProgramData%` 二次验签后执行整机预置，既无需重复下载 700 MB 安装包，也不会把应用错装到管理员个人账户名下。
 - **一键干净卸载**：打开右上角「设置 → 卸载 ChatGPT」，可自由选择「仅卸载程序（保留登录态与聊天记录）」或「彻底卸载并清理 `%LOCALAPPDATA%` 下的应用数据」。
-- **轻量 Windows 11 Fluent 2 双语体验**：采用 Fluent UI React v9 构建，便携单文件版约 5.9 MB（安装向导版约 2.1 MB），原生支持**简体中文 / English 双语界面**（默认跟随系统语言，支持顶部栏与设置内实时切换），自适应系统浅色 / 深色主题；版本查询、管理员检测、CPU 架构和磁盘空间读取均走原生 Win32 / 注册表毫秒级完成，自身新版检查优先走官网国内高速接口并自动回退 GitHub。
+- **轻量 Windows 11 Fluent 2 双语体验**：采用 Fluent UI React v9 构建，便携单文件版约 6.0 MB（安装向导版约 2.2 MB），原生支持**简体中文 / English 双语界面**（默认跟随系统语言，支持顶部栏与设置内实时切换），自适应系统浅色 / 深色主题（首帧无白屏闪烁）；版本查询、管理员检测、CPU 架构、部署服务和磁盘空间读取均走原生 Win32 / 注册表毫秒级完成，诊断日志导出前自动脱敏隐藏本地用户名。
 
 ### 5. 可选的定时自动更新（默认关闭）
 打开「设置」，在「ChatGPT 自动更新」中选择模式：
@@ -73,9 +73,9 @@
    - **winget**（[查看包状态与审核进度](https://winget.zktww.cn/p/zktww.ChatGPTInstaller)）：`winget install zktww.ChatGPTInstaller`
    - **便携版（推荐）**：[官网高速直连下载](https://installer.zktww.cn/dl/chatgpt-installer.exe) 或前往 [GitHub Releases](../../releases) 下载 `chatgpt-installer.exe`，双击即用，无需安装
    - **安装版**：[官网高速直连下载](https://installer.zktww.cn/dl/chatgpt-installer-setup.exe) 或前往 [GitHub Releases](../../releases) 下载 `chatgpt-installer_x.x.x_x64-setup.exe`（会创建开始菜单快捷方式）
-   - **PowerShell 一行启动**（用命令行下载的文件不带浏览器的下载标记，不会触发 SmartScreen 提示，国内亦可直接拉取）：
+   - **PowerShell 一行校验启动**（下载后自动核验官方发布 `SHA256SUMS.txt`，且命令行下载不带浏览器标记，零 SmartScreen 蓝框打扰）：
      ```powershell
-     curl.exe -L https://installer.zktww.cn/dl/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"
+     $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL https://installer.zktww.cn/dl/chatgpt-installer.exe -o $f; if($LASTEXITCODE -eq 0 -and ((curl.exe -fsSL https://installer.zktww.cn/dl/SHA256SUMS.txt) -split '\s+') -contains (Get-FileHash $f).Hash){Start-Process $f}else{throw "SHA-256 verification failed"}
      ```
 2. 双击运行，按向导完成环境检测、下载、安全校验和安装。后续可在首页检查更新，或通过「设置」管理下载目录、自动更新和卸载。
 

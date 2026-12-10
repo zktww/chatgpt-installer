@@ -123,6 +123,46 @@ pub fn enable_sideloading() -> Result<(), AppError> {
     ))
 }
 
+/// 管理员权限下自动恢复被优化工具禁用的关键部署服务（`AppXSvc` / `ClipSVC` -> 手动按需启动）。
+/// 返回本次实际恢复的服务名列表，供诊断日志记录。
+#[cfg(windows)]
+pub fn ensure_appx_services_ready() -> Vec<&'static str> {
+    use std::os::windows::process::CommandExt;
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE};
+
+    let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
+    let mut restored = Vec::new();
+    for svc in ["AppXSvc", "ClipSVC"] {
+        let key_path = format!("SYSTEM\\CurrentControlSet\\Services\\{svc}");
+        let is_disabled = hklm
+            .open_subkey_with_flags(&key_path, KEY_READ)
+            .ok()
+            .and_then(|k| k.get_value::<u32, _>("Start").ok())
+            == Some(4);
+        if !is_disabled {
+            continue;
+        }
+        let sc_ok = std::process::Command::new("sc.exe")
+            .args(["config", svc, "start=", "demand"])
+            .creation_flags(ps::NO_WINDOW)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !sc_ok {
+            if let Ok(k) = hklm.open_subkey_with_flags(&key_path, KEY_READ | KEY_WRITE) {
+                let _ = k.set_value("Start", &3u32);
+            }
+        }
+        restored.push(svc);
+    }
+    restored
+}
+
+#[cfg(not(windows))]
+pub fn ensure_appx_services_ready() -> Vec<&'static str> {
+    Vec::new()
+}
+
 /// 为当前用户注册应用包（一般不需要管理员权限）。
 /// 返回的错误已经过 from_deploy_output 映射，可直接展示。
 #[cfg(windows)]
@@ -146,8 +186,24 @@ pub fn install_for_user(msix: &Path, force_shutdown: bool) -> Result<(), AppErro
     Ok(())
 }
 
-/// 整机预置（需要管理员权限）。失败只返回警告文本，不中断主流程——
-/// 当前用户注册已成功的话，应用已经可用。
+/// 严格整机预置（用于跨账号管理员提权安装：必须成功为整机所有用户预置包，否则返回结构化错误）。
+#[cfg(windows)]
+pub fn provision_all_users_strict(msix: &Path, license: &Path) -> Result<(), AppError> {
+    let script = format!(
+        "Add-AppxProvisionedPackage -Online -PackagePath {} -LicensePath {}",
+        ps::quote_literal(&msix.to_string_lossy()),
+        ps::quote_literal(&license.to_string_lossy())
+    );
+    let out = ps::run(&script)?;
+    if !out.status.success() {
+        let text = String::from_utf8_lossy(&out.stderr).to_string()
+            + &String::from_utf8_lossy(&out.stdout);
+        return Err(AppError::from_deploy_output(&text));
+    }
+    Ok(())
+}
+
+/// 整机预置（同账号管理员模式：当前用户注册已成功时，预置失败只返回警告文本，不中断主流程）。
 #[cfg(windows)]
 pub fn provision_all_users(msix: &Path, license: &Path) -> Vec<String> {
     let lang = current_lang();
@@ -183,6 +239,18 @@ pub fn install_for_user(_msix: &Path, _force_shutdown: bool) -> Result<(), AppEr
         pick(
             "安装仅支持 Windows",
             "Installation is only supported on Windows",
+        ),
+        "",
+    ))
+}
+
+#[cfg(not(windows))]
+pub fn provision_all_users_strict(_msix: &Path, _license: &Path) -> Result<(), AppError> {
+    Err(AppError::new(
+        "UNSUPPORTED_OS",
+        pick(
+            "预置仅支持 Windows",
+            "Provisioning is only supported on Windows",
         ),
         "",
     ))

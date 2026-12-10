@@ -52,10 +52,10 @@ Whether downloaded online or selected offline via **"Local `.msix`…"** / **dra
 - **Physical CPU Architecture Detection**: Calls Win32 `IsWow64Process2` to detect the true hardware architecture — even when running under x64 emulation on **Surface / Snapdragon X Elite ARM64** devices, it automatically fetches the native `ChatGPT-arm64.msix`.
 - **Least-Privilege & Cross-Account UAC Handover**:
   - Attempts standard-user registration first without UAC;
-  - Requests one-time elevation when Windows requires admin rights (`0x80073D28` for packaged sandbox service registration or `0x80073CFD` to automatically unlock `AllowAllTrustedApps` sideloading policy);
-  - **Enterprise standard-user friendly**: When elevating via a separate administrator account, automatically forwards the original user's package path, local `.msix` path, and `%LOCALAPPDATA%` so the 700 MB package is never re-downloaded.
+  - Requests one-time elevation when Windows requires admin rights (`0x80073D28` for packaged sandbox service registration, `0x80073CFD` to unlock `AllowAllTrustedApps`, or to automatically restore disabled `AppXSvc` / `ClipSVC` services);
+  - **Cross-account elevation safety**: When a standard user elevates with a separate administrator account, stages the package in `%ProgramData%` with secondary signature verification and provisions machine-wide without polluting the administrator's personal profile or re-downloading 700 MB.
 - **Clean Uninstaller**: Remove only the app package (keeping login session & chats) or wipe `%LOCALAPPDATA%` data completely in one click.
-- **Native Windows 11 Fluent 2 Bilingual UI**: Built with Rust, Tauri v2, and Fluent UI React v9 (~6.0 MB portable single `.exe`, ~2.1 MB NSIS setup). Auto-adapts to **English / Simplified Chinese** and system light/dark themes.
+- **Native Windows 11 Fluent 2 Bilingual UI**: Built with Rust, Tauri v2, and Fluent UI React v9 (~6.0 MB portable single `.exe`, ~2.2 MB NSIS setup). Auto-adapts to **English / Simplified Chinese** and system light/dark themes without startup white flash, with automatic PII username redaction in diagnostic logs.
 
 ### 5. Optional Scheduled Auto-Update (Off by Default)
 Configure under **Settings → ChatGPT Auto-Update**:
@@ -74,9 +74,9 @@ Configure under **Settings → ChatGPT Auto-Update**:
      ```
    - **Portable `.exe` (Recommended)**: Download `chatgpt-installer.exe` from [GitHub Releases](../../releases) or the [Official Website](https://installer.zktww.cn/en/) and run directly — zero installation required.
    - **NSIS Setup Wizard**: Download `chatgpt-installer_x.x.x_x64-setup.exe` from [GitHub Releases](../../releases) (creates Start Menu shortcuts).
-   - **One-Line PowerShell Launch** (avoids browser Mark-of-the-Web flags so Windows SmartScreen does not interrupt first launch):
+   - **One-Line PowerShell Verified Launch** (verifies SHA-256 against `SHA256SUMS.txt` before execution and avoids browser Mark-of-the-Web flags):
      ```powershell
-     curl.exe -L https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o "$env:TEMP\chatgpt-installer.exe"; Start-Process "$env:TEMP\chatgpt-installer.exe"
+     $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o $f; if($LASTEXITCODE -eq 0 -and ((curl.exe -fsSL https://github.com/zktww/chatgpt-installer/releases/latest/download/SHA256SUMS.txt) -split '\s+') -contains (Get-FileHash $f).Hash){Start-Process $f}else{throw "SHA-256 verification failed"}
      ```
 2. Launch the app to run the guided check, download, verification, and installation wizard — or drag a local `.msix` file onto the window for offline verification and installation.
 

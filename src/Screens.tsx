@@ -5,7 +5,7 @@ import {
   ArrowCircleUp24Regular, ArrowClockwise20Regular, ArrowDownload24Regular, ArrowSync24Regular, Box24Regular, CheckmarkCircle20Regular,
   CheckmarkCircle24Regular, ClipboardTaskListLtr24Regular, CloudArrowDown24Regular, Desktop20Regular,
   DesktopArrowDown24Regular, ErrorCircle24Regular, FolderOpen20Regular, Info16Regular, Info24Regular, LockClosed24Regular,
-  ShieldCheckmark24Regular, Warning20Regular, Warning24Regular,
+  Open20Regular, ShieldCheckmark24Regular, Warning20Regular, Warning24Regular,
 } from '@fluentui/react-icons';
 import type { ReactNode } from 'react';
 import officialIcon from './assets/chatgpt-official.png';
@@ -85,8 +85,14 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
             </p>
           </div>
         </div>
-        <Button appearance="secondary" icon={<ArrowClockwise20Regular />} disabled={!!checking}
-          onClick={() => void installer.checkUpdate()}>{msg.checkUpdateBtn}</Button>
+        <div className="version-actions">
+          {checked?.installed && !app?.cross_account_admin && (
+            <Button appearance="subtle" icon={<Open20Regular />} aria-label={msg.openAppAria}
+              disabled={!!checking} onClick={() => void installer.openInstalled()}>{msg.openAppBtn}</Button>
+          )}
+          <Button appearance="secondary" icon={<ArrowClockwise20Regular />} disabled={!!checking}
+            onClick={() => void installer.checkUpdate()}>{msg.checkUpdateBtn}</Button>
+        </div>
       </div>
     </section>
   );
@@ -175,7 +181,7 @@ function EnvironmentScreen({ screen, locale }: {
         <MessageBar intent="error"><MessageBarBody>{screen.error.message} {screen.error.hint}</MessageBarBody></MessageBar>
       ) : screen.checks ? <CheckList items={screen.checks} locale={locale} /> : (
         <Skeleton className="surface check-list" aria-label={msg.skeletonAria}>
-          {['os', 'arch', 'disk', 'net', 'admin'].map((key) => (
+          {['os', 'arch', 'disk', 'appx', 'net', 'admin'].map((key) => (
             <div className="check-row" key={key}>
               <SkeletonItem shape="square" size={36} />
               <div className="check-copy skeleton-copy"><SkeletonItem size={16} /><SkeletonItem size={12} /></div>
@@ -268,7 +274,7 @@ function InstallScreen({ screen, locale }: {
   screen: Extract<InstallerState['screen'], { step: 'install' }>;
   locale: Locale;
 }) {
-  const { progress, elevation, confirmClose, skippedProvision } = screen;
+  const { progress, elevation, confirmClose, skippedUser, skippedProvision } = screen;
   const msg = t(locale).install;
   const stages = msg.stages;
   const waitingUser = !!elevation || confirmClose;
@@ -292,7 +298,7 @@ function InstallScreen({ screen, locale }: {
         <ol className="install-stages">
           {stages.map((label, index) => {
             const stage = index + 1;
-            const skipped = stage === 2 && skippedProvision;
+            const skipped = (stage === 1 && skippedUser) || (stage === 2 && skippedProvision);
             const done = stage < progress.stage || progress.stage === stages.length;
             return (
               <li key={label} data-state={skipped ? 'skipped' : done ? 'done' : stage === progress.stage ? 'active' : 'pending'}>
@@ -307,13 +313,18 @@ function InstallScreen({ screen, locale }: {
   );
 }
 
-function ResultScreen({ version, warnings, removed, removeData, locale }: {
-  version?: string | null; warnings: string[]; removed?: boolean; removeData?: boolean; locale: Locale;
+function ResultScreen({ version, warnings, removed, removeData, crossAccount, locale }: {
+  version?: string | null;
+  warnings: string[];
+  removed?: boolean;
+  removeData?: boolean;
+  crossAccount?: boolean;
+  locale: Locale;
 }) {
   const msg = t(locale).result;
   const description = removed
     ? removeData && !warnings.length ? msg.removedWithData : msg.removedOnly
-    : msg.readyDesc;
+    : crossAccount ? msg.crossAccountDesc : msg.readyDesc;
   return (
     <>
       <Heading icon={<CheckmarkCircle24Regular />} title={removed ? msg.uninstallDone : msg.installDone}
@@ -343,7 +354,15 @@ export function ScreenContent({ state, installer, editDirectory }: {
     case 'download': return <DownloadScreen state={state} editDirectory={editDirectory} />;
     case 'verify': return <VerifyScreen state={state} installer={installer} checking={screen.checking} />;
     case 'install': return <InstallScreen screen={screen} locale={locale} />;
-    case 'complete': return <ResultScreen version={screen.version} warnings={screen.warnings} locale={locale} />;
+    case 'complete':
+      return (
+        <ResultScreen
+          version={screen.version}
+          warnings={screen.warnings}
+          crossAccount={!!state.app?.cross_account_admin}
+          locale={locale}
+        />
+      );
     case 'uninstalled': return <ResultScreen removed removeData={screen.removeData} warnings={screen.warnings} locale={locale} />;
     case 'uninstall':
       return (

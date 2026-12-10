@@ -1,0 +1,64 @@
+# Security Policy / 安全策略
+
+**English** · [简体中文](#安全策略简体中文)
+
+## Supported Versions
+
+Only the latest minor release series receives security updates and bug fixes. Because `chatgpt-installer` is a standalone portable utility, upgrading simply means replacing the `.exe` binary (or running `winget upgrade zktww.ChatGPTInstaller`).
+
+| Version | Supported |
+| :--- | :--- |
+| `1.6.x` (latest) | Yes |
+| `< 1.6.0` | No — please upgrade to the latest release |
+
+## Security Architecture & Trust Boundaries
+
+`chatgpt-installer` is an independent open-source Windows utility. Its threat model is designed around **verifiable cryptographic trust** rather than trusting third-party servers:
+
+1. **Zero Backend & Zero Telemetry**: The client contains no analytics SDKs, crash uploaders, or third-party package relays. All ChatGPT MSIX packages are fetched directly over HTTPS (system SChannel TLS) from OpenAI's official distribution origin (`https://persistent.oaistatic.com/codex-app-prod/`).
+2. **Mandatory 4-Step Local Package Verification**: Every downloaded or user-supplied `.msix` file is verified locally on the user's machine before deployment (and re-verified after staging when running cross-account UAC elevation):
+   - Windows Authenticode signature status must equal `Valid`;
+   - Signer certificate subject must contain exact RDN `CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B` (OpenAI's official Microsoft Store publisher ID);
+   - Signer certificate issuer must belong to `O=Microsoft Corporation` (Microsoft Marketplace Code Signing CA);
+   - Internal `AppxManifest.xml` `<Identity>` must match `Name="OpenAI.Codex"`, publisher ID, and the host's native CPU architecture (`x64` or `arm64`).
+3. **Strict External URL & Path Allowlisting**: Frontend IPC commands cannot open arbitrary URLs; `open_repo_url` only accepts a fixed allowlist of compile-time HTTPS constants.
+4. **CI Build Provenance & Checksums**: Official Windows binaries are built solely on GitHub-hosted runners in isolated read-only jobs (`.github/workflows/build-windows.yml`), published with `SHA256SUMS.txt` and OIDC build provenance attestations (`gh attestation verify <file>.exe --repo zktww/chatgpt-installer`).
+5. **PII-Redacted Diagnostics**: Exporting diagnostic logs automatically redacts local Windows user profile paths (`%USERPROFILE%`, `%LOCALAPPDATA%`, `C:\Users\<REDACTED>\`).
+
+## Reporting a Vulnerability
+
+Please **do not** open a public GitHub Issue for undisclosed security vulnerabilities.
+
+Instead, report vulnerabilities privately through **GitHub Private Vulnerability Reporting**:
+- Submit an advisory: https://github.com/zktww/chatgpt-installer/security/advisories/new
+
+Please include affected version(s), Windows build/architecture, reproduction steps, and potential impact. We aim to acknowledge reports within **72 hours** and coordinate a fix and disclosure timeline with you.
+
+---
+
+## 安全策略（简体中文）
+
+### 受支持的版本
+
+仅当前最新的正式版本分支接收安全更新。由于本工具提供免安装单文件版，直接下载最新 `.exe` 替换旧文件即可完成升级。
+
+| 版本范围 | 安全支持 |
+| :--- | :--- |
+| `1.6.x`（当前最新） | 支持 |
+| `< 1.6.0` | 不再维护，请升级至最新版 |
+
+### 安全架构与信任边界
+
+1. **纯客户端、零遥测**：客户端不包含任何统计埋点、日志上传或第三方安装包中转服务器，仅通过系统原生 TLS 直连 OpenAI 官方分发源（`https://persistent.oaistatic.com/codex-app-prod/`）拉取原版 MSIX。
+2. **强制四重本地密码学验签**：无论是在线下载还是拖入本地 `.msix` 文件，安装前均在本机强制核验 Authenticode 数字签名有效性、OpenAI 官方发布者精确 RDN（`CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B`）、微软根证书链（`O=Microsoft Corporation`）以及包内 `AppxManifest.xml` 身份与架构；跨账号 UAC 提权暂存至 `%ProgramData%` 后还会对暂存副本做二次验签以消除 TOCTOU 风险。
+3. **GitHub Actions 构建溯源与校验和**：所有官方发布二进制均在只读隔离的 GitHub Actions 环境中编译，附带 `SHA256SUMS.txt` 校验和文件与 GitHub OIDC 构建溯源证明（可通过 `gh attestation verify <文件名>.exe --repo zktww/chatgpt-installer` 离线核验）。
+4. **诊断日志自动隐私脱敏**：「复制诊断日志」在导出前会自动将路径中的本地 Windows 用户名脱敏为 `%LOCALAPPDATA%` / `%USERPROFILE%` / `<REDACTED>`。
+
+### 报告安全漏洞
+
+请**不要**在公开的 GitHub Issues 中披露尚未修复的安全漏洞。
+
+请通过 **GitHub 私密漏洞报告（Private Vulnerability Reporting）** 提交：
+- 提交地址：https://github.com/zktww/chatgpt-installer/security/advisories/new
+
+请在报告中附上受影响版本、Windows 系统构建号、复现步骤与潜在影响范围。我们通常会在 **72 小时内**响应并协调修复与披露节奏。

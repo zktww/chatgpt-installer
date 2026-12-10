@@ -79,4 +79,13 @@ for (const docName of ['README.md', 'README_EN.md']) {
   }
 }
 
-console.log(`Synced version v${nextVer} across package.json, lockfiles, tauri.conf.json, Cargo.toml, and website/`);
+const secPath = path.join(root, 'SECURITY.md');
+if (fs.existsSync(secPath)) {
+  const [maj, min] = nextVer.split('.');
+  let sec = fs.readFileSync(secPath, 'utf8');
+  sec = sec.replace(/\| `[0-9]+\.[0-9]+\.x`/g, `| \`${maj}.${min}.x\``);
+  sec = sec.replace(/\| `< [0-9]+\.[0-9]+\.0`/g, `| \`< ${maj}.${min}.0\``);
+  fs.writeFileSync(secPath, sec);
+}
+
+console.log(`Synced version v${nextVer} across package.json, lockfiles, tauri.conf.json, Cargo.toml, docs, and website/`);

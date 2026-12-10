@@ -1,0 +1,58 @@
+name: Bug Report / 问题反馈
+description: Report an installation error, verification issue, or UI bug / 反馈安装报错、验签异常或界面问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前可先查阅 README 中的常见错误码速查表。
+        *Tip: Clicking "Copy Diagnostic Log / 复制诊断日志" in the installer automatically redacts your Windows username.*
+
+  - type: input
+    id: installer_version
+    attributes:
+      label: Installer Version / 安装助手版本
+      placeholder: "e.g. v1.6.0"
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows Version & Build / 系统版本与构建号
+      description: Press `Win + R` and run `winver` (e.g. Windows 11 24H2 Build 26100, or Windows 10 LTSC 2021 Build 19044)
+      placeholder: "e.g. Windows 11 24H2 (Build 26100)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: arch
+    attributes:
+      label: CPU Architecture / CPU 架构
+      options:
+        - x64 (Intel / AMD)
+        - ARM64 (Snapdragon / Surface)
+    validations:
+      required: true
+
+  - type: input
+    id: error_code
+    attributes:
+      label: Error Code (if shown) / 报错代码（如有）
+      placeholder: "e.g. 0x80073CFD, 0x80073CF9, NETWORK_ERROR"
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened? / 问题描述与复现步骤
+      placeholder: Describe at which step the problem occurred... / 请描述在哪一步出现了什么现象...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostic Log / 诊断日志（已自动脱敏）
+      description: Paste output from the "Copy Diagnostic Log / 复制诊断日志" button if available.
+      render: text

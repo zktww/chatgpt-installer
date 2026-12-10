@@ -30,7 +30,12 @@ pub fn check_env(app: &AppHandle) -> Vec<EnvItem> {
     let lang = current_lang();
     std::thread::scope(|s| {
         let net = s.spawn(move || check_network(lang));
-        let local = vec![check_os(lang), check_arch(lang), check_disk(app, lang)];
+        let local = vec![
+            check_os(lang),
+            check_arch(lang),
+            check_disk(app, lang),
+            check_appx(lang),
+        ];
         let net = net.join().unwrap_or_else(|_| {
             let detail = tr(
                 lang,
@@ -456,6 +461,192 @@ fn check_admin(lang: Lang) -> EnvItem {
     }
 }
 
+/// Windows 系统服务启动类型状态（读取 `HKLM\SYSTEM\CurrentControlSet\Services\<Name>\Start`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SvcStart {
+    /// `Start` 为 0..=3（自动或手动按需启动）
+    Enabled(u32),
+    /// `Start` 为 4（被系统优化工具或策略禁用）
+    Disabled,
+    /// 注册表中不存在该服务（极端精简版镜像移除了组件）
+    Missing,
+    /// 权限受限或非 Windows 环境无法读取
+    Unknown,
+}
+
+#[cfg(windows)]
+fn read_service_start(name: &str) -> SvcStart {
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+    let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
+    let path = format!("SYSTEM\\CurrentControlSet\\Services\\{name}");
+    match hklm.open_subkey_with_flags(&path, KEY_READ) {
+        Ok(key) => match key.get_value::<u32, _>("Start") {
+            Ok(4) => SvcStart::Disabled,
+            Ok(v) => SvcStart::Enabled(v),
+            Err(_) => SvcStart::Unknown,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => SvcStart::Missing,
+        Err(_) => SvcStart::Unknown,
+    }
+}
+
+/// 读取 MSIX 部署关键服务（`AppXSvc`、`ClipSVC`）与旁加载策略注册表项（只读，毫秒级）。
+pub fn inspect_appx_state() -> (SvcStart, SvcStart, Option<u32>, Option<u32>) {
+    #[cfg(windows)]
+    {
+        use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
+        let hklm = winreg::RegKey::predef(HKEY_LOCAL_MACHINE);
+        let gpo_allow = hklm
+            .open_subkey_with_flags("SOFTWARE\\Policies\\Microsoft\\Windows\\Appx", KEY_READ)
+            .ok()
+            .and_then(|k| k.get_value::<u32, _>("AllowAllTrustedApps").ok());
+        let unlock_allow = hklm
+            .open_subkey_with_flags(
+                "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock",
+                KEY_READ,
+            )
+            .ok()
+            .and_then(|k| k.get_value::<u32, _>("AllowAllTrustedApps").ok());
+        (
+            read_service_start("AppXSvc"),
+            read_service_start("ClipSVC"),
+            gpo_allow,
+            unlock_allow,
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        (SvcStart::Unknown, SvcStart::Unknown, None, None)
+    }
+}
+
+/// 是否检测到 `AppXSvc` 或 `ClipSVC` 被显式设为禁用（供安装失败时判断是否值得请求提权自动修复）。
+pub fn has_disabled_appx_service() -> bool {
+    let (appx, clip, _, _) = inspect_appx_state();
+    appx == SvcStart::Disabled || clip == SvcStart::Disabled
+}
+
+/// 供诊断日志头部输出的脱敏系统版本摘要（不含主机名与用户名）。
+pub fn os_summary_line() -> String {
+    #[cfg(windows)]
+    {
+        let key = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+            .open_subkey("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+        let build: u32 = key
+            .as_ref()
+            .ok()
+            .and_then(|k| k.get_value::<String, _>("CurrentBuildNumber").ok())
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
+        if build == 0 {
+            return "Windows (unknown build)".to_string();
+        }
+        let name = if build >= 22000 {
+            "Windows 11"
+        } else {
+            "Windows 10"
+        };
+        let display = key
+            .as_ref()
+            .ok()
+            .and_then(|k| k.get_value::<String, _>("DisplayVersion").ok())
+            .map(|v| format!(" {}", v.trim()))
+            .unwrap_or_default();
+        format!("{name}{display} (Build {build})")
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::consts::OS.to_string()
+    }
+}
+
+pub(crate) fn evaluate_appx_readiness(
+    appx_svc: SvcStart,
+    clip_svc: SvcStart,
+    gpo_allow: Option<u32>,
+    unlock_allow: Option<u32>,
+    lang: Lang,
+) -> (&'static str, String) {
+    let mut missing = Vec::new();
+    if appx_svc == SvcStart::Missing {
+        missing.push("AppXSvc");
+    }
+    if clip_svc == SvcStart::Missing {
+        missing.push("ClipSVC");
+    }
+    if !missing.is_empty() {
+        let joined = missing.join(" / ");
+        let msg = match lang {
+            Lang::Zh => format!("系统缺少部署服务组件（{joined}），精简镜像可能已移除 MSIX 支持"),
+            Lang::En => {
+                format!("Required Windows deployment service ({joined}) is missing on this OS")
+            }
+        };
+        return ("fail", msg);
+    }
+
+    let mut disabled = Vec::new();
+    if appx_svc == SvcStart::Disabled {
+        disabled.push("AppXSvc");
+    }
+    if clip_svc == SvcStart::Disabled {
+        disabled.push("ClipSVC");
+    }
+    let sideload_off = gpo_allow == Some(0) || (gpo_allow.is_none() && unlock_allow == Some(0));
+
+    match (!disabled.is_empty(), sideload_off, lang) {
+        (true, true, Lang::Zh) => (
+            "warn",
+            format!(
+                "服务 {} 已禁用且旁加载关闭，安装时将请求提权自动修复",
+                disabled.join(" / ")
+            ),
+        ),
+        (true, true, Lang::En) => (
+            "warn",
+            format!(
+                "Service {} and sideloading are disabled; installer will request elevation to fix",
+                disabled.join(" / ")
+            ),
+        ),
+        (true, false, Lang::Zh) => (
+            "warn",
+            format!(
+                "系统服务 {} 已被禁用，安装时将请求管理员权限自动恢复",
+                disabled.join(" / ")
+            ),
+        ),
+        (true, false, Lang::En) => (
+            "warn",
+            format!(
+                "Service {} is disabled; installer will request elevation during install to restore",
+                disabled.join(" / ")
+            ),
+        ),
+        (false, true, Lang::Zh) => (
+            "warn",
+            "应用旁加载策略当前关闭，安装时将按需请求提权自动开启".to_string(),
+        ),
+        (false, true, Lang::En) => (
+            "warn",
+            "App sideloading is disabled; installer will request elevation during install"
+                .to_string(),
+        ),
+        (false, false, Lang::Zh) => ("ok", "AppXSvc、ClipSVC 与应用旁加载策略正常".to_string()),
+        (false, false, Lang::En) => (
+            "ok",
+            "AppXSvc, ClipSVC, and sideloading policy ready".to_string(),
+        ),
+    }
+}
+
+fn check_appx(lang: Lang) -> EnvItem {
+    let title = tr(lang, "部署服务", "Deployment Services");
+    let (appx, clip, gpo, unlock) = inspect_appx_state();
+    let (status, detail) = evaluate_appx_readiness(appx, clip, gpo, unlock, lang);
+    item("appx", title, detail, status)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -502,5 +693,48 @@ mod tests {
         );
         assert_eq!(st_en, "fail");
         assert!(msg_en.contains("Drive C:"));
+    }
+
+    #[test]
+    fn evaluates_appx_service_and_sideload_states() {
+        assert_eq!(
+            evaluate_appx_readiness(
+                SvcStart::Enabled(3),
+                SvcStart::Enabled(3),
+                None,
+                Some(1),
+                Lang::Zh
+            )
+            .0,
+            "ok"
+        );
+        let (st_missing, msg_missing) = evaluate_appx_readiness(
+            SvcStart::Missing,
+            SvcStart::Enabled(3),
+            None,
+            None,
+            Lang::En,
+        );
+        assert_eq!(st_missing, "fail");
+        assert!(msg_missing.contains("AppXSvc"));
+
+        let (st_dis, msg_dis) = evaluate_appx_readiness(
+            SvcStart::Enabled(3),
+            SvcStart::Disabled,
+            None,
+            None,
+            Lang::Zh,
+        );
+        assert_eq!(st_dis, "warn");
+        assert!(msg_dis.contains("ClipSVC"));
+
+        let (st_pol, _) = evaluate_appx_readiness(
+            SvcStart::Enabled(3),
+            SvcStart::Enabled(3),
+            Some(0),
+            Some(1),
+            Lang::En,
+        );
+        assert_eq!(st_pol, "warn");
     }
 }

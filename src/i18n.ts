@@ -88,6 +88,8 @@ const zh = {
     localPrefix: '本机',
     latestPrefix: '最新',
     readyToInstallDesc: '可直接下载安装 Windows 版 ChatGPT，或拖入本地 .msix 离线包。',
+    openAppBtn: '打开',
+    openAppAria: '启动已安装的 ChatGPT',
     checkUpdateBtn: '检查更新',
     feat1Title: '官方直连',
     feat1Desc: 'OpenAI 官方分发源',
@@ -113,7 +115,7 @@ const zh = {
 
   env: {
     title: '环境检测',
-    desc: '确认系统版本、CPU 架构、可用空间和网络连接。',
+    desc: '确认系统版本、CPU 架构、可用空间、部署服务和网络连接。',
     skeletonAria: '正在检测系统环境',
   },
 
@@ -174,6 +176,7 @@ const zh = {
     removedWithData: '已移除 ChatGPT 和本地数据。',
     removedOnly: '已从本机移除 ChatGPT。',
     readyDesc: 'ChatGPT 已就绪。你可以从这里或 Windows 开始菜单打开它。',
+    crossAccountDesc: '已通过管理员账号为整机所有用户完成预置安装。请关闭本窗口后，从当前桌面的 Windows 开始菜单打开 ChatGPT（若未立即显示，注销并重新登录当前账号即可）。',
     versionLabel: (v: string) => `版本 v${v}`,
     desktopEdition: 'Windows 桌面版',
     installedBadge: '已安装',
@@ -347,6 +350,8 @@ const en: Messages = {
     localPrefix: 'Installed',
     latestPrefix: 'Latest',
     readyToInstallDesc: 'Ready to download from OpenAI CDN, or drop a local .msix package.',
+    openAppBtn: 'Open',
+    openAppAria: 'Launch installed ChatGPT',
     checkUpdateBtn: 'Check Now',
     feat1Title: 'Direct CDN',
     feat1Desc: 'Official OpenAI source',
@@ -372,7 +377,7 @@ const en: Messages = {
 
   env: {
     title: 'Environment Check',
-    desc: 'Verifies Windows build, CPU architecture, disk space, and OpenAI CDN connectivity.',
+    desc: 'Verifies Windows build, CPU architecture, disk space, deployment services, and CDN connectivity.',
     skeletonAria: 'Checking system environment',
   },
 
@@ -433,6 +438,7 @@ const en: Messages = {
     removedWithData: 'ChatGPT and local user data have been removed.',
     removedOnly: 'ChatGPT has been removed from this PC.',
     readyDesc: 'ChatGPT is ready. Launch it below or from the Windows Start Menu.',
+    crossAccountDesc: 'Provisioned machine-wide via administrator elevation. Close this window and open ChatGPT from your Windows Start Menu (sign out and back in if it does not appear immediately).',
     versionLabel: (v: string) => `Version v${v}`,
     desktopEdition: 'Windows Desktop',
     installedBadge: 'Installed',

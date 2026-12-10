@@ -197,12 +197,16 @@ function Footer({ state, installer, copyLog }: {
       }
       break;
     case 'complete':
-      status = <CloseCountdown installer={installer} locale={locale} />;
-      actions = <>
-        <Button onClick={() => void installer.exit()}>{msg.close}</Button>
-        <Button appearance="primary" icon={<Open20Regular />} iconPosition="after"
-          onClick={() => void installer.launch()}>{msg.launchChatGPT}</Button>
-      </>;
+      if (app?.cross_account_admin) {
+        actions = <Button appearance="primary" onClick={() => void installer.exit()}>{msg.close}</Button>;
+      } else {
+        status = <CloseCountdown installer={installer} locale={locale} />;
+        actions = <>
+          <Button onClick={() => void installer.exit()}>{msg.close}</Button>
+          <Button appearance="primary" icon={<Open20Regular />} iconPosition="after"
+            onClick={() => void installer.launch()}>{msg.launchChatGPT}</Button>
+        </>;
+      }
       break;
     case 'uninstalled':
       actions = <Button appearance="primary" onClick={() => installer.home()}>{msg.backHome}</Button>;

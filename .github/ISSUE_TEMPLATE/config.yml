@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Official Website & FAQ / 官方网站与常见问题排障
+    url: https://installer.zktww.cn/#faq
+    about: Check common MSIX error codes (0x80073CFD, 0x80073D02, SmartScreen) and usage guides / 查看高频报错解决方案与使用说明
+  - name: Security Vulnerability Report / 私密报告安全漏洞
+    url: https://github.com/zktww/chatgpt-installer/security/advisories/new
+    about: Report security issues privately via GitHub Security Advisories / 请勿公开提交未修复的安全漏洞

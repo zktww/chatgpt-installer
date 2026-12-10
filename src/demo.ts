@@ -33,6 +33,7 @@ export function createDemoBackend(): InstallerBackend {
       version: import.meta.env.PACKAGE_VERSION,
       arch: 'x86_64',
       admin: false,
+      cross_account_admin: false,
       auto_update_running: false,
       check_self_update: selfUpdateEnabled,
       keep_msix: keepMsix,
@@ -40,6 +41,7 @@ export function createDemoBackend(): InstallerBackend {
       effective_lang: effectiveLang,
       local_msix: localMsix,
     }),
+    show_window: () => {},
     set_language: ({ language }) => {
       languagePref = language;
       effectiveLang = resolveLocale(language);
@@ -68,6 +70,7 @@ export function createDemoBackend(): InstallerBackend {
           { id: 'os', title: 'Operating System', detail: 'Windows 11 24H2 (Build 26100), supported', status: 'ok' },
           { id: 'arch', title: 'CPU Architecture', detail: 'x64, matched package ChatGPT-x64.msix', status: 'ok' },
           { id: 'disk', title: 'Disk Space', detail: 'Drive C: 128.4 GB free (requires ≥ 4 GB)', status: 'ok' },
+          { id: 'appx', title: 'Deployment Services', detail: 'AppXSvc, ClipSVC, and sideloading policy ready', status: 'ok' },
           { id: 'net', title: 'Network', detail: 'Official OpenAI CDN reachable (~86 ms)', status: 'ok' },
           { id: 'admin', title: 'Administrator Privileges', detail: 'Standard user mode; elevation will be requested once during install if needed', status: 'warn' },
         ];
@@ -76,6 +79,7 @@ export function createDemoBackend(): InstallerBackend {
         { id: 'os', title: '操作系统', detail: 'Windows 11 24H2（Build 26100），满足要求', status: 'ok' },
         { id: 'arch', title: 'CPU 架构', detail: 'x64，已自动匹配安装包 ChatGPT-x64.msix', status: 'ok' },
         { id: 'disk', title: '磁盘空间', detail: 'C: 盘 可用 128.4 GB（需要 ≥ 4 GB）', status: 'ok' },
+        { id: 'appx', title: '部署服务', detail: 'AppXSvc、ClipSVC 与应用旁加载策略正常', status: 'ok' },
         { id: 'net', title: '网络连通', detail: '官方 CDN 可达，延迟约 86ms', status: 'ok' },
         { id: 'admin', title: '管理员权限', detail: '当前为普通权限：通常可直接为当前用户安装，必要时会请求一次提权', status: 'warn' },
       ];

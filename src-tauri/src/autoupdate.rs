@@ -39,6 +39,21 @@ pub fn is_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
 }
 
+pub fn is_ui_shown() -> bool {
+    UI_SHOWN.load(Ordering::SeqCst)
+}
+
+/// 正常启动时在前端完成首帧绘制后显示主窗口（避免深色模式下 WebView2 初始化白闪）。
+/// 幂等：若已显示过则不做任何事。
+pub fn reveal_initial(app: &AppHandle) {
+    if UI_SHOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AutoUpdateInfo {
     /// "off" | "notify" | "auto"

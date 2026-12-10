@@ -607,8 +607,14 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
   overflow-wrap: anywhere;
 }
 
-.version-card button, .setting-row button {
+.version-card button, .setting-row button, .version-actions {
   flex: 0 0 auto;
+}
+
+.version-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .version-card strong {

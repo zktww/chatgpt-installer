@@ -8,6 +8,10 @@
     {
       "source": "/dl/chatgpt-installer-setup.exe",
       "destination": "/api/download?kind=setup"
+    },
+    {
+      "source": "/dl/SHA256SUMS.txt",
+      "destination": "/api/download?kind=checksums"
     }
   ],
   "headers": [
