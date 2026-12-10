@@ -79,9 +79,10 @@ fn main() {
     {
         if resume_action.is_none() && cli_mode != Some(cli::CliMode::Check) {
             builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-                if argv.iter().any(|a| {
-                    matches!(a.as_str(), autoupdate::ARG | "--silent" | "-s" | "--check")
-                }) {
+                if argv
+                    .iter()
+                    .any(|a| matches!(a.as_str(), autoupdate::ARG | "--silent" | "-s" | "--check"))
+                {
                     return;
                 }
                 autoupdate::show_main(app);
