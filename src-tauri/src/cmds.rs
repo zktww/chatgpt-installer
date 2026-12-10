@@ -57,7 +57,10 @@ pub(crate) fn data_dir_override(app: &AppHandle) -> Option<PathBuf> {
 pub(crate) fn normalize_win_path_str(raw: &str) -> String {
     let trimmed = raw.trim();
     let no_prefix = trimmed.strip_prefix(r"\\?\").unwrap_or(trimmed);
-    no_prefix.replace('/', "\\").trim_end_matches('\\').to_lowercase()
+    no_prefix
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
 }
 
 pub(crate) fn paths_differ_win(a: &str, b: &str) -> bool {
@@ -1451,7 +1454,9 @@ fn redact_users_dir_segments(input: &str) -> String {
         }
         let seg_start = i + 9;
         let rest = &input[seg_start..];
-        let line_bound = rest.find(['"', '\'', '\r', '\n', '\t']).unwrap_or(rest.len());
+        let line_bound = rest
+            .find(['"', '\'', '\r', '\n', '\t'])
+            .unwrap_or(rest.len());
         let token = &rest[..line_bound];
         let seg_len = if let Some(slash_pos) = token.find(['\\', '/']) {
             slash_pos
