@@ -1493,7 +1493,7 @@ pub(crate) fn redact_log_pii(raw: &str, known_roots: &[(String, &'static str)]) 
         })
         .collect();
     // 长路径优先替换（例如先替换 `%LOCALAPPDATA%` 再替换 `%USERPROFILE%`）
-    sorted.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    sorted.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 
     let mut text = raw.to_string();
     for (root, placeholder) in &sorted {
