@@ -32,7 +32,7 @@ winreg = "0.56"
 # 单实例：防止双开同时写同一个下载分片
 tauri-plugin-single-instance = "2"
 # 原生 Win32 API：管理员检测 / 原生架构 / 磁盘空间，替代 PowerShell 冷启动（每次 0.5~2s）
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
