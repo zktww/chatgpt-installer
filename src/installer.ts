@@ -83,6 +83,14 @@ function syncDocumentLocale(locale: Locale) {
   }
 }
 
+function scheduleReveal(cb: () => void) {
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(cb);
+  } else {
+    setTimeout(cb, 0);
+  }
+}
+
 export class Installer {
   private state: InstallerState = {
     screen: { step: 'welcome' },
@@ -109,9 +117,11 @@ export class Installer {
   private updateRequest = 0;
   private selfUpdateRequest = 0;
   private downloadRequest = 0;
+  private readonly backend: InstallerBackend;
   private samples: { time: number; bytes: number }[] = [];
 
-  constructor(private readonly backend: InstallerBackend) {
+  constructor(backend: InstallerBackend) {
+    this.backend = backend;
     syncDocumentLocale(this.state.locale);
   }
 
@@ -246,11 +256,11 @@ export class Installer {
         if (app.check_self_update) void this.checkSelfUpdate();
       }
       if (!app.auto_update_running) {
-        requestAnimationFrame(() => { void this.backend.invoke('show_window').catch(() => {}); });
+        scheduleReveal(() => { void this.backend.invoke('show_window').catch(() => {}); });
       }
     } catch (error) {
       this.fail(error, 'welcome', () => this.start(), 'STARTUP_FAILED');
-      requestAnimationFrame(() => { void this.backend.invoke('show_window').catch(() => {}); });
+      scheduleReveal(() => { void this.backend.invoke('show_window').catch(() => {}); });
     } finally {
       this.starting = false;
     }

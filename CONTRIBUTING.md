@@ -36,7 +36,8 @@ npm run tauri dev
 Every pull request runs `.github/workflows/build-windows.yml` on `windows-latest`. Before opening a PR, make sure all checks pass:
 
 ```powershell
-# 1. TypeScript strict check + Vite production bundle
+# 1. Frontend unit tests, TypeScript strict check, and Vite production bundle
+npm test
 npm run build
 
 # 2. Rust formatting, lints (-D warnings), and unit tests

@@ -85,6 +85,17 @@ Configure under **Settings → ChatGPT Auto-Update**:
 > - **Option 1**: Click **More info → Run anyway**;
 > - **Option 2**: Right-click `chatgpt-installer.exe` → **Properties** → check **Unblock** at the bottom → **OK**, or use the PowerShell command above.
 
+### Headless CLI Mode (Scripts & Enterprise Deployment)
+
+```powershell
+# Check installed vs latest official CDN version (exit codes: 0=up-to-date, 10=update available/not installed, 1=error)
+(Start-Process -Wait -PassThru .\chatgpt-installer.exe -ArgumentList "--check").ExitCode
+
+# Headless parallel download, 4-step signature check, and silent install/update (exit codes: 0=ok, 2=action/UAC needed, 1=error)
+# Optional flags: --force-close, --local-msix="D:\ChatGPT-x64.msix", --pkg-dir="D:\Cache"
+(Start-Process -Wait -PassThru .\chatgpt-installer.exe -ArgumentList "--install","--silent").ExitCode
+```
+
 ---
 
 ## Building from Source
@@ -106,7 +117,7 @@ Build outputs:
 - `src-tauri/target/release/bundle/nsis/*.exe` — NSIS setup installer
 
 > - Run `npm run dev` and open `http://127.0.0.1:1420` (or `?lang=en`) to preview the UI in a browser using the mock backend.
-> - Run `npm run build` for TypeScript type-checking and frontend bundle build; run `cargo test --locked --manifest-path src-tauri/Cargo.toml` for Rust unit and HTTP Range integration tests.
+> - Run `npm test` for frontend state-machine & bilingual dictionary tests, `npm run build` for TypeScript type-checking and frontend bundle build, and `cargo test --locked --manifest-path src-tauri/Cargo.toml` for Rust unit and HTTP Range integration tests.
 > - Diagnostic logs are stored at `%LOCALAPPDATA%\com.github.chatgpt-installer\installer.log`.
 
 ---

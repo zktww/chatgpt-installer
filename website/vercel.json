@@ -12,6 +12,10 @@
     {
       "source": "/dl/SHA256SUMS.txt",
       "destination": "/api/download?kind=checksums"
+    },
+    {
+      "source": "/favicon.ico",
+      "destination": "/assets/favicon.ico"
     }
   ],
   "headers": [
@@ -20,7 +24,9 @@
       "headers": [
         { "key": "X-Content-Type-Options", "value": "nosniff" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
+        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" }
       ]
     },
     {
@@ -33,6 +39,12 @@
       "source": "/(llms|sitemap)\\.txt",
       "headers": [
         { "key": "Content-Type", "value": "text/plain; charset=utf-8" }
+      ]
+    },
+    {
+      "source": "/sitemap\\.xml",
+      "headers": [
+        { "key": "Content-Type", "value": "application/xml; charset=utf-8" }
       ]
     }
   ]

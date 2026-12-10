@@ -43,6 +43,11 @@ pub fn is_ui_shown() -> bool {
     UI_SHOWN.load(Ordering::SeqCst)
 }
 
+/// 无头命令行模式下屏蔽前端首帧自动显示窗口。
+pub fn suppress_initial_reveal() {
+    UI_SHOWN.store(true, Ordering::SeqCst);
+}
+
 /// 正常启动时在前端完成首帧绘制后显示主窗口（避免深色模式下 WebView2 初始化白闪）。
 /// 幂等：若已显示过则不做任何事。
 pub fn reveal_initial(app: &AppHandle) {
@@ -363,11 +368,61 @@ pub fn run(app: &AppHandle) {
     }
 
     match install_flow(app, false) {
-        Ok(()) => finish_silently(app, "updated successfully"),
+        Ok(()) => {
+            notify_updated_toast(app, check.latest_version.as_deref());
+            finish_silently(app, "updated successfully")
+        }
         Err(e) => {
             push_log(app, &format!("[auto] install failed: {e} {}", e.hint));
             finish_with_window(app);
         }
+    }
+}
+
+fn build_toast_xml(title: &str, body: &str) -> String {
+    format!(
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual><audio silent=\"true\"/></toast>",
+        xml_escape(title),
+        xml_escape(body),
+    )
+}
+
+/// 后台静默更新成功后发送一条无声的 Windows 原生 Toast 通知（尽力而为，不阻塞退出）。
+fn notify_updated_toast(app: &AppHandle, latest_ver: Option<&str>) {
+    let title = pick("ChatGPT 已自动更新", "ChatGPT Updated Automatically");
+    let body = match (latest_ver, crate::i18n::current_lang()) {
+        (Some(v), crate::i18n::Lang::Zh) => format!("已在后台静默升级至官方最新版 v{v}。"),
+        (Some(v), crate::i18n::Lang::En) => {
+            format!("Silently updated to official release v{v} in the background.")
+        }
+        (None, crate::i18n::Lang::Zh) => "已在后台静默升级至官方最新版本。".to_string(),
+        (None, crate::i18n::Lang::En) => {
+            "Silently updated to the latest official release.".to_string()
+        }
+    };
+    let xml = build_toast_xml(title, &body);
+    #[cfg(windows)]
+    {
+        let script = format!(
+            "try {{ \
+               $null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]; \
+               $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]; \
+               $d = New-Object Windows.Data.Xml.Dom.XmlDocument; \
+               $d.LoadXml({}); \
+               $t = [Windows.UI.Notifications.ToastNotification]::new($d); \
+               try {{ [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{}').Show($t) }} \
+               catch {{ [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe').Show($t) }} \
+             }} catch {{}}",
+            crate::ps::quote_single(&xml),
+            crate::constants::APP_AUMID,
+        );
+        if let Err(e) = crate::ps::run(&script) {
+            push_log(app, &format!("[auto] toast skipped: {e}"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, xml);
     }
 }
 
@@ -382,5 +437,13 @@ mod tests {
         assert!(xml.contains("<Arguments>--auto-update</Arguments>"));
         assert!(xml.contains(r"<UserId>PC\me</UserId>"));
         assert!(xml.contains("<StartWhenAvailable>true</StartWhenAvailable>"));
+    }
+
+    #[test]
+    fn toast_xml_escapes_entities_and_stays_silent() {
+        let xml = build_toast_xml("ChatGPT <Updated>", "Version 26.1 & ready");
+        assert!(xml.contains("<text>ChatGPT &lt;Updated&gt;</text>"));
+        assert!(xml.contains("<text>Version 26.1 &amp; ready</text>"));
+        assert!(xml.contains("<audio silent=\"true\"/>"));
     }
 }

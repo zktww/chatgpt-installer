@@ -79,10 +79,23 @@
      ```
 2. 双击运行，按向导完成环境检测、下载、安全校验和安装。后续可在首页检查更新，或通过「设置」管理下载目录、自动更新和卸载。
 
-> **💡 关于首次运行 Windows SmartScreen 提示**：
+> **关于首次运行 Windows SmartScreen 提示**：
 > 由于本项目为免费个人开源项目，暂未购买昂贵的商业 EV 代码签名证书，首次双击时 Windows 可能会弹出蓝框提示“Windows 已保护你的电脑”。你可以任选以下一种方式运行：
 > - **方式一**：点击弹窗上的 **「更多信息」→「仍要运行」**；
 > - **方式二（零弹窗）**：右键下载好的 `chatgpt-installer.exe` → **「属性」** → 勾选底部的 **「解除锁定 (Unblock)」** → 确定，之后双击就不会再弹提示。
+
+### 命令行静默部署（脚本 / 企业运维）
+
+安装器同时支持无界面命令行模式（在 PowerShell 中建议配合 `Start-Process -Wait -PassThru` 获取退出码）：
+
+```powershell
+# 无界面检查本机与云端版本（退出码：0=已是最新，10=有新版或未安装，1=失败）
+(Start-Process -Wait -PassThru .\chatgpt-installer.exe -ArgumentList "--check").ExitCode
+
+# 无界面并发下载、四重验签并静默安装/升级（退出码：0=完成，2=运行中或需提权，1=失败）
+# 可追加 --force-close 自动关闭运行中的 ChatGPT，或 --local-msix="D:\ChatGPT-x64.msix"
+(Start-Process -Wait -PassThru .\chatgpt-installer.exe -ArgumentList "--install","--silent").ExitCode
+```
 
 ---
 
@@ -111,7 +124,7 @@ npm run tauri -- build -- --locked
 - `src-tauri/target/release/bundle/nsis/*.exe` — NSIS 安装向导版
 
 > - 运行 `npm run dev` 后，在浏览器打开 [本地演示](http://127.0.0.1:1420) 可使用模拟数据预览向导。
-> - 运行 `npm run build` 检查 TypeScript 并生成 `dist/`。Windows 原生检查使用 `cargo test --locked --manifest-path src-tauri/Cargo.toml`。
+> - 运行 `npm test` 执行前端状态机与双语字典单元测试；运行 `npm run build` 检查 TypeScript 并生成 `dist/`。Windows 原生检查使用 `cargo test --locked --manifest-path src-tauri/Cargo.toml`。
 > - 诊断日志保存在 `%LOCALAPPDATA%\com.github.chatgpt-installer\installer.log`（安装失败页点击「复制诊断日志」即可一键复制）。
 
 ---

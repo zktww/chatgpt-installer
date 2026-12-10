@@ -5,6 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod autoupdate;
+mod cli;
 mod cmds;
 mod constants;
 mod download;
@@ -30,13 +31,21 @@ fn main() {
     //   --pkg-dir=<原用户安装包目录>（标准用户用另一管理员账号提权时，进程用户会变化）
     //   --data-dir=<原用户 LOCALAPPDATA>（同上，设置与安装记录写回原用户位置）
     //   --local-msix=<用户选定的外部本地 .msix 路径>
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let cli_mode = cli::parse_mode(&raw_args);
+    if let Some(mode) = cli_mode {
+        if cli::handle_immediate_flag(mode) {
+            return;
+        }
+    }
+
     let mut resume_action: Option<String> = None;
     let mut pkg_dir: Option<PathBuf> = None;
     let mut data_dir: Option<PathBuf> = None;
     let mut local_msix: Option<PathBuf> = None;
     // 计划任务触发的后台检查（见 autoupdate.rs）：窗口保持隐藏
     let mut auto_update = false;
-    for arg in std::env::args().skip(1) {
+    for arg in &raw_args {
         if arg == autoupdate::ARG {
             auto_update = true;
         } else if let Some(v) = arg.strip_prefix("--resume=") {
@@ -57,18 +66,22 @@ fn main() {
     }
     if auto_update {
         autoupdate::mark_running();
+    } else if cli_mode.is_some() {
+        autoupdate::suppress_initial_reveal();
     }
 
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
 
     // 单实例：再次双击时聚焦已有窗口，避免两个进程同时写同一个下载分片。
-    // 提权重启出来的实例（带 --resume）不注册：它启动时旧进程可能还没退出。
+    // 提权重启（--resume）与无头只读检查（--check）不注册单实例锁。
     #[cfg(windows)]
     {
-        if resume_action.is_none() {
+        if resume_action.is_none() && cli_mode != Some(cli::CliMode::Check) {
             builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-                if argv.iter().any(|a| a == autoupdate::ARG) {
+                if argv.iter().any(|a| {
+                    matches!(a.as_str(), autoupdate::ARG | "--silent" | "-s" | "--check")
+                }) {
                     return;
                 }
                 autoupdate::show_main(app);
@@ -146,13 +159,16 @@ fn main() {
             push_log(
                 &handle,
                 &format!(
-                    "[app] start, resume={:?} auto={} lang={}",
+                    "[app] start, resume={:?} auto={} cli={:?} lang={}",
                     resume_action,
                     auto_update,
+                    cli_mode,
                     lang.as_str()
                 ),
             );
-            if auto_update {
+            if let Some(mode) = cli_mode {
+                std::thread::spawn(move || cli::run_headless(&handle, mode));
+            } else if auto_update {
                 std::thread::spawn(move || autoupdate::run(&handle));
             } else {
                 let fallback_handle = handle.clone();

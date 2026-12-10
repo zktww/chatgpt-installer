@@ -10,7 +10,7 @@ import {
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
-import appIcon from '../src-tauri/icons/icon.png';
+import appIcon from './assets/app-icon.png';
 import { t } from './i18n';
 import type { Locale } from './i18n';
 import { ScreenContent, stepIds } from './Screens';
@@ -235,7 +235,7 @@ function Footer({ state, installer, copyLog }: {
   return (
     <footer className="footer">
       <div className="footer-inner">
-        <div className="footer-status">{status}</div>
+        <div className="footer-status" aria-live="polite">{status}</div>
         <div className="footer-actions">{actions}</div>
       </div>
     </footer>
@@ -266,6 +266,33 @@ export function App({ installer }: { installer: Installer }) {
     if (scroll.current) scroll.current.scrollTop = 0;
     scroll.current?.querySelector<HTMLElement>('[data-screen-title]')?.focus({ preventScroll: true });
   }, [state.screen.step]);
+
+  useEffect(() => {
+    if (dialog.open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing) return;
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest(
+        'button, a, input, textarea, select, summary, [role="button"], [role="switch"], [role="radio"], [role="checkbox"]',
+      )) {
+        return;
+      }
+      const { screen, download, verified } = state;
+      if (screen.step === 'environment' && environmentPassed(screen)) {
+        event.preventDefault();
+        installer.enterDownload();
+      } else if (screen.step === 'download' && download.status === 'complete') {
+        event.preventDefault();
+        void installer.verify();
+      } else if (screen.step === 'verify' && !screen.checking && verified) {
+        event.preventDefault();
+        void installer.install();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [dialog.open, installer, state]);
 
   async function copyLog() {
     try {

@@ -31,9 +31,10 @@ jobs:
           node-version: '24'
           cache: npm
 
-      - name: Build and type-check frontend
+      - name: Build, type-check, and test frontend
         run: |
           npm ci
+          npm test
           npm run build
 
       - name: Install Rust stable
