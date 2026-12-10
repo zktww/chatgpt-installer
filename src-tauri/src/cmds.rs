@@ -784,6 +784,14 @@ fn install_cross_account_provisioned(
     })?;
     let _stage_guard = StageDirGuard(stage_dir.clone());
 
+    emit_stage(
+        app,
+        0,
+        pick(
+            "正在将安装包准备至公共暂存目录…",
+            "Staging package into shared provisioning folder…",
+        ),
+    );
     let staged_msix = stage_dir.join("ChatGPT.msix");
     std::fs::copy(msix, &staged_msix).map_err(|e| {
         AppError::new(
@@ -796,8 +804,20 @@ fn install_cross_account_provisioned(
         )
     })?;
 
-    // 对暂存副本再次执行完整四重验签，消除跨目录复制的 TOCTOU 风险
+    emit_stage(
+        app,
+        0,
+        pick("正在核验暂存安装包签名…", "Verifying staged package…"),
+    );
+    // 对暂存副本执行完整四重验签，消除跨目录复制的 TOCTOU 风险
     let staged_info = run_verify_package(&staged_msix)?;
+    push_log(
+        app,
+        &format!(
+            "[install] verified staged {} {} ({} bytes, external_local={})",
+            staged_info.identity, staged_info.version, staged_info.size, is_external_local
+        ),
+    );
 
     let src_license = resolve_provision_license(app, msix, is_external_local)?;
     let staged_license = stage_dir.join(LICENSE_FILE);
@@ -877,15 +897,6 @@ pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), 
         return Err(AppError::chatgpt_running());
     }
 
-    let info = run_verify_package(&msix)?;
-    push_log(
-        app,
-        &format!(
-            "[install] verified {} {} ({} bytes, external_local={}, cross_account={})",
-            info.identity, info.version, info.size, is_external_local, cross_account
-        ),
-    );
-
     if is_admin() {
         let restored = ensure_appx_services_ready();
         if !restored.is_empty() {
@@ -907,7 +918,18 @@ pub(crate) fn install_flow(app: &AppHandle, force_shutdown: bool) -> Result<(), 
             cleanup_package_files(app, &msix, is_external_local);
             return Ok(());
         }
+    }
 
+    let info = run_verify_package(&msix)?;
+    push_log(
+        app,
+        &format!(
+            "[install] verified {} {} ({} bytes, external_local={})",
+            info.identity, info.version, info.size, is_external_local
+        ),
+    );
+
+    if is_admin() {
         register_package(app, &msix, force_shutdown)?;
         emit_stage(
             app,
@@ -1080,16 +1102,32 @@ pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError>
     let lang = current_lang();
     let installed_version = installed_app_version();
     let Some(ver) = installed_version else {
-        let note = pick(
-            "本机尚未安装 ChatGPT",
-            "ChatGPT is not installed on this PC",
-        );
+        let latest_version = if crate::autoupdate::is_running() {
+            None
+        } else {
+            msix_url_for_arch(crate::sys::native_arch())
+                .and_then(head_cdn_info)
+                .and_then(|i| i.version)
+        };
+        let note = match (&latest_version, lang) {
+            (Some(v), Lang::Zh) => {
+                format!("官方最新可用版本 v{v} · 支持在线直装或拖入本地 .msix")
+            }
+            (Some(v), Lang::En) => {
+                format!("Latest official release v{v} · Install online or drop a local .msix")
+            }
+            (None, _) => pick(
+                "本机尚未安装 ChatGPT",
+                "ChatGPT is not installed on this PC",
+            )
+            .to_string(),
+        };
         return Ok(UpdateCheck {
             installed: false,
             installed_version: None,
-            latest_version: None,
+            latest_version,
             has_update: false,
-            note: note.into(),
+            note,
         });
     };
     let record = crate::settings::load_install_record(app);

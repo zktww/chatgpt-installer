@@ -77,9 +77,15 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
                 : update.status === 'failed' ? update.error.message
                 : checked?.has_update && checked.latest_version ? (
                   <>
-                    {msg.localPrefix} <span className="digits">v{checked.installed_version}</span>
+                    <span className="version-pair">{msg.localPrefix} <span className="digits">v{checked.installed_version}</span></span>
                     <span className="version-divider" aria-hidden="true" />
-                    {msg.latestPrefix} <strong className="digits">v{checked.latest_version}</strong>
+                    <span className="version-pair">{msg.latestPrefix} <strong className="digits">v{checked.latest_version}</strong></span>
+                  </>
+                ) : !checked?.installed && checked?.latest_version ? (
+                  <>
+                    <span className="version-pair">{msg.latestAvailablePrefix} <strong className="digits">v{checked.latest_version}</strong></span>
+                    <span className="version-divider" aria-hidden="true" />
+                    <span>{msg.notInstalledTail}</span>
                   </>
                 ) : checked?.installed ? checked.note : msg.readyToInstallDesc}
             </p>

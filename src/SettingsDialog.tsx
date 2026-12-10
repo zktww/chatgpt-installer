@@ -46,6 +46,15 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
   const titleRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
+    setPage(entry);
+    setError('');
+  }, [entry]);
+
+  useEffect(() => {
+    if (!path && state.directory) setPath(state.directory);
+  }, [path, state.directory]);
+
+  useEffect(() => {
     if (page !== 'settings') return;
     const frame = requestAnimationFrame(() => {
       titleRef.current?.focus({ preventScroll: true });
@@ -235,7 +244,8 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
             <div className="setting-row">
               <span className="item-icon" data-tone="danger"><Delete24Regular aria-hidden="true" /></span>
               <div><h3>{s.uninstallRowTitle}</h3><p>{s.uninstallRowDesc}</p></div>
-              <Button size="small" disabled={state.screen.step !== 'welcome'} onClick={() => navigate('uninstall')}>
+              <Button size="small" disabled={state.screen.step !== 'welcome' && state.screen.step !== 'error'}
+                onClick={() => navigate('uninstall')}>
                 {s.uninstallEntryBtn}
               </Button>
             </div>

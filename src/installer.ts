@@ -129,8 +129,8 @@ export class Installer {
     for (const subscriber of this.subscribers) subscriber();
   }
 
-  private show(screen: Screen) {
-    this.patch({ screen, notice: null });
+  private show(screen: Screen, preserveNotice = false) {
+    this.patch(preserveNotice ? { screen } : { screen, notice: null });
   }
 
   private fail(error: unknown, source: Step, retry: Retry, code?: string) {
@@ -318,19 +318,19 @@ export class Installer {
     }
   }
 
-  async checkEnvironment() {
+  async checkEnvironment(preserveNotice = false) {
     if (!this.state.ready || this.state.app?.auto_update_running) return;
     if (this.state.localPackage !== null) {
       this.patch({ localPackage: null, verified: null });
       void this.backend.invoke('clear_local_msix').catch(() => {});
     }
     const pending = { step: 'environment', checks: null } as const;
-    this.show(pending);
+    this.show(pending, preserveNotice);
     try {
       const checks = await this.backend.invoke('check_env');
-      if (this.state.screen === pending) this.show({ step: 'environment', checks });
+      if (this.state.screen === pending) this.show({ step: 'environment', checks }, preserveNotice);
     } catch (error) {
-      if (this.state.screen === pending) this.show({ step: 'environment', checks: null, error: appError(error) });
+      if (this.state.screen === pending) this.show({ step: 'environment', checks: null, error: appError(error) }, preserveNotice);
     }
   }
 
@@ -612,9 +612,9 @@ export class Installer {
     if (!directory) return false;
     if (directory === this.state.directory) return true;
     this.patch({ directory, download: emptyDownload, verified: null });
-    const { step } = this.state.screen;
-    if (step === 'environment' || step === 'download') void this.checkEnvironment();
     this.notify('success', t(this.state.locale).notices.dirSaved);
+    const { step } = this.state.screen;
+    if (step === 'environment' || step === 'download') void this.checkEnvironment(true);
     return true;
   }
 

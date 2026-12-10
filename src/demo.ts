@@ -54,10 +54,10 @@ export function createDemoBackend(): InstallerBackend {
       return {
         installed: installedVersion !== null,
         installed_version: installedVersion,
-        latest_version: installedVersion ? LATEST_VERSION : null,
+        latest_version: LATEST_VERSION,
         has_update: installedVersion !== null && installedVersion !== LATEST_VERSION,
         note: !installedVersion
-          ? (en ? 'ChatGPT is not installed on this PC' : '本机尚未安装 ChatGPT')
+          ? (en ? `Latest official release v${LATEST_VERSION} · Install online or drop a local .msix` : `官方最新可用版本 v${LATEST_VERSION} · 支持在线直装或拖入本地 .msix`)
           : installedVersion === LATEST_VERSION
             ? (en ? `Installed v${installedVersion} is up to date` : `本机 v${installedVersion} 已是最新`)
             : (en ? `Update available: v${LATEST_VERSION} (installed v${installedVersion})` : `发现新版本 v${LATEST_VERSION}（本机 v${installedVersion}）`),

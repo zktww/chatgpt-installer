@@ -211,17 +211,25 @@ function Footer({ state, installer, copyLog }: {
     case 'uninstalled':
       actions = <Button appearance="primary" onClick={() => installer.home()}>{msg.backHome}</Button>;
       break;
-    case 'error':
+    case 'error': {
+      const repickLocal = screen.source === 'verify' && state.localPackage !== null;
       actions = <>
         <Button appearance="subtle" disabled={!state.ready} icon={<ArrowLeft20Regular />} onClick={() => installer.back()}>
           {msg.backHome}
         </Button>
         <Button {...restoreFocus} icon={<Copy20Regular />} onClick={copyLog}>{msg.copyLog}</Button>
-        <Button appearance="primary" icon={<ArrowClockwise20Regular />} onClick={() => void screen.retry()}>
-          {msg.retry}
-        </Button>
+        {repickLocal ? (
+          <Button appearance="primary" icon={<FolderOpen20Regular />} onClick={() => void installer.pickLocalPackage()}>
+            {msg.changeLocal}
+          </Button>
+        ) : (
+          <Button appearance="primary" icon={<ArrowClockwise20Regular />} onClick={() => void screen.retry()}>
+            {msg.retry}
+          </Button>
+        )}
       </>;
       break;
+    }
   }
 
   return (
@@ -245,6 +253,7 @@ export function App({ installer }: { installer: Installer }) {
   const previousStep = useRef(state.screen.step);
   const canOpenSettings = state.ready && !state.app?.auto_update_running && (
     state.screen.step === 'welcome' || state.screen.step === 'environment' ||
+    state.screen.step === 'error' || state.screen.step === 'uninstalled' ||
     (state.screen.step === 'download' && state.download.status === 'paused') ||
     (state.screen.step === 'verify' && !state.screen.checking)
   );

@@ -67,6 +67,7 @@ const zh = {
     launchChatGPT: '启动 ChatGPT',
     backHome: '返回首页',
     copyLog: '复制诊断日志',
+    changeLocal: '更换本地包…',
     retry: '重试',
   },
 
@@ -87,6 +88,8 @@ const zh = {
     readingLocalDesc: '正在读取本机安装状态…',
     localPrefix: '本机',
     latestPrefix: '最新',
+    latestAvailablePrefix: '官方最新',
+    notInstalledTail: '支持在线直装或拖入本地 .msix',
     readyToInstallDesc: '可直接下载安装 Windows 版 ChatGPT，或拖入本地 .msix 离线包。',
     openAppBtn: '打开',
     openAppAria: '启动已安装的 ChatGPT',
@@ -329,6 +332,7 @@ const en: Messages = {
     launchChatGPT: 'Launch ChatGPT',
     backHome: 'Back to Home',
     copyLog: 'Copy Diagnostic Log',
+    changeLocal: 'Choose .msix…',
     retry: 'Retry',
   },
 
@@ -349,6 +353,8 @@ const en: Messages = {
     readingLocalDesc: 'Reading local installation state…',
     localPrefix: 'Installed',
     latestPrefix: 'Latest',
+    latestAvailablePrefix: 'Latest official',
+    notInstalledTail: 'Install online or drop a local .msix',
     readyToInstallDesc: 'Ready to download from OpenAI CDN, or drop a local .msix package.',
     openAppBtn: 'Open',
     openAppAria: 'Launch installed ChatGPT',

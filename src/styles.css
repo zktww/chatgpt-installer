@@ -621,6 +621,10 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
   color: var(--brand-ink);
 }
 
+.version-pair {
+  white-space: nowrap;
+}
+
 .version-divider {
   display: inline-block;
   width: 1px;
@@ -893,14 +897,17 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
 }
 
 .footer-status {
+  min-width: 0;
+  flex: 1 1 auto;
   color: var(--quiet);
   font-size: 12px;
-  line-height: 1.55;
+  line-height: 1.45;
 }
 
 .footer-actions {
+  flex: 0 0 auto;
   justify-content: flex-end;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .footer-actions > button {
@@ -1155,11 +1162,19 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
 @media (max-width: 860px) {
   .app-layout { grid-template-columns: 171px minmax(0, 1fr); }
   .sidebar { padding-inline: 12px; }
-  .hero { min-height: 238px; }
-  .hero h1 { font-size: clamp(30px, 4.4vw, 42px); }
-  .feature { gap: 8px; padding: 10px; }
+  .workspace-content { gap: 11px; padding-block: 14px 12px; }
+  .welcome-screen { gap: 11px; }
+  .hero { min-height: 156px; }
+  .hero-copy { padding-block: 14px; gap: 6px; }
+  .hero h1 { font-size: clamp(22px, 3vw, 28px); }
+  .hero-description { font-size: 12.5px; line-height: 1.5; }
+  .version-card { min-height: 60px; padding: 10px 14px; }
+  .version-divider { display: none; }
+  .version-pair { margin-inline-end: 10px; }
+  .feature { gap: 8px; padding: 9px 10px; min-height: 56px; }
   .feature .item-icon { width: 32px; height: 32px; }
   .feature .item-icon svg { width: 18px; height: 18px; }
+  .check-row { min-height: 50px; padding: 8px 14px; }
 }
 
 @media (max-width: 660px) {
@@ -1206,7 +1221,7 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
   .check-row, .setting-row, .download-card, .install-card, .error-card { padding-inline: 12px; }
   .footer-inner { flex-wrap: wrap; }
   .footer-status:empty { display: none; }
-  .footer-actions { margin-inline-start: auto; }
+  .footer-actions { flex-wrap: wrap; margin-inline-start: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {

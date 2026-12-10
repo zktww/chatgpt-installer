@@ -158,7 +158,7 @@
 
     const actionType = value.startsWith('winget ')
       ? 'winget'
-      : value.startsWith('curl.exe ')
+      : (value.startsWith('curl.exe ') || value.includes('Start-Process '))
         ? 'powershell'
         : value.endsWith('.exe')
           ? 'exe_direct_url'
