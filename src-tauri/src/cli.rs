@@ -55,18 +55,38 @@ where
     }
 }
 
-/// 若父进程是终端（`cmd.exe` / `pwsh`），附加到父控制台以便输出命令行信息。
+/// 若父进程是终端（`cmd.exe` / `pwsh`），按需附加到父控制台，同时完整保留调用方已重定向的标准流句柄。
 pub fn attach_parent_console() {
     #[cfg(windows)]
     {
         const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
+        const STD_OUTPUT_HANDLE: u32 = 0xFFFF_FFF5;
+        const STD_ERROR_HANDLE: u32 = 0xFFFF_FFF4;
+        const INVALID_HANDLE: isize = -1;
+
         #[link(name = "kernel32")]
         extern "system" {
             fn AttachConsole(dw_process_id: u32) -> i32;
+            fn GetStdHandle(n_std_handle: u32) -> isize;
+            fn SetStdHandle(n_std_handle: u32, h_handle: isize) -> i32;
         }
-        // SAFETY: 无指针参数的 Win32 调用；若父进程无控制台返回 0，安全忽略。
+
+        let is_valid = |h: isize| h != 0 && h != INVALID_HANDLE;
+        // SAFETY: 仅查询并在 AttachConsole 后恢复原本有效的重定向句柄，无指针解引用。
         unsafe {
-            let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+            let out_before = GetStdHandle(STD_OUTPUT_HANDLE);
+            let err_before = GetStdHandle(STD_ERROR_HANDLE);
+            if is_valid(out_before) && is_valid(err_before) {
+                return;
+            }
+            if AttachConsole(ATTACH_PARENT_PROCESS) != 0 {
+                if is_valid(out_before) {
+                    let _ = SetStdHandle(STD_OUTPUT_HANDLE, out_before);
+                }
+                if is_valid(err_before) {
+                    let _ = SetStdHandle(STD_ERROR_HANDLE, err_before);
+                }
+            }
         }
     }
 }
@@ -110,14 +130,13 @@ fn emit_cli(app: &AppHandle, line: &str) {
     println!("{line}");
 }
 
-pub fn run_headless(app: &AppHandle, mode: CliMode) {
+pub fn run_headless(app: &AppHandle, mode: CliMode) -> i32 {
     attach_parent_console();
-    let code = match mode {
+    match mode {
         CliMode::Check => exec_check(app),
         CliMode::SilentInstall { force_close } => exec_silent_install(app, force_close),
         CliMode::Version | CliMode::Help => 0,
-    };
-    app.exit(code);
+    }
 }
 
 pub(crate) fn check_exit_code(res: &UpdateCheck) -> i32 {

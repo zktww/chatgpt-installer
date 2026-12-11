@@ -90,7 +90,14 @@ fn main() {
         }
     }
 
-    builder
+    let mut context = tauri::generate_context!();
+    if cli_mode.is_some() {
+        // 无头命令行模式（--check / --silent）跳过创建任何 WebView2 窗口：
+        // 既免除浏览器引擎初始化开销，也根除退出时 Chromium 卸载窗口类向 stderr 写入 Error 1412。
+        context.config_mut().app.windows.clear();
+    }
+
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .manage(DownloadState::default())
         .manage(LogState::default())
@@ -167,22 +174,30 @@ fn main() {
                     lang.as_str()
                 ),
             );
-            if let Some(mode) = cli_mode {
-                std::thread::spawn(move || cli::run_headless(&handle, mode));
-            } else if auto_update {
-                std::thread::spawn(move || autoupdate::run(&handle));
-            } else {
-                let fallback_handle = handle.clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(900));
-                    if !autoupdate::is_ui_shown() {
-                        autoupdate::reveal_initial(&fallback_handle);
-                    }
-                });
-                std::thread::spawn(move || autoupdate::refresh_on_startup(&handle));
+            if cli_mode.is_none() {
+                if auto_update {
+                    std::thread::spawn(move || autoupdate::run(&handle));
+                } else {
+                    let fallback_handle = handle.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(900));
+                        if !autoupdate::is_ui_shown() {
+                            autoupdate::reveal_initial(&fallback_handle);
+                        }
+                    });
+                    std::thread::spawn(move || autoupdate::refresh_on_startup(&handle));
+                }
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(context)
         .expect("ChatGPT 安装助手启动失败");
+
+    if let Some(mode) = cli_mode {
+        let code = cli::run_headless(app.handle(), mode);
+        drop(app);
+        std::process::exit(code);
+    }
+
+    app.run(|_app_handle, _event| {});
 }
