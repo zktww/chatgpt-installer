@@ -60,7 +60,13 @@ mod win_cli {
         assert!(stdout.contains("confirmed=false"));
 
         let app_dir = tmp.0.join("com.github.chatgpt-installer");
-        let log = std::fs::read_to_string(app_dir.join("installer.log")).expect("read log");
+        let entries: Vec<_> = std::fs::read_dir(&tmp.0)
+            .expect("read tmp dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name())
+            .collect();
+        let log = std::fs::read_to_string(app_dir.join("installer.log"))
+            .unwrap_or_else(|e| panic!("read log failed ({e}); tmp entries={entries:?}"));
         assert!(log.contains("[cli] installed="));
     }
 

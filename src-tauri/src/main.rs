@@ -97,11 +97,17 @@ fn main() {
         context.config_mut().app.windows.clear();
     }
 
+    let resume_for_log = resume_action.clone();
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .manage(DownloadState::default())
         .manage(LogState::default())
-        .manage(AppCtx::default())
+        .manage(AppCtx {
+            pkg_dir_override: std::sync::Mutex::new(pkg_dir),
+            data_dir_override: std::sync::Mutex::new(data_dir),
+            local_msix: std::sync::Mutex::new(local_msix),
+            resume_action: std::sync::Mutex::new(resume_action),
+        })
         .invoke_handler(tauri::generate_handler![
             app_info,
             show_window,
@@ -134,47 +140,25 @@ fn main() {
             open_repo_url,
         ])
         .setup(move |app| {
-            if let Some(ctx) = app.try_state::<AppCtx>() {
-                if let Some(dir) = pkg_dir {
-                    if let Ok(mut guard) = ctx.pkg_dir_override.lock() {
-                        *guard = Some(dir);
-                    }
-                }
-                if let Some(dir) = data_dir {
-                    if let Ok(mut guard) = ctx.data_dir_override.lock() {
-                        *guard = Some(dir);
-                    }
-                }
-                if let Some(msix) = local_msix {
-                    if let Ok(mut guard) = ctx.local_msix.lock() {
-                        *guard = Some(msix);
-                    }
-                }
-                if let Some(action) = resume_action.clone() {
-                    if let Ok(mut guard) = ctx.resume_action.lock() {
-                        *guard = Some(action);
-                    }
-                }
-            }
-            let handle = app.handle().clone();
-            let lang = i18n::resolve_lang(&settings::load_language(&handle));
-            i18n::set_active_lang(lang);
-
-            if let Some(w) = app.get_webview_window("main") {
-                sys::apply_window_icon(&w);
-                let _ = w.set_title(i18n::window_title(lang));
-            }
-            push_log(
-                &handle,
-                &format!(
-                    "[app] start, resume={:?} auto={} cli={:?} lang={}",
-                    resume_action,
-                    auto_update,
-                    cli_mode,
-                    lang.as_str()
-                ),
-            );
             if cli_mode.is_none() {
+                let handle = app.handle().clone();
+                let lang = i18n::resolve_lang(&settings::load_language(&handle));
+                i18n::set_active_lang(lang);
+
+                if let Some(w) = app.get_webview_window("main") {
+                    sys::apply_window_icon(&w);
+                    let _ = w.set_title(i18n::window_title(lang));
+                }
+                push_log(
+                    &handle,
+                    &format!(
+                        "[app] start, resume={:?} auto={} cli={:?} lang={}",
+                        resume_for_log,
+                        auto_update,
+                        cli_mode,
+                        lang.as_str()
+                    ),
+                );
                 if auto_update {
                     std::thread::spawn(move || autoupdate::run(&handle));
                 } else {
@@ -194,7 +178,19 @@ fn main() {
         .expect("ChatGPT 安装助手启动失败");
 
     if let Some(mode) = cli_mode {
-        let code = cli::run_headless(app.handle(), mode);
+        let handle = app.handle();
+        let lang = i18n::resolve_lang(&settings::load_language(handle));
+        i18n::set_active_lang(lang);
+        push_log(
+            handle,
+            &format!(
+                "[app] start, resume=None auto={} cli={:?} lang={}",
+                auto_update,
+                cli_mode,
+                lang.as_str()
+            ),
+        );
+        let code = cli::run_headless(handle, mode);
         drop(app);
         std::process::exit(code);
     }
