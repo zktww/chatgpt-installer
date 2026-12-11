@@ -1090,6 +1090,7 @@ pub struct UpdateCheck {
     pub installed_version: Option<String>,
     pub latest_version: Option<String>,
     pub has_update: bool,
+    pub remote_confirmed: bool,
     pub note: String,
 }
 
@@ -1098,17 +1099,15 @@ pub async fn check_update(app: AppHandle) -> Result<UpdateCheck, AppError> {
     blocking(move || run_check_update(&app)).await
 }
 
-pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError> {
-    let lang = current_lang();
-    let installed_version = installed_app_version();
+pub(crate) fn evaluate_update_check(
+    installed_version: Option<String>,
+    record: Option<crate::settings::InstallRecord>,
+    cdn: Option<crate::download::CdnInfo>,
+    lang: Lang,
+) -> UpdateCheck {
     let Some(ver) = installed_version else {
-        let latest_version = if crate::autoupdate::is_running() {
-            None
-        } else {
-            msix_url_for_arch(crate::sys::native_arch())
-                .and_then(head_cdn_info)
-                .and_then(|i| i.version)
-        };
+        let remote_confirmed = cdn.is_some();
+        let latest_version = cdn.and_then(|i| i.version);
         let note = match (&latest_version, lang) {
             (Some(v), Lang::Zh) => {
                 format!("官方最新可用版本 v{v} · 支持在线直装或拖入本地 .msix")
@@ -1116,59 +1115,56 @@ pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError>
             (Some(v), Lang::En) => {
                 format!("Latest official release v{v} · Install online or drop a local .msix")
             }
-            (None, _) => pick(
+            (None, _) => String::from(crate::i18n::tr(
+                lang,
                 "本机尚未安装 ChatGPT",
                 "ChatGPT is not installed on this PC",
-            )
-            .to_string(),
+            )),
         };
-        return Ok(UpdateCheck {
+        return UpdateCheck {
             installed: false,
             installed_version: None,
             latest_version,
             has_update: false,
+            remote_confirmed,
             note,
-        });
+        };
     };
-    let record = crate::settings::load_install_record(app);
-    let drift_note: Option<String> = record
-        .as_ref()
-        .and_then(|r| r.version.clone())
-        .filter(|rv| rv != &ver)
-        .map(|rv| match lang {
-            Lang::Zh => format!("（本工具上次安装的是 v{rv}，可能已通过其他渠道更新）"),
-            Lang::En => format!(" (last installed v{rv} via this tool; updated elsewhere)"),
-        });
-    let suffix = drift_note.unwrap_or_default();
 
-    let url = msix_url_for_arch(crate::sys::native_arch()).ok_or_else(|| {
-        AppError::new(
-            "NO_PACKAGE",
-            pick("不支持的 CPU 架构", "Unsupported CPU architecture"),
-            pick(
-                "当前架构没有对应的官方安装包。",
-                "No official package is available for this CPU architecture.",
-            ),
-        )
-    })?;
-    let Some(info) = head_cdn_info(url) else {
-        return Ok(UpdateCheck {
+    let record_ver = record.as_ref().and_then(|r| r.version.as_deref());
+    let version_drifted = record_ver.is_some_and(|rv| rv != ver);
+    let suffix = match (record_ver.filter(|rv| *rv != ver), lang) {
+        (Some(rv), Lang::Zh) => {
+            format!("（本工具上次安装的是 v{rv}，可能已通过其他渠道更新）")
+        }
+        (Some(rv), Lang::En) => {
+            format!(" (last installed v{rv} via this tool; updated elsewhere)")
+        }
+        (None, _) => String::new(),
+    };
+
+    let Some(info) = cdn else {
+        return UpdateCheck {
             installed: true,
             installed_version: Some(ver.clone()),
             latest_version: None,
             has_update: false,
+            remote_confirmed: false,
             note: match lang {
                 Lang::Zh => format!("本机已安装 v{ver}，暂时无法获取云端版本{suffix}"),
                 Lang::En => {
                     format!("Installed v{ver}; unable to reach OpenAI CDN right now{suffix}")
                 }
             },
-        });
+        };
     };
 
-    if let Some(cdn_ver) = info.version {
-        let (has_update, note) = match cmp_versions(&cdn_ver, &ver) {
-            Some(std::cmp::Ordering::Greater) => (
+    if let Some((cdn_ver, ord)) = info
+        .version
+        .and_then(|v| cmp_versions(&v, &ver).map(|ord| (v, ord)))
+    {
+        let (has_update, note) = match ord {
+            std::cmp::Ordering::Greater => (
                 true,
                 match lang {
                     Lang::Zh => format!("发现新版本 v{cdn_ver}（本机 v{ver}）{suffix}"),
@@ -1183,19 +1179,25 @@ pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError>
                 },
             ),
         };
-        return Ok(UpdateCheck {
+        return UpdateCheck {
             installed: true,
             installed_version: Some(ver),
             latest_version: Some(cdn_ver),
             has_update,
+            remote_confirmed: true,
             note,
-        });
+        };
     }
 
-    let stored_etag = record.as_ref().and_then(|r| r.etag.clone());
-    let (has_update, note) = match (info.etag, stored_etag) {
+    let stored_etag = if version_drifted {
+        None
+    } else {
+        record.and_then(|r| r.etag)
+    };
+    let (has_update, remote_confirmed, note) = match (info.etag, stored_etag) {
         (Some(cur), Some(stored)) if cur == stored => (
             false,
+            true,
             match lang {
                 Lang::Zh => format!("本机 v{ver} 已是最新{suffix}"),
                 Lang::En => format!("Installed v{ver} is up to date{suffix}"),
@@ -1203,12 +1205,14 @@ pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError>
         ),
         (Some(_), Some(_)) => (
             true,
+            true,
             match lang {
                 Lang::Zh => format!("云端安装包有更新（本机 v{ver}）{suffix}"),
                 Lang::En => format!("New package detected on CDN (installed v{ver}){suffix}"),
             },
         ),
         _ => (
+            false,
             false,
             match lang {
                 Lang::Zh => {
@@ -1220,13 +1224,40 @@ pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError>
             },
         ),
     };
-    Ok(UpdateCheck {
+    UpdateCheck {
         installed: true,
         installed_version: Some(ver),
         latest_version: None,
         has_update,
+        remote_confirmed,
         note,
-    })
+    }
+}
+
+pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError> {
+    let lang = current_lang();
+    let url = msix_url_for_arch(crate::sys::native_arch()).ok_or_else(|| {
+        AppError::new(
+            "NO_PACKAGE",
+            pick("不支持的 CPU 架构", "Unsupported CPU architecture"),
+            pick(
+                "当前架构没有对应的官方安装包。",
+                "No official package is available for this CPU architecture.",
+            ),
+        )
+    })?;
+    let installed_version = installed_app_version();
+    let record = if installed_version.is_some() {
+        crate::settings::load_install_record(app)
+    } else {
+        None
+    };
+    let cdn = if installed_version.is_none() && crate::autoupdate::is_running() {
+        None
+    } else {
+        head_cdn_info(url)
+    };
+    Ok(evaluate_update_check(installed_version, record, cdn, lang))
 }
 
 /* ---------------- 定时自动更新 ---------------- */
@@ -1616,7 +1647,13 @@ pub fn exit_app(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_release_tag, parse_site_latest_json, paths_differ_win, redact_log_pii};
+    use super::{
+        evaluate_update_check, parse_release_tag, parse_site_latest_json, paths_differ_win,
+        redact_log_pii,
+    };
+    use crate::download::CdnInfo;
+    use crate::i18n::Lang;
+    use crate::settings::InstallRecord;
 
     #[test]
     fn parse_github_release_location() {
@@ -1696,5 +1733,89 @@ mod tests {
         assert!(out.contains(r"C:\Users\<REDACTED>\Desktop\test.msix"));
         assert!(out.contains("D:/Users/<REDACTED>/pkg.msix"));
         assert!(out.contains(r"C:\Users\Public\Downloads\ChatGPT-x64.msix"));
+    }
+
+    #[test]
+    fn evaluates_update_check_confirmation_across_online_offline_and_etag() {
+        // 1. 已安装但离线：不得伪造云端已确认状态
+        let off_inst = evaluate_update_check(Some("26.1.0.0".into()), None, None, Lang::Zh);
+        assert!(off_inst.installed);
+        assert!(!off_inst.has_update);
+        assert!(!off_inst.remote_confirmed);
+
+        // 2. 未安装且离线：remote_confirmed=false
+        let offline_missing = evaluate_update_check(None, None, None, Lang::En);
+        assert!(!offline_missing.installed);
+        assert!(!offline_missing.remote_confirmed);
+
+        // 3. 未安装但 CDN 可达：remote_confirmed=true
+        let online_missing = evaluate_update_check(
+            None,
+            None,
+            Some(CdnInfo {
+                version: Some("26.2.0.0".into()),
+                etag: Some("\"e2\"".into()),
+            }),
+            Lang::Zh,
+        );
+        assert!(!online_missing.installed);
+        assert!(online_missing.remote_confirmed);
+
+        // 4. 版本号匹配已是最新：remote_confirmed=true, has_update=false
+        let up_to_date = evaluate_update_check(
+            Some("26.2.0.0".into()),
+            None,
+            Some(CdnInfo {
+                version: Some("26.2.0.0".into()),
+                etag: None,
+            }),
+            Lang::En,
+        );
+        assert!(!up_to_date.has_update);
+        assert!(up_to_date.remote_confirmed);
+
+        // 5. 无版本头时回退 ETag：一致则已确认最新，不一致则已确认有更新
+        let rec = || {
+            Some(InstallRecord {
+                etag: Some("\"e1\"".into()),
+                version: Some("26.1.0.0".into()),
+            })
+        };
+        let etag_same = evaluate_update_check(
+            Some("26.1.0.0".into()),
+            rec(),
+            Some(CdnInfo {
+                version: None,
+                etag: Some("\"e1\"".into()),
+            }),
+            Lang::Zh,
+        );
+        assert!(!etag_same.has_update);
+        assert!(etag_same.remote_confirmed);
+
+        let etag_changed = evaluate_update_check(
+            Some("26.1.0.0".into()),
+            rec(),
+            Some(CdnInfo {
+                version: None,
+                etag: Some("\"e2\"".into()),
+            }),
+            Lang::Zh,
+        );
+        assert!(etag_changed.has_update);
+        assert!(etag_changed.remote_confirmed);
+
+        // 6. 本机版本曾通过外部渠道变更时，旧安装记录里的 ETag 失效，不可误判为已确认
+        let drifted = evaluate_update_check(
+            Some("26.3.0.0".into()),
+            rec(),
+            Some(CdnInfo {
+                version: None,
+                etag: Some("\"e1\"".into()),
+            }),
+            Lang::En,
+        );
+        assert!(!drifted.has_update);
+        assert!(!drifted.remote_confirmed);
     }
 }

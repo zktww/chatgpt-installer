@@ -476,7 +476,9 @@ export class Installer {
   }
 
   async verify() {
-    if (this.state.screen.step !== 'download' || this.state.download.status !== 'complete') return;
+    const { screen, download } = this.state;
+    const canVerify = screen.step === 'download' || (screen.step === 'error' && screen.source === 'verify');
+    if (!canVerify || download.status !== 'complete') return;
     if (this.state.verified) {
       this.show({ step: 'verify', checking: false });
       return;
@@ -486,7 +488,9 @@ export class Installer {
       const verified = await this.backend.invoke('verify_package');
       this.patch({ verified, screen: { step: 'verify', checking: false } });
     } catch (error) {
-      this.fail(error, 'verify', () => this.redownload(), 'VERIFY_FAILED');
+      const problem = appError(error, 'VERIFY_FAILED');
+      const keepDownloaded = problem.code === 'VERIFY_COMPONENT_ERROR' || problem.code === 'PS_FAILED';
+      this.fail(problem, 'verify', () => (keepDownloaded ? this.verify() : this.redownload()));
     }
   }
 

@@ -56,6 +56,7 @@ export function createDemoBackend(): InstallerBackend {
         installed_version: installedVersion,
         latest_version: LATEST_VERSION,
         has_update: installedVersion !== null && installedVersion !== LATEST_VERSION,
+        remote_confirmed: true,
         note: !installedVersion
           ? (en ? `Latest official release v${LATEST_VERSION} · Install online or drop a local .msix` : `官方最新可用版本 v${LATEST_VERSION} · 支持在线直装或拖入本地 .msix`)
           : installedVersion === LATEST_VERSION

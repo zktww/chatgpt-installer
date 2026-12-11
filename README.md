@@ -177,6 +177,7 @@ chatgpt-installer/
 | `0x80073D28` | 策略要求管理员权限 | 点击「继续」或右键以管理员身份运行 |
 | `0x80070070` / `0x80073CF4` | 系统盘（C 盘）空间不足 | 即使下载目录改到其他盘，MSIX 仍需在 C 盘展开约 2 GB，清理 C 盘后点「重试」 |
 | `0x80073CF9` / `0x80070422` | 应用部署服务被禁用（精简版常见） | 在 `services.msc` 中将 `AppXSvc`、`ClipSVC` 与 `Windows Update` 设为「手动」后重试 |
+| `VERIFY_COMPONENT_ERROR` | 系统签名校验组件加载异常 | 从资源管理器直接双击启动安装助手（避免继承异常终端 `PSModulePath`），或在管理员终端执行 `sfc /scannow` 修复系统组件 |
 | `NEED_ELEVATION` | 当前操作需要管理员权限 | 点击页面按钮，程序会自动提权重启并无缝续跑当前步骤 |
 | `UAC_CANCELLED` | 取消了 UAC 权限确认 | 点击「重试」并在系统弹窗中点「是」 |
 

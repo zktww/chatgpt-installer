@@ -39,6 +39,7 @@ function createMockHarness(overrides: Partial<CommandHandlers> = {}) {
       installed_version: '1.2025.301.0',
       latest_version: '26.1201.5006.0',
       has_update: true,
+      remote_confirmed: true,
       note: '发现新版本 v26.1201.5006.0',
     }),
     check_env: () => [
@@ -280,4 +281,45 @@ test('NEED_ELEVATION enters elevation prompt and passes resume action to restart
   await installer.elevate();
   const elevateCall = calls.find((c) => c.name === 'restart_elevated_cmd');
   assert.deepEqual(elevateCall?.args, { action: 'install' });
+});
+
+test('VERIFY_COMPONENT_ERROR retries verification in-place without discarding downloaded package', async () => {
+  let failOnce = true;
+  const { installer, emit, calls } = createMockHarness({
+    verify_package: () => {
+      if (failOnce) {
+        failOnce = false;
+        throw {
+          code: 'VERIFY_COMPONENT_ERROR',
+          message: '系统数字签名校验组件加载失败',
+          hint: 'CouldNotAutoloadMatchingModule',
+        };
+      }
+      return {
+        signature: 'Valid',
+        publisher: '50BDFD77-8903-4850-9FFE-6E8522F64D5B',
+        issuer: 'Microsoft Marketplace CA G 024',
+        identity: 'OpenAI.Codex',
+        version: '26.1201.5006.0',
+        size: 727_711_744,
+      };
+    },
+  });
+  await installer.start();
+  await installer.checkEnvironment();
+  installer.enterDownload();
+  await new Promise((r) => setTimeout(r, 10));
+  emit('download-done', { total: 100_000_000 });
+
+  await installer.verify();
+  const errScreen = installer.getSnapshot().screen;
+  assert.equal(errScreen.step, 'error');
+  if (errScreen.step === 'error') {
+    assert.equal(errScreen.error.code, 'VERIFY_COMPONENT_ERROR');
+    await errScreen.retry();
+  }
+
+  assert.equal(calls.some((c) => c.name === 'discard_package'), false);
+  assert.equal(installer.getSnapshot().screen.step, 'verify');
+  assert.equal(installer.getSnapshot().verified?.signature, 'Valid');
 });

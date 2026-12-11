@@ -170,6 +170,7 @@ chatgpt-installer/
 | `0x80073D28` | Package requires admin rights | Initial registration of the packaged sandbox service requires UAC; click **Continue** to elevate and resume |
 | `0x80070070` / `0x80073CF4` | Insufficient `C:` drive space | Windows unpacks ~2 GB into `C:\Program Files\WindowsApps` even when downloading to another drive; free up space on `C:` |
 | `0x80073CF9` / `0x80070422` | Deployment service disabled | Open `services.msc` and set `AppXSvc`, `ClipSVC`, and `Windows Update` to **Manual**, then retry |
+| `VERIFY_COMPONENT_ERROR` | System verification module failed to load | Launch directly from File Explorer (avoiding polluted terminal `PSModulePath`) or run `sfc /scannow` as Administrator |
 | `NEED_ELEVATION` | Elevation needed | Click **Continue** to relaunch elevated and resume seamlessly from the current step |
 | `UAC_CANCELLED` | UAC prompt cancelled | Click **Retry** and approve the Windows UAC prompt |
 

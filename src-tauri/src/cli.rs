@@ -3,7 +3,7 @@
 //! 支持参数：
 //! - `--version` / `-V`：输出当前安装助手版本号并退出（退出码 0）；
 //! - `--help` / `-h`：输出命令行参数与退出码说明并退出（退出码 0）；
-//! - `--check`：无界面检查本机与 OpenAI 官方源版本对比（0=已是最新，10=有更新或尚未安装，1=检查失败）；
+//! - `--check`：无界面检查本机与 OpenAI 官方源版本对比（0=已确认最新，10=有更新或尚未安装，1=离线或检查失败）；
 //! - `--silent`（或 `--install --silent`，可选 `--force-close`、`--local-msix=<path>`、`--pkg-dir=<dir>`）：
 //!   无界面执行环境校验、4 连接并发下载、四重数字签名校验与安装（0=成功或已是最新，2=ChatGPT 运行中或需管理员权限，1=失败）。
 use std::sync::atomic::Ordering;
@@ -12,6 +12,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::cmds::{
     install_flow, local_msix_override, pkg_dir, prepare_download, push_log, run_check_update,
+    UpdateCheck,
 };
 use crate::download::{self, DownloadState};
 use crate::env_check::{ensure_supported_windows_build, has_enough_disk_space};
@@ -92,8 +93,8 @@ pub fn handle_immediate_flag(mode: CliMode) -> bool {
                    -V, --version          Print installer version\n  \
                    -h, --help             Print this help message\n\n\
                  Exit Codes:\n  \
-                   0   Completed or already up to date\n  \
-                   1   Error (see %LOCALAPPDATA%\\com.github.chatgpt-installer\\installer.log)\n  \
+                   0   Completed or confirmed up to date\n  \
+                   1   Error or unable to confirm remote version (see %LOCALAPPDATA%\\com.github.chatgpt-installer\\installer.log)\n  \
                    2   User or administrator action required (e.g. ChatGPT running or UAC needed)\n  \
                    10  Update available or ChatGPT not installed (--check mode)",
                 env!("CARGO_PKG_VERSION")
@@ -119,24 +120,31 @@ pub fn run_headless(app: &AppHandle, mode: CliMode) {
     app.exit(code);
 }
 
+pub(crate) fn check_exit_code(res: &UpdateCheck) -> i32 {
+    if !res.remote_confirmed {
+        1
+    } else if !res.installed || res.has_update {
+        10
+    } else {
+        0
+    }
+}
+
 fn exec_check(app: &AppHandle) -> i32 {
     match run_check_update(app) {
         Ok(res) => {
             emit_cli(
                 app,
                 &format!(
-                    "installed={} installed_version={} latest_version={} has_update={}",
+                    "installed={} installed_version={} latest_version={} has_update={} confirmed={}",
                     res.installed,
                     res.installed_version.as_deref().unwrap_or("none"),
                     res.latest_version.as_deref().unwrap_or("unknown"),
-                    res.has_update
+                    res.has_update,
+                    res.remote_confirmed
                 ),
             );
-            match (res.installed, res.has_update, res.latest_version.is_some()) {
-                (false, _, true) | (true, true, _) => 10,
-                (false, _, false) => 1,
-                (true, false, _) => 0,
-            }
+            check_exit_code(&res)
         }
         Err(e) => {
             emit_cli(app, &format!("check failed: {e} {}", e.hint));
@@ -154,7 +162,7 @@ fn exec_silent_install(app: &AppHandle, force_close: bool) -> i32 {
     let has_local_override = local_msix_override(app).is_some();
     if !has_local_override {
         if let Ok(check) = run_check_update(app) {
-            if check.installed && !check.has_update && check.latest_version.is_some() {
+            if check.installed && !check.has_update && check.remote_confirmed {
                 emit_cli(
                     app,
                     &format!(
@@ -238,5 +246,33 @@ mod tests {
         );
         assert_eq!(parse_mode(["--auto-update"]), None);
         assert_eq!(parse_mode(["--resume=install"]), None);
+    }
+
+    #[test]
+    fn maps_check_exit_codes_for_online_offline_and_etag() {
+        let code = |installed: bool, latest: Option<&str>, has_update, confirmed| {
+            check_exit_code(&UpdateCheck {
+                installed,
+                installed_version: installed.then(|| "26.1.0.0".to_string()),
+                latest_version: latest.map(str::to_string),
+                has_update,
+                remote_confirmed: confirmed,
+                note: String::new(),
+            })
+        };
+
+        // 已安装但断网/CDN 不可达或缺少可比对元数据 -> 必须返回 1（不可误报 0）
+        assert_eq!(code(true, None, false, false), 1);
+        // 未安装且离线 -> 1
+        assert_eq!(code(false, None, false, false), 1);
+        // 未安装但 CDN 可达 -> 10
+        assert_eq!(code(false, Some("26.2.0.0"), false, true), 10);
+        assert_eq!(code(false, None, false, true), 10);
+        // 已安装且确认有更新（版本号或 ETag） -> 10
+        assert_eq!(code(true, Some("26.2.0.0"), true, true), 10);
+        assert_eq!(code(true, None, true, true), 10);
+        // 已安装且确认已是最新（版本号或 ETag） -> 0
+        assert_eq!(code(true, Some("26.1.0.0"), false, true), 0);
+        assert_eq!(code(true, None, false, true), 0);
     }
 }

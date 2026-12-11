@@ -7,15 +7,33 @@
 use std::os::windows::process::CommandExt;
 
 use crate::errors::AppError;
+#[cfg(windows)]
+use crate::i18n::{current_lang, pick, Lang};
 
 /// Windows 创建进程标志：不创建控制台窗口（GUI 程序不闪黑窗口）。
 #[cfg(windows)]
 pub const NO_WINDOW: u32 = 0x08000000;
 
+/// 解析系统内置 Windows PowerShell 5.1 的绝对路径，避免被 PATH 中的其他同名程序劫持。
+#[cfg(windows)]
+pub(crate) fn powershell_exe() -> std::path::PathBuf {
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let candidate = std::path::PathBuf::from(root)
+            .join("System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    std::path::PathBuf::from("powershell.exe")
+}
+
 /// 执行一段 PowerShell 脚本，返回完整输出（含退出码）。
+/// 显式移除从父终端（如 PowerShell 7 `pwsh` 或开发终端）继承的 `PSModulePath`，
+/// 让 Windows PowerShell 5.1 自动初始化其原生 `$PSHome\Modules`，防止 `Microsoft.PowerShell.Security` 等内置模块自动加载失败。
 #[cfg(windows)]
 pub fn run(script: &str) -> Result<std::process::Output, AppError> {
-    std::process::Command::new("powershell")
+    std::process::Command::new(powershell_exe())
+        .env_remove("PSModulePath")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -29,8 +47,14 @@ pub fn run(script: &str) -> Result<std::process::Output, AppError> {
         .map_err(|e| {
             AppError::new(
                 "PS_FAILED",
-                "无法调用 PowerShell",
-                format!("请确认系统 PowerShell 可用：{}", e),
+                pick(
+                    "无法调用 Windows PowerShell",
+                    "Unable to invoke Windows PowerShell",
+                ),
+                match current_lang() {
+                    Lang::Zh => format!("请确认 Windows PowerShell 5.1 可用：{e}"),
+                    Lang::En => format!("Ensure Windows PowerShell 5.1 is available: {e}"),
+                },
             )
         })
 }

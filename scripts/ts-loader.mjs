@@ -1,16 +1,24 @@
-import fs from 'node:fs';
 import module from 'node:module';
+import { resolveExtensionlessTs, transpileTsUrl } from './ts-hooks.mjs';
 
-module.registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL) {
-      if (!/\.[a-z0-9]+$/i.test(specifier)) {
-        const tsCandidate = new URL(`${specifier}.ts`, context.parentURL);
-        if (fs.existsSync(tsCandidate)) {
-          return nextResolve(tsCandidate.href, context);
-        }
+if (typeof module.registerHooks === 'function') {
+  module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const candidate = resolveExtensionlessTs(specifier, context.parentURL);
+      if (candidate) return candidate;
+      const resolved = nextResolve(specifier, context);
+      if (resolved.url.endsWith('.ts')) {
+        return { ...resolved, format: 'module' };
       }
-    }
-    return nextResolve(specifier, context);
-  },
-});
+      return resolved;
+    },
+    load(url, context, nextLoad) {
+      if (url.endsWith('.ts')) {
+        return transpileTsUrl(url);
+      }
+      return nextLoad(url, context);
+    },
+  });
+} else {
+  module.register('./ts-hooks.mjs', import.meta.url);
+}

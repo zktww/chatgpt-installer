@@ -57,7 +57,7 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
   const title = background ? msg.bgUpdating : checking ? msg.checkingVersion
     : failed ? msg.checkFailed : checked?.has_update ? msg.newVersionFound
     : !checked?.installed ? msg.notInstalled
-    : checked.latest_version ? msg.upToDate : msg.installed;
+    : checked.remote_confirmed ? msg.upToDate : msg.installed;
   return (
     <section className="version-section" aria-labelledby="version-label">
       <h2 id="version-label">{msg.versionSection}</h2>
@@ -66,7 +66,7 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
           <span className="item-icon" data-tone={failed ? 'warning' : 'brand'} aria-hidden="true">
             {checking ? <Spinner size="extra-tiny" />
               : failed ? <Warning20Regular />
-              : checked?.installed && !checked.has_update && checked.latest_version
+              : checked?.installed && !checked.has_update && checked.remote_confirmed
                 ? <CheckmarkCircle20Regular /> : checked?.has_update ? <ArrowCircleUp24Regular /> : <ArrowSync24Regular />}
           </span>
           <div className="version-text">

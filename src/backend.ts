@@ -41,6 +41,7 @@ export type UpdateCheck = {
   installed_version: string | null;
   latest_version: string | null;
   has_update: boolean;
+  remote_confirmed: boolean;
   note: string;
 };
 

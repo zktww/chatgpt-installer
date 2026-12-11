@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::constants::*;
 use crate::errors::AppError;
-use crate::i18n::{current_lang, pick, Lang};
+#[cfg(windows)]
+use crate::i18n::current_lang;
+use crate::i18n::{pick, tr, Lang};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VerifyInfo {
@@ -144,42 +146,8 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
         }
 
         // 2. 一次 PowerShell 调用取签名状态 / 主体 / 颁发者
-        //    （-LiteralPath：路径中的 [ ] 不被当作通配符）
-        let script = format!(
-            "$s = Get-AuthenticodeSignature -LiteralPath {}; \
-             [pscustomobject]@{{ Status = [string]$s.Status; \
-             Subject = [string]$s.SignerCertificate.Subject; \
-             Issuer = [string]$s.SignerCertificate.Issuer }} | ConvertTo-Json -Compress",
-            crate::ps::quote_single(&msix_path.to_string_lossy())
-        );
-        let raw = crate::ps::text(&script)?;
-        let sig: SigInfo = serde_json::from_str(&raw).map_err(|_| {
-            let preview = raw.chars().take(200).collect::<String>();
-            AppError::new(
-                "BAD_SIGNATURE",
-                pick(
-                    "无法读取数字签名信息",
-                    "Unable to inspect Authenticode signature",
-                ),
-                match lang {
-                    Lang::Zh => format!("签名查询返回了无法识别的结果：{preview}"),
-                    Lang::En => format!("Unexpected signature check output: {preview}"),
-                },
-            )
-        })?;
-        if sig.status.trim() != "Valid" {
-            return Err(AppError::new(
-                "BAD_SIGNATURE",
-                match lang {
-                    Lang::Zh => format!("数字签名无效（{}）", sig.status.trim()),
-                    Lang::En => format!("Invalid digital signature ({})", sig.status.trim()),
-                },
-                pick(
-                    "安装包可能已损坏或被篡改。请勿安装来源不明的安装包，或重新从官方源下载。",
-                    "The package may be corrupted or tampered with. Do not install untrusted files—re-download from the official CDN.",
-                ),
-            ));
-        }
+        //    （显式加载 Microsoft.PowerShell.Security 并开启 Stop 错误级别，区分组件加载故障与真签名无效）
+        let sig = query_authenticode_signature(msix_path, lang)?;
 
         // 3. 发布者必须精确等于 OpenAI 的商店发布者标识
         let subject = sig.subject.unwrap_or_default();
@@ -237,6 +205,99 @@ fn issuer_cn(dn: &str) -> String {
         .find_map(|p| p.strip_prefix("CN="))
         .unwrap_or(dn)
         .to_string()
+}
+
+#[cfg(windows)]
+fn query_authenticode_signature(msix_path: &Path, lang: Lang) -> Result<SigInfo, AppError> {
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; \
+         Import-Module Microsoft.PowerShell.Security -ErrorAction Stop; \
+         $s = Get-AuthenticodeSignature -LiteralPath {}; \
+         [pscustomobject]@{{ Status = [string]$s.Status; \
+         Subject = [string]$s.SignerCertificate.Subject; \
+         Issuer = [string]$s.SignerCertificate.Issuer }} | ConvertTo-Json -Compress",
+        crate::ps::quote_single(&msix_path.to_string_lossy())
+    );
+    let out = crate::ps::run(&script)?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    parse_and_validate_sig_output(out.status.success(), &stdout, &stderr, lang)
+}
+
+fn verify_component_error(detail: &str, lang: Lang) -> AppError {
+    let clean: String = detail
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(220)
+        .collect();
+    let reason = if clean.is_empty() {
+        String::from(tr(lang, "无返回状态", "empty status"))
+    } else {
+        clean
+    };
+    AppError::new(
+        "VERIFY_COMPONENT_ERROR",
+        tr(
+            lang,
+            "系统数字签名校验组件加载失败",
+            "System signature verification component failed to load",
+        ),
+        match lang {
+            Lang::Zh => format!(
+                "未能调用 Windows PowerShell 的 Microsoft.PowerShell.Security 验签模块（{reason}）。请尝试从资源管理器直接双击启动安装助手（避免继承异常的终端环境变量），或在管理员终端运行 sfc /scannow 修复系统组件后重试；未完成验签前已阻止安装。"
+            ),
+            Lang::En => format!(
+                "Failed to run Windows PowerShell's Microsoft.PowerShell.Security module ({reason}). Launch the installer directly from File Explorer (to avoid inherited terminal environment conflicts) or run 'sfc /scannow' as Administrator. Installation remains blocked until verification succeeds."
+            ),
+        },
+    )
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_and_validate_sig_output(
+    exit_ok: bool,
+    stdout: &str,
+    stderr: &str,
+    lang: Lang,
+) -> Result<SigInfo, AppError> {
+    let err_trimmed = stderr.trim();
+    let out_trimmed = stdout.trim();
+    let fallback_detail = if !err_trimmed.is_empty() {
+        err_trimmed
+    } else {
+        out_trimmed
+    };
+
+    if !exit_ok {
+        return Err(verify_component_error(fallback_detail, lang));
+    }
+
+    let sig: SigInfo = serde_json::from_str(out_trimmed)
+        .map_err(|_| verify_component_error(fallback_detail, lang))?;
+
+    let status = sig.status.trim();
+    if status.is_empty() {
+        return Err(verify_component_error(fallback_detail, lang));
+    }
+
+    if status != "Valid" {
+        return Err(AppError::new(
+            "BAD_SIGNATURE",
+            match lang {
+                Lang::Zh => format!("数字签名无效（{status}）"),
+                Lang::En => format!("Invalid digital signature ({status})"),
+            },
+            tr(
+                lang,
+                "安装包可能已损坏或被篡改。请勿安装来源不明的安装包，或重新从官方源下载。",
+                "The package may be corrupted or tampered with. Do not install untrusted files—re-download from the official CDN.",
+            ),
+        ));
+    }
+
+    Ok(sig)
 }
 
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
@@ -422,5 +483,74 @@ mod tests {
         assert!(!arch_matches_host(&m.arch, "aarch64"));
         assert!(arch_matches_host("arm64", "aarch64"));
         assert!(arch_matches_host("neutral", "aarch64"));
+    }
+
+    #[test]
+    fn distinguishes_component_failure_from_invalid_signature() {
+        // 1. 模块加载失败（非零退出码或空 Status）必须报 VERIFY_COMPONENT_ERROR 而非 BAD_SIGNATURE
+        let autoload_err = parse_and_validate_sig_output(
+            false,
+            "",
+            "Get-AuthenticodeSignature : The 'Get-AuthenticodeSignature' command was found in the module 'Microsoft.PowerShell.Security', but the module could not be loaded. (CouldNotAutoloadMatchingModule)",
+            Lang::Zh,
+        )
+        .unwrap_err();
+        assert_eq!(autoload_err.code, "VERIFY_COMPONENT_ERROR");
+        assert!(autoload_err.hint.contains("CouldNotAutoloadMatchingModule"));
+
+        let empty_status_err = parse_and_validate_sig_output(
+            true,
+            r#"{"Status":"","Subject":"","Issuer":""}"#,
+            "CouldNotAutoloadMatchingModule",
+            Lang::En,
+        )
+        .unwrap_err();
+        assert_eq!(empty_status_err.code, "VERIFY_COMPONENT_ERROR");
+
+        // 2. 真正的无签名或哈希篡改必须继续拒绝并报 BAD_SIGNATURE
+        let tampered = parse_and_validate_sig_output(
+            true,
+            r#"{"Status":"HashMismatch","Subject":"CN=foo","Issuer":"CN=bar"}"#,
+            "",
+            Lang::Zh,
+        )
+        .unwrap_err();
+        assert_eq!(tampered.code, "BAD_SIGNATURE");
+        assert!(tampered.message.contains("HashMismatch"));
+
+        let unsigned = parse_and_validate_sig_output(
+            true,
+            r#"{"Status":"NotSigned","Subject":"","Issuer":""}"#,
+            "",
+            Lang::En,
+        )
+        .unwrap_err();
+        assert_eq!(unsigned.code, "BAD_SIGNATURE");
+        assert!(unsigned.message.contains("NotSigned"));
+
+        // 3. 有效签名正常通过
+        let valid = parse_and_validate_sig_output(
+            true,
+            r#"{"Status":"Valid","Subject":"CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B","Issuer":"O=Microsoft Corporation"}"#,
+            "",
+            Lang::Zh,
+        )
+        .unwrap();
+        assert_eq!(valid.status, "Valid");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_signature_query_ignores_polluted_psmodulepath() {
+        let prev = std::env::var_os("PSModulePath");
+        std::env::set_var("PSModulePath", r"C:\__broken_nonexistent_ps_modules__");
+        let target = crate::ps::powershell_exe();
+        let res = query_authenticode_signature(&target, Lang::Zh);
+        match prev {
+            Some(v) => std::env::set_var("PSModulePath", v),
+            None => std::env::remove_var("PSModulePath"),
+        }
+        let sig = res.expect("powershell.exe signature check must succeed");
+        assert_eq!(sig.status.trim(), "Valid");
     }
 }
