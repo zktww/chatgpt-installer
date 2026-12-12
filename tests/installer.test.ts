@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import type {
   CommandHandlers,
@@ -322,4 +323,31 @@ test('VERIFY_COMPONENT_ERROR retries verification in-place without discarding do
   assert.equal(calls.some((c) => c.name === 'discard_package'), false);
   assert.equal(installer.getSnapshot().screen.step, 'verify');
   assert.equal(installer.getSnapshot().verified?.signature, 'Valid');
+});
+
+test('Rust tauri crate and npm @tauri-apps packages stay on the same major.minor release', () => {
+  const pkgLock = JSON.parse(fs.readFileSync(new URL('../package-lock.json', import.meta.url), 'utf8'));
+  const apiVer = String(pkgLock.packages['node_modules/@tauri-apps/api'].version);
+  const cliVer = String(pkgLock.packages['node_modules/@tauri-apps/cli'].version);
+  const cargoLock = fs.readFileSync(new URL('../src-tauri/Cargo.lock', import.meta.url), 'utf8');
+  const match = cargoLock.match(/name = "tauri"\r?\nversion = "(\d+\.\d+)\.\d+"/);
+  assert.ok(match, 'tauri entry must exist in Cargo.lock');
+  const rustMajorMinor = match[1];
+  assert.equal(apiVer.split('.').slice(0, 2).join('.'), rustMajorMinor);
+  assert.equal(cliVer.split('.').slice(0, 2).join('.'), rustMajorMinor);
+});
+
+test('Tauri CSP preserves runtime style-src unsafe-inline for Fluent UI CSS-in-JS', () => {
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.equal(
+    /<style[\s>]/i.test(html),
+    false,
+    'index.html must not contain inline <style> tags that cause Tauri to inject style-src nonces',
+  );
+  const tauriConf = JSON.parse(
+    fs.readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'),
+  );
+  const disabled = tauriConf?.app?.security?.dangerousDisableAssetCspModification;
+  assert.equal(Array.isArray(disabled) && disabled.includes('style-src'), true);
+  assert.equal(String(tauriConf?.app?.security?.csp).includes("style-src 'self' 'unsafe-inline'"), true);
 });

@@ -74,7 +74,7 @@ async function handle(request) {
     }
 
     if (upstream.status === 200 && !range) {
-      headers.set('Cache-Control', 'public, max-age=300, s-maxage=1800, stale-while-revalidate=86400');
+      headers.set('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
     }
 
     return new Response(request.method === 'HEAD' ? null : upstream.body, {

@@ -455,7 +455,7 @@ checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
 name = "chatgpt-installer"
-version = "1.7.0"
+version = "1.7.3"
 dependencies = [
  "quick-xml",
  "reqwest",
