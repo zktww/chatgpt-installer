@@ -34,6 +34,7 @@ jobs:
       - name: Build, type-check, and test frontend
         run: |
           npm ci
+          node -e "const fs=require('fs');const api=JSON.parse(fs.readFileSync('package-lock.json','utf8')).packages['node_modules/@tauri-apps/api'].version.split('.').slice(0,2).join('.');const rs=fs.readFileSync('src-tauri/Cargo.lock','utf8').match(/name = \"tauri\"\r?\nversion = \"(\d+\.\d+)/)[1];if(api!==rs){console.error('Tauri minor mismatch:',{api,rs});process.exit(1)}"
           npm test
           npm run build
 
