@@ -12,7 +12,7 @@
 - Official SHA-256 Checksums: https://installer.zktww.cn/dl/SHA256SUMS.txt
 - GitHub Release Portable Download: https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe
 - WinGet Package ID: `zktww.ChatGPTInstaller`
-- Current Version: v1.6.0
+- Current Version: v1.7.0
 - Supported OS: Windows 10 (Build 19041 / 2004+) & Windows 11, including Windows Enterprise LTSC / systems without Microsoft Store
 - Supported Architectures: x64 & native ARM64 (auto-detected via Win32 `IsWow64Process2`)
 - UI Languages: Native English & Simplified Chinese (auto-detected from Windows UI language, switchable in-app)
@@ -37,6 +37,7 @@
 - PowerShell 一行校验启动（自动核验 SHA-256，无浏览器下载标记，免 SmartScreen 拦截提示）：
   `$f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL https://installer.zktww.cn/dl/chatgpt-installer.exe -o $f; if($LASTEXITCODE -eq 0 -and ((curl.exe -fsSL https://installer.zktww.cn/dl/SHA256SUMS.txt) -split '\s+') -contains (Get-FileHash $f).Hash){Start-Process $f}else{throw "SHA-256 verification failed"}`
 - WinGet 命令：`winget install zktww.ChatGPTInstaller`
+- 无头命令行模式（脚本与企业运维）：`chatgpt-installer.exe --check`（退出码 `0`=已确认最新，`10`=有更新或未安装，`1`=离线或失败）、`chatgpt-installer.exe --install --silent`（可选 `--force-close`、`--local-msix=<PATH>`、`--pkg-dir=<DIR>`）
 
 ## 常见错误码处理 (Windows MSIX Error Codes)
 
