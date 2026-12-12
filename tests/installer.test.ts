@@ -336,3 +336,18 @@ test('Rust tauri crate and npm @tauri-apps packages stay on the same major.minor
   assert.equal(apiVer.split('.').slice(0, 2).join('.'), rustMajorMinor);
   assert.equal(cliVer.split('.').slice(0, 2).join('.'), rustMajorMinor);
 });
+
+test('Tauri CSP preserves runtime style-src unsafe-inline for Fluent UI CSS-in-JS', () => {
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.equal(
+    /<style[\s>]/i.test(html),
+    false,
+    'index.html must not contain inline <style> tags that cause Tauri to inject style-src nonces',
+  );
+  const tauriConf = JSON.parse(
+    fs.readFileSync(new URL('../src-tauri/tauri.conf.json', import.meta.url), 'utf8'),
+  );
+  const disabled = tauriConf?.app?.security?.dangerousDisableAssetCspModification;
+  assert.equal(Array.isArray(disabled) && disabled.includes('style-src'), true);
+  assert.equal(String(tauriConf?.app?.security?.csp).includes("style-src 'self' 'unsafe-inline'"), true);
+});

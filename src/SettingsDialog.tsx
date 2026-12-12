@@ -3,7 +3,7 @@ import {
   Input, MessageBar, MessageBarBody, Radio, RadioGroup, Spinner, Switch, Textarea,
 } from '@fluentui/react-components';
 import {
-  Alert24Regular, ArrowClockwise24Regular, Delete24Regular, FolderOpen20Regular, FolderOpen24Regular, LocalLanguage24Regular,
+  Alert24Regular, ArrowClockwise24Regular, Delete24Regular, FolderOpen24Regular, LocalLanguage24Regular,
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState } from 'react';
 import { appError } from './backend';
@@ -265,7 +265,7 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
             </form>
             {!installer.demo && (
               <div className="dir-action-row">
-                <Button icon={<FolderOpen20Regular />} disabled={busy} onClick={() => void saveDirectory()}>
+                <Button appearance="secondary" disabled={busy} onClick={() => void saveDirectory()}>
                   {s.browseBtn}
                 </Button>
                 <Button appearance="subtle" disabled={busy} onClick={() => void installer.openDirectory()}>

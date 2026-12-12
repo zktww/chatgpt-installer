@@ -5,6 +5,7 @@
 html, body, #root {
   height: 100%;
   margin: 0;
+  background: var(--workspace-bg);
 }
 
 button, input, textarea {
@@ -134,10 +135,16 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
   background: var(--shell-bg);
 }
 
-.brand, .app-bar-actions {
+.brand {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.app-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .brand {
@@ -614,7 +621,7 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
 .version-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .version-card strong {
@@ -884,16 +891,19 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
   border-top: 1px solid var(--surface-border);
 }
 
-.footer-inner, .footer-actions {
+.footer-inner {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  justify-content: space-between;
+  min-height: 58px;
+  padding-block: 10px;
 }
 
-.footer-inner {
-  justify-content: space-between;
-  min-height: 56px;
-  padding-block: 9px;
+.footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
 }
 
 .footer-status {
@@ -1017,11 +1027,67 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
   --colorBrandBackgroundPressed: var(--colorPaletteDarkRedForeground2);
 }
 
-.lang-quick-btn.fui-Button {
-  min-width: 38px;
-  padding-inline: 8px;
-  font-size: 12px;
+.installer .fui-Button,
+.settings-surface .fui-Button,
+.confirm-surface .fui-Button {
   font-weight: 600;
+  letter-spacing: .005em;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease, box-shadow .14s ease;
+}
+
+.footer-actions .fui-Button {
+  min-height: 34px;
+  padding-inline: 16px;
+  font-size: 13px;
+}
+
+.footer-actions .primary-cta.fui-Button {
+  min-width: 96px;
+  padding-inline: 18px;
+  box-shadow: 0 1px 2px #094a3824;
+}
+
+.topbar-btn.fui-Button {
+  min-height: 30px;
+  padding-inline: 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.topbar-btn.fui-Button:hover:not(:disabled) {
+  color: var(--hero-ink);
+}
+
+.lang-quick-btn.fui-Button {
+  min-width: 36px;
+  padding-inline: 9px;
+  font-size: 12px;
+}
+
+.card-action-btn.fui-Button,
+.setting-row .fui-Button {
+  min-height: 30px;
+  padding-inline: 13px;
+  font-size: 12.5px;
+}
+
+.card-open-btn.fui-Button {
+  min-height: 30px;
+  padding-inline: 13px;
+  background: var(--brand-tint);
+  color: var(--brand-ink);
+  font-size: 12.5px;
+}
+
+.card-open-btn.fui-Button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand-tint) 76%, var(--colorBrandBackground) 24%);
+  color: var(--brand-ink);
+}
+
+.card-open-btn.fui-Button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--brand-tint) 64%, var(--colorBrandBackground) 36%);
+  color: var(--brand-ink);
 }
 
 .lang-segmented {

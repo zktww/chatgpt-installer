@@ -4,9 +4,7 @@ import {
 } from '@fluentui/react-components';
 import type { BrandVariants } from '@fluentui/react-components';
 import {
-  ArrowClockwise20Regular, ArrowLeft20Regular, ArrowRight20Regular, Box24Regular, Checkmark16Regular, Copy20Regular,
-  Dismiss16Regular, FolderOpen20Regular, LockClosed20Regular, Open20Regular, Pause20Regular, Play20Regular,
-  Settings20Regular, Warning16Regular, Warning24Regular,
+  Box24Regular, Checkmark16Regular, Dismiss16Regular, Warning16Regular, Warning24Regular,
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
@@ -37,8 +35,34 @@ const emeraldBrand: BrandVariants = {
   150: '#cef3e8',
   160: '#ebfbf6',
 };
-const lightTheme = createLightTheme(emeraldBrand);
-const darkTheme = createDarkTheme(emeraldBrand);
+const lightTheme = {
+  ...createLightTheme(emeraldBrand),
+  borderRadiusSmall: '6px',
+  borderRadiusMedium: '7px',
+  borderRadiusLarge: '10px',
+  borderRadiusXLarge: '12px',
+  colorNeutralStroke1: '#cfded9',
+  colorNeutralStroke1Hover: '#b5cbc4',
+  colorNeutralStroke1Pressed: '#9fbab1',
+  colorNeutralBackground1Hover: '#f2f7f5',
+  colorNeutralBackground1Pressed: '#e8f1ee',
+  colorSubtleBackgroundHover: '#eaf3ef',
+  colorSubtleBackgroundPressed: '#dfece7',
+};
+const darkTheme = {
+  ...createDarkTheme(emeraldBrand),
+  borderRadiusSmall: '6px',
+  borderRadiusMedium: '7px',
+  borderRadiusLarge: '10px',
+  borderRadiusXLarge: '12px',
+  colorNeutralStroke1: '#334440',
+  colorNeutralStroke1Hover: '#435954',
+  colorNeutralStroke1Pressed: '#4f6862',
+  colorNeutralBackground1Hover: '#212b29',
+  colorNeutralBackground1Pressed: '#273330',
+  colorSubtleBackgroundHover: '#212d2a',
+  colorSubtleBackgroundPressed: '#283633',
+};
 
 const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
 const subscribeTheme = (change: () => void) => {
@@ -125,12 +149,12 @@ function Footer({ state, installer, copyLog }: {
   let status: ReactNode;
   let actions: ReactNode;
   const back = (disabled = false) => (
-    <Button appearance="subtle" disabled={disabled} icon={<ArrowLeft20Regular />} onClick={() => installer.back()}>
+    <Button appearance="subtle" disabled={disabled} onClick={() => installer.back()}>
       {msg.back}
     </Button>
   );
   const next = (label: string, onClick: () => void, disabled = false) => (
-    <Button appearance="primary" icon={<ArrowRight20Regular />} iconPosition="after" disabled={disabled} onClick={onClick}>
+    <Button appearance="primary" className="primary-cta" disabled={disabled} onClick={onClick}>
       {label}
     </Button>
   );
@@ -142,7 +166,7 @@ function Footer({ state, installer, copyLog }: {
       const locked = !state.ready || !!app?.auto_update_running;
       status = app?.auto_update_running ? msg.scheduledRunning : msg.welcomeHint;
       actions = <>
-        <Button appearance="secondary" icon={<FolderOpen20Regular />} disabled={locked}
+        <Button appearance="secondary" disabled={locked}
           onClick={() => void installer.pickLocalPackage()}>
           {msg.installLocal}
         </Button>
@@ -154,7 +178,7 @@ function Footer({ state, installer, copyLog }: {
       status = screen.checks ? environmentPassed(screen) ? msg.canContinueDownload : msg.fixFailedChecks : '';
       actions = <>
         {back()}
-        <Button appearance="secondary" disabled={screen.checks === null && !screen.error} icon={<ArrowClockwise20Regular />}
+        <Button appearance="secondary" disabled={screen.checks === null && !screen.error}
           onClick={() => void installer.checkEnvironment()}>{msg.recheck}</Button>
         {next(msg.next, () => installer.enterDownload(), !environmentPassed(screen))}
       </>;
@@ -166,11 +190,11 @@ function Footer({ state, installer, copyLog }: {
       actions = <>
         {back(!paused && !complete)}
         {complete ? next(msg.verifyPackage, () => void installer.verify()) : paused ? (
-          <Button appearance="primary" icon={<Play20Regular />} onClick={() => void installer.startDownload()}>
+          <Button appearance="primary" className="primary-cta" onClick={() => void installer.startDownload()}>
             {msg.resumeDownload}
           </Button>
         ) : (
-          <Button appearance="secondary" disabled={download.status !== 'running'} icon={<Pause20Regular />}
+          <Button appearance="secondary" disabled={download.status !== 'running'}
             onClick={() => void installer.pauseDownload()}>
             {download.status === 'pausing' ? msg.pausing : msg.pauseDownload}
           </Button>
@@ -189,8 +213,8 @@ function Footer({ state, installer, copyLog }: {
         : msg.keepWindowOpen;
       if (screen.elevation === 'needed') {
         actions = <>
-          <Button onClick={() => installer.cancelElevation()}>{msg.cancel}</Button>
-          <Button appearance="primary" icon={<LockClosed20Regular />} onClick={() => void installer.elevate()}>
+          <Button appearance="secondary" onClick={() => installer.cancelElevation()}>{msg.cancel}</Button>
+          <Button appearance="primary" className="primary-cta" onClick={() => void installer.elevate()}>
             {msg.continueBtn}
           </Button>
         </>;
@@ -198,32 +222,32 @@ function Footer({ state, installer, copyLog }: {
       break;
     case 'complete':
       if (app?.cross_account_admin) {
-        actions = <Button appearance="primary" onClick={() => void installer.exit()}>{msg.close}</Button>;
+        actions = <Button appearance="primary" className="primary-cta" onClick={() => void installer.exit()}>{msg.close}</Button>;
       } else {
         status = <CloseCountdown installer={installer} locale={locale} />;
         actions = <>
-          <Button onClick={() => void installer.exit()}>{msg.close}</Button>
-          <Button appearance="primary" icon={<Open20Regular />} iconPosition="after"
+          <Button appearance="secondary" onClick={() => void installer.exit()}>{msg.close}</Button>
+          <Button appearance="primary" className="primary-cta"
             onClick={() => void installer.launch()}>{msg.launchChatGPT}</Button>
         </>;
       }
       break;
     case 'uninstalled':
-      actions = <Button appearance="primary" onClick={() => installer.home()}>{msg.backHome}</Button>;
+      actions = <Button appearance="primary" className="primary-cta" onClick={() => installer.home()}>{msg.backHome}</Button>;
       break;
     case 'error': {
       const repickLocal = screen.source === 'verify' && state.localPackage !== null;
       actions = <>
-        <Button appearance="subtle" disabled={!state.ready} icon={<ArrowLeft20Regular />} onClick={() => installer.back()}>
+        <Button appearance="subtle" disabled={!state.ready} onClick={() => installer.back()}>
           {msg.backHome}
         </Button>
-        <Button {...restoreFocus} icon={<Copy20Regular />} onClick={copyLog}>{msg.copyLog}</Button>
+        <Button {...restoreFocus} appearance="secondary" onClick={copyLog}>{msg.copyLog}</Button>
         {repickLocal ? (
-          <Button appearance="primary" icon={<FolderOpen20Regular />} onClick={() => void installer.pickLocalPackage()}>
+          <Button appearance="primary" className="primary-cta" onClick={() => void installer.pickLocalPackage()}>
             {msg.changeLocal}
           </Button>
         ) : (
-          <Button appearance="primary" icon={<ArrowClockwise20Regular />} onClick={() => void screen.retry()}>
+          <Button appearance="primary" className="primary-cta" onClick={() => void screen.retry()}>
             {msg.retry}
           </Button>
         )}
@@ -349,12 +373,13 @@ export function App({ installer }: { installer: Installer }) {
             </div>
           )}
           {installer.demo && <Badge appearance="tint" color="informative">{msg.demoBadge}</Badge>}
-          <Button appearance="subtle" size="small" className="lang-quick-btn"
+          <Button appearance="subtle" size="small" className="topbar-btn lang-quick-btn"
             aria-label={msg.langQuickSwitchAria} disabled={!canOpenSettings}
             onClick={() => void installer.quickToggleLanguage()}>
             {msg.langQuickSwitch}
           </Button>
-          <Button {...restoreFocus} appearance="subtle" icon={<Settings20Regular />} disabled={!canOpenSettings}
+          <Button {...restoreFocus} appearance="subtle" size="small" className="topbar-btn"
+            disabled={!canOpenSettings}
             onClick={() => setDialog({ entry: 'settings', open: true })}>{msg.settingsBtn}</Button>
         </div>
       </header>

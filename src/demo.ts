@@ -2,8 +2,8 @@ import type { AutoMode, CommandHandlers, FileDropPayload, InstallerBackend, Inst
 import { detectBrowserLocale } from './i18n';
 import type { LanguagePref, Locale } from './i18n';
 
-const PACKAGE_SIZE = 727_711_744;
-const LATEST_VERSION = '26.1201.5006.0';
+const PACKAGE_SIZE = 773_849_088;
+const LATEST_VERSION = '26.1209.2770.0';
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export function createDemoBackend(): InstallerBackend {

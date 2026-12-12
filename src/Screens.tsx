@@ -2,10 +2,10 @@ import {
   Badge, Button, MessageBar, MessageBarBody, ProgressBar, Skeleton, SkeletonItem, Spinner, useRestoreFocusTarget,
 } from '@fluentui/react-components';
 import {
-  ArrowCircleUp24Regular, ArrowClockwise20Regular, ArrowDownload24Regular, ArrowSync24Regular, Box24Regular, CheckmarkCircle20Regular,
+  ArrowCircleUp24Regular, ArrowDownload24Regular, ArrowSync24Regular, Box24Regular, CheckmarkCircle20Regular,
   CheckmarkCircle24Regular, ClipboardTaskListLtr24Regular, CloudArrowDown24Regular, Desktop20Regular,
-  DesktopArrowDown24Regular, ErrorCircle24Regular, FolderOpen20Regular, Info16Regular, Info24Regular, LockClosed24Regular,
-  Open20Regular, ShieldCheckmark24Regular, Warning20Regular, Warning24Regular,
+  DesktopArrowDown24Regular, ErrorCircle24Regular, Info16Regular, Info24Regular, LockClosed24Regular,
+  ShieldCheckmark24Regular, Warning20Regular, Warning24Regular,
 } from '@fluentui/react-icons';
 import type { ReactNode } from 'react';
 import officialIcon from './assets/chatgpt-official.png';
@@ -93,10 +93,10 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
         </div>
         <div className="version-actions">
           {checked?.installed && !app?.cross_account_admin && (
-            <Button appearance="subtle" icon={<Open20Regular />} aria-label={msg.openAppAria}
+            <Button appearance="subtle" size="small" className="card-open-btn" aria-label={msg.openAppAria}
               disabled={!!checking} onClick={() => void installer.openInstalled()}>{msg.openAppBtn}</Button>
           )}
-          <Button appearance="secondary" icon={<ArrowClockwise20Regular />} disabled={!!checking}
+          <Button appearance="secondary" size="small" className="card-action-btn" disabled={!!checking}
             onClick={() => void installer.checkUpdate()}>{msg.checkUpdateBtn}</Button>
         </div>
       </div>
@@ -261,9 +261,11 @@ function VerifyScreen({ state, installer, checking }: { state: InstallerState; i
             </div>
             <p title={state.localPackage}>{state.localPackage}</p>
           </div>
-          <Button size="small" appearance="subtle" icon={<FolderOpen20Regular />} disabled={checking}
-            aria-label={msg.changeLocalAria} title={msg.changeLocalAria}
-            onClick={() => void installer.pickLocalPackage()} />
+          <Button size="small" appearance="secondary" className="card-action-btn" disabled={checking}
+            aria-label={msg.changeLocalAria}
+            onClick={() => void installer.pickLocalPackage()}>
+            {msg.changeLocalBtn}
+          </Button>
         </div>
       )}
       <CheckList locale={state.locale} items={[
