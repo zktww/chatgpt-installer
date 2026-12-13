@@ -60,55 +60,70 @@
     return 0;
   }
 
+  function pinInstallerRelease(tag) {
+    const labels = document.querySelectorAll('[data-release-tag]');
+    // HTML can be deployed ahead of a GitHub release or outlive an API cache entry.
+    // Keep the working latest links and omit the badge when the versions conflict.
+    if (typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag) ||
+        [...labels].some(el => compareVersion(tag, el.textContent) < 0)) return;
+    const releases = 'https://github.com/zktww/chatgpt-installer/releases';
+    const pin = href => {
+      const url = new URL(href);
+      url.searchParams.set('version', tag.slice(1));
+      return url.href;
+    };
+    document.querySelectorAll('a[href^="/dl/"]').forEach(link => { link.href = pin(link.href); });
+    document.querySelectorAll('[data-copy-portable]').forEach(button => {
+      button.dataset.copy = pin(button.dataset.copy);
+    });
+    document.querySelectorAll('[data-github-portable]').forEach(link => {
+      link.href = releases + '/download/' + tag + '/chatgpt-installer.exe';
+    });
+    labels.forEach(el => {
+      el.closest('a').href = releases + '/tag/' + tag;
+      el.textContent = tag;
+      el.hidden = false;
+    });
+  }
+
   async function syncLatestVersion() {
+    const isEn = document.documentElement.lang.startsWith('en');
+    const version = document.querySelector('[data-official-ver]');
+    version.textContent = isEn ? 'Checking…' : '查询中…';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let data;
     try {
-      const res = await fetch('/api/latest', { credentials: 'omit' });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && typeof data.tag === 'string' && /^v\d+\.\d+\.\d+$/.test(data.tag)) {
-        document.querySelectorAll('[data-release-tag]').forEach((el) => {
-          if (compareVersion(data.tag, el.textContent) > 0) {
-            el.textContent = data.tag;
-          }
-        });
-      }
-      const off = data && data.official;
-      if (off && typeof off.version === 'string' && /^\d+(?:\.\d+){1,4}$/.test(off.version)) {
-        const nextTag = `v${off.version}`;
-        let allowMetaUpdate = true;
-        document.querySelectorAll('[data-official-ver]').forEach((el) => {
-          const cmp = compareVersion(nextTag, el.textContent);
-          if (cmp >= 0) {
-            el.textContent = nextTag;
-          } else {
-            allowMetaUpdate = false;
-          }
-        });
-        if (allowMetaUpdate && (off.updatedAt || off.sizeMb)) {
-          const isEn = (document.documentElement.lang || '').toLowerCase().startsWith('en');
-          const parts = [];
-          if (off.updatedAt) {
-            parts.push(isEn ? `Released ${off.updatedAt}` : `${off.updatedAt} 发布`);
-          }
-          if (off.sizeMb) {
-            parts.push(`${off.sizeMb} MB`);
-          }
-          if (parts.length > 0) {
-            const metaText = parts.join(' · ');
-            document.querySelectorAll('[data-official-meta]').forEach((el) => {
-              el.textContent = metaText;
-            });
-          }
-        }
-      }
+      const res = await fetch('/api/latest', { credentials: 'omit', signal: controller.signal });
+      if (res.ok) data = await res.json();
     } catch {
-      // Ignore network errors and keep static HTML version
+      // Downloads still work when the metadata service is unavailable.
+    } finally {
+      clearTimeout(timer);
+    }
+    pinInstallerRelease(data?.tag);
+    const pkg = data?.official;
+    if (typeof pkg?.version !== 'string' || !/^\d+(?:\.\d+){1,4}$/.test(pkg.version)) {
+      version.textContent = isEn ? 'Unavailable' : '版本暂无法确认';
+      return;
+    }
+    version.textContent = 'v' + pkg.version;
+    document.querySelector('.live-dot').hidden = false;
+    const parts = [];
+    if (/^\d{4}-\d{2}-\d{2}$/.test(pkg.updatedAt)) {
+      parts.push((isEn ? 'File updated ' : '文件更新于 ') + pkg.updatedAt);
+    }
+    if (Number.isSafeInteger(pkg.sizeMb) && pkg.sizeMb > 0) parts.push(pkg.sizeMb + ' MiB');
+    if (parts.length) {
+      const meta = document.querySelector('[data-official-meta]');
+      meta.textContent = parts.join(' · ');
+      meta.hidden = false;
+      document.querySelector('.live-sep').hidden = false;
     }
   }
 
-  window.addEventListener('load', () => {
-    void syncLatestVersion();
-  }, { once: true });
+  // The script is deferred. Start before the large product screenshots finish loading.
+  void syncLatestVersion();
 
   document.addEventListener('click', async (event) => {
     const langLink = event.target.closest('.lang-switch[href]');
@@ -129,7 +144,7 @@
     const dlLink = event.target.closest('a[href]');
     if (dlLink) {
       const href = dlLink.getAttribute('href') || '';
-      if (href.endsWith('.exe')) {
+      if (dlLink.pathname.endsWith('.exe')) {
         const isSetup = href.includes('setup.exe');
         const channel = href.startsWith('/dl/') || href.includes('installer.zktww.cn/dl/')
           ? 'edge_direct'
@@ -160,7 +175,7 @@
       ? 'winget'
       : (value.startsWith('curl.exe ') || value.includes('Start-Process '))
         ? 'powershell'
-        : value.endsWith('.exe')
+        : trigger.hasAttribute('data-copy-portable')
           ? 'exe_direct_url'
           : 'site_url';
 

@@ -71,6 +71,74 @@ mod win_cli {
     }
 
     #[test]
+    fn check_json_stays_read_only_with_silent_flag() {
+        let tmp = TempDir::new("json");
+        let out = Command::new(BIN)
+            .args(["--check", "--json", "--silent"])
+            .arg(format!("--data-dir={}", tmp.0.display()))
+            .env("HTTPS_PROXY", "http://127.0.0.1:1")
+            .env_remove("NO_PROXY")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(value["remote_confirmed"], false);
+        assert!(out.stderr.is_empty());
+    }
+
+    #[test]
+    fn diagnose_offline_reports_components_without_proxy_credentials() {
+        let tmp = TempDir::new("diagnose");
+        let out = Command::new(BIN)
+            .args(["--diagnose", "--json", "--silent"])
+            .arg(format!("--data-dir={}", tmp.0.display()))
+            .arg(format!("--pkg-dir={}", tmp.0.display()))
+            .env("HTTPS_PROXY", "http://probe_user:dummy_secret@127.0.0.1:1")
+            .env_remove("NO_PROXY")
+            .output()
+            .unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(data["ok"], false);
+        let items = data["checks"].as_array().unwrap();
+        for name in ["net", "dns", "proxy", "components", "installed"] {
+            assert!(items.iter().any(|i| i["id"] == name));
+        }
+        assert!(!data.to_string().contains("dummy_secret"));
+        assert!(!tmp.0.join("ChatGPT-x64.msix").exists());
+        assert!(!tmp.0.join("ChatGPT-arm64.msix").exists());
+    }
+
+    #[test]
+    fn invalid_scopes_fail_before_install_and_produce_json_lines() {
+        let tmp = TempDir::new("bad-scope");
+        let log = tmp.0.join("result with spaces.jsonl");
+        for flag in ["--scope=all", "--arch=x64"] {
+            let out = Command::new(BIN)
+                .args(["--install", "--silent", "--json", flag])
+                .arg(format!("--data-dir={}", tmp.0.display()))
+                .arg(format!("--log-file={}", log.display()))
+                .arg(format!(
+                    "--local-msix={}",
+                    tmp.0.join("missing.msix").display()
+                ))
+                .output()
+                .unwrap();
+            let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(out.status.code(), Some(1));
+            assert_eq!(result["exit_code"], 1);
+            assert_eq!(result["error"]["code"], "BAD_ARGS");
+            assert!(out.stderr.is_empty());
+        }
+        let text = std::fs::read_to_string(log).unwrap();
+        assert_eq!(text.lines().count(), 2);
+        for line in text.lines() {
+            let row: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(row["exit_code"], 1);
+        }
+    }
+
+    #[test]
     fn check_default_runs_without_webview2_stderr_noise() {
         let tmp = TempDir::new("online");
         let data_arg = format!("--data-dir={}", tmp.0.display());

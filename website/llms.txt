@@ -9,35 +9,34 @@
 - Latest Releases: https://github.com/zktww/chatgpt-installer/releases/latest
 - Direct Portable Download (Edge-accelerated 6.0 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer.exe
 - Direct NSIS Setup Download (2.2 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer-setup.exe
-- Official SHA-256 Checksums: https://installer.zktww.cn/dl/SHA256SUMS.txt
+- Installer release SHA-256 checksums: https://installer.zktww.cn/dl/SHA256SUMS.txt
 - GitHub Release Portable Download: https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe
 - WinGet Package ID: `zktww.ChatGPTInstaller`
 - Current Version: v1.7.3
 - Supported OS: Windows 10 (Build 19041 / 2004+) & Windows 11, including Windows Enterprise LTSC / systems without Microsoft Store
-- Supported Architectures: x64 & native ARM64 (auto-detected via Win32 `IsWow64Process2`)
+- ChatGPT packages: x64 & ARM64 (auto-detected via Win32 `IsWow64Process2`)
 - UI Languages: Native English & Simplified Chinese (auto-detected from Windows UI language, switchable in-app)
 
 ## 解决的核心问题 (Problems Solved)
 
 1. **无需微软商店，绕过商店锁区与滞后**：Windows 默认中国区无法在 Microsoft Store 获取 ChatGPT，或出现 `0x80072EFD`、一直卡在“正在开始下载”；Windows LTSC 甚至无应用商店。本工具直连 OpenAI 官方 CDN (`persistent.oaistatic.com/codex-app-prod/`) 拉取最新原包。
-2. **4 连接分段并发加速 + 断点续传与防串包**：官方 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix` 体积约 700 MB–1 GB+（展开约 1.65 GB）。支持 4 连接分段并发 Range 下载加速、25 秒断流自动重连、暂停与重启软件后精确续传，并通过 `ETag` / `If-Range` 防止跨版本分片错拼；支持自定义缓存目录与安装后保留离线 `.msix` 包。
+2. **自适应分段并发加速 + 断点续传与防串包**：官方 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix` 体积约 700 MB–1 GB+（展开约 1.65 GB）。支持自适应分段并发 Range 下载加速、25 秒断流自动重连、暂停与重启软件后精确续传，并通过 `ETag` / `If-Range` 防止跨版本分片错拼；支持自定义缓存目录与安装后保留离线 `.msix` 包。
 3. **安装前本地四重安全验签（支持直接拖入本地 `.msix` 离线验签安装）**：
    - `Get-AuthenticodeSignature` 数字签名状态必须为 `Valid`
    - 签名证书发布者 `Subject` 精确匹配 OpenAI 官方 ID (`CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B`)
    - 证书颁发者 `Issuer` 必须归属 `O=Microsoft Corporation` 代码签名根链
    - 解析包内 `AppxManifest.xml`，核对 `OpenAI.Codex` 包身份、发布者与本机物理 CPU 架构一致
-4. **自动排障与无损升级**：
-   - 遇到系统禁用旁加载 (`0x80073CFD`) 时，按需请求一次管理员权限开启 `AllowAllTrustedApps` 并继续安装，支持企业标准账号跨账户 UAC 提权不重下安装包
-   - 安装或覆盖更新时自动检测运行中的 ChatGPT 并优雅弹窗确认，基于 `Add-AppxPackage` 原生语义保留已登录账号与本地聊天记录
+4. **安装诊断与原位更新**：
+   - 遇到系统禁用旁加载 (`0x80073CFD`) 时，经用户确认后修复本地旁加载设置，不改写组织策略，支持企业标准账号跨账户 UAC 提权不重下安装包
+   - 安装或覆盖更新时自动检测运行中的 ChatGPT 并优雅弹窗确认，使用 `Add-AppxPackage` 原位更新，不主动清理应用数据。更新后可能需要重新登录
    - 支持可选每日自动更新检查（仅提醒 / 后台静默更新）及一键干净卸载
 
 ## 快速安装方式 (Quick Start)
 
 - 便携单文件版（推荐）：下载 `chatgpt-installer.exe`（约 6.0 MB）双击运行，免安装即开即用
-- PowerShell 一行校验启动（自动核验 SHA-256，无浏览器下载标记，免 SmartScreen 拦截提示）：
-  `$f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL https://installer.zktww.cn/dl/chatgpt-installer.exe -o $f; if($LASTEXITCODE -eq 0 -and ((curl.exe -fsSL https://installer.zktww.cn/dl/SHA256SUMS.txt) -split '\s+') -contains (Get-FileHash $f).Hash){Start-Process $f}else{throw "SHA-256 verification failed"}`
+- PowerShell 下载与校验命令见 https://installer.zktww.cn/#cli 。命令会将便携版助手与同一版本的 SHA256SUMS.txt 比对，匹配后启动。来源不明或摘要不符请勿运行。
 - WinGet 命令：`winget install zktww.ChatGPTInstaller`
-- 无头命令行模式（脚本与企业运维）：`chatgpt-installer.exe --check`（退出码 `0`=已确认最新，`10`=有更新或未安装，`1`=离线或失败）、`chatgpt-installer.exe --install --silent`（可选 `--force-close`、`--local-msix=<PATH>`、`--pkg-dir=<DIR>`）
+- 无头命令行模式（脚本与企业运维）：`--download-only` 仅下载并校验，`--check --json` 输出结构化结果。`chatgpt-installer.exe --check`（退出码 `0`=已确认最新，`10`=有更新或未安装，`1`=离线或失败）、`chatgpt-installer.exe --install --silent`（可选 `--force-close`、`--local-msix=<PATH>`、`--pkg-dir=<DIR>`）
 
 ## 常见错误码处理 (Windows MSIX Error Codes)
 
@@ -48,5 +47,5 @@
 
 ## 隐私与免责声明 (Privacy & Disclaimer)
 
-- 纯本地工具：无任何后端服务器、无账号体系、无广告、无统计埋点与遥测回传。
+- 桌面助手无遥测。ChatGPT 原包从 OpenAI 下载并在本机验签。助手自身查版使用 installer.zktww.cn 和 GitHub Releases，可在设置中关闭。网站使用 Google Analytics 统计访问、下载点击、复制操作及语言切换。
 - 独立开源项目，基于 MIT 协议发布，与 OpenAI 及 Microsoft 无任何隶属或官方背书关系。ChatGPT 为 OpenAI 的商标。

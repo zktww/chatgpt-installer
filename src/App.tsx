@@ -6,16 +6,17 @@ import type { BrandVariants } from '@fluentui/react-components';
 import {
   Box24Regular, Checkmark16Regular, Dismiss16Regular, Warning16Regular, Warning24Regular,
 } from '@fluentui/react-icons';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import appIcon from './assets/app-icon.png';
 import { t } from './i18n';
 import type { Locale } from './i18n';
 import { ScreenContent, stepIds } from './Screens';
-import { SettingsDialog } from './SettingsDialog';
 import type { DialogEntry } from './SettingsDialog';
-import { environmentPassed } from './installer';
+import { environmentPassed, homeAction } from './installer';
 import type { Installer, InstallerState } from './installer';
+
+const SettingsDialog = lazy(async () => ({ default: (await import('./SettingsDialog')).SettingsDialog }));
 
 const emeraldBrand: BrandVariants = {
   10: '#041f18',
@@ -75,13 +76,14 @@ function Sidebar({ state, installer }: { state: InstallerState; installer: Insta
   const msg = t(locale);
   const current = screen.step === 'error' ? screen.source
     : screen.step === 'uninstall' || screen.step === 'uninstalled' ? 'welcome' : screen.step;
-  const currentIndex = stepIds.indexOf(current);
+  const steps = state.mode === 'download' ? stepIds.filter(id => id !== 'install' && id !== 'complete') : stepIds;
+  const currentIndex = steps.findIndex(id => id === current);
   return (
     <aside className="sidebar">
       <nav aria-labelledby="steps-label">
         <h2 id="steps-label">{msg.workflowTitle}</h2>
         <ol className="step-list">
-          {stepIds.map((id, index) => {
+          {steps.map((id, index) => {
             const active = id === current;
             const error = active && screen.step === 'error';
             const skippedLocal = localPackage !== null && (id === 'environment' || id === 'download');
@@ -140,12 +142,11 @@ function CloseCountdown({ installer, locale }: { installer: Installer; locale: L
   return seconds > 0 ? <span className="digits">{t(locale).footer.autoClose(seconds)}</span> : null;
 }
 
-function Footer({ state, installer, copyLog }: {
-  state: InstallerState; installer: Installer; copyLog: () => void;
+function Footer({ state, installer, diagnose }: {
+  state: InstallerState; installer: Installer; diagnose: () => void;
 }) {
-  const { screen, update, app, download, locale } = state;
+  const { screen, app, download, locale, launchStatus } = state;
   const msg = t(locale).footer;
-  const restoreFocus = useRestoreFocusTarget();
   let status: ReactNode;
   let actions: ReactNode;
   const back = (disabled = false) => (
@@ -161,16 +162,33 @@ function Footer({ state, installer, copyLog }: {
 
   switch (screen.step) {
     case 'welcome': {
-      const result = update.status === 'checked' ? update.result : null;
-      const label = result?.has_update ? msg.startUpdate : result?.installed ? msg.reinstall : msg.startInstall;
-      const locked = !state.ready || !!app?.auto_update_running;
-      status = app?.auto_update_running ? msg.scheduledRunning : msg.welcomeHint;
+      const primary = homeAction(state);
+      const label = {
+        resume: t(locale).welcome.resumeTask, open: msg.openChatGPT, update: msg.startUpdate,
+        guided: msg.guided, install: msg.startInstall,
+      }[primary];
+      const run = () => {
+        if (primary === 'resume') return installer.resumeTask();
+        if (primary === 'open') return installer.launch();
+        return installer.begin(primary === 'guided' ? 'guided' : 'quick');
+      };
+      const locked = !state.ready || !!app?.auto_update_running || launchStatus === 'pending';
+      if (app?.auto_update_running) status = msg.scheduledRunning;
+      else if (launchStatus === 'failed' || primary === 'open' || primary === 'guided') {
+        status = <Button appearance="subtle" size="small" disabled={locked}
+          onClick={diagnose}>{t(locale).settings.titles.diagnose}</Button>;
+      } else if (primary !== 'resume') {
+        status = <Button appearance="subtle" size="small" disabled={locked} title={msg.welcomeHint}
+          onClick={() => void installer.begin('guided')}>{msg.guided}</Button>;
+      }
       actions = <>
         <Button appearance="secondary" disabled={locked}
           onClick={() => void installer.pickLocalPackage()}>
           {msg.installLocal}
         </Button>
-        {next(label, () => void installer.checkEnvironment(), locked)}
+        <Button appearance="secondary" disabled={locked}
+          onClick={() => void installer.begin('download')}>{msg.downloadOnly}</Button>
+        {next(launchStatus === 'pending' ? msg.launching : label, () => void run(), locked)}
       </>;
       break;
     }
@@ -203,15 +221,21 @@ function Footer({ state, installer, copyLog }: {
       break;
     }
     case 'verify':
+      if (state.mode === 'download' && state.verified) {
+        status = msg.allChecksPassed;
+        actions = <><Button appearance="subtle" onClick={() => installer.home()}>{msg.backHome}</Button>
+          {next(msg.openFolder, () => void installer.openDirectory())}</>;
+        break;
+      }
       status = screen.checking ? msg.verifying : msg.allChecksPassed;
       actions = <>{back(screen.checking)}{next(msg.install, () => void installer.install(), !state.verified)}</>;
       break;
     case 'install':
     case 'uninstall':
-      status = screen.elevation ? msg.needAdmin
+      status = screen.elevation === 'repair' ? msg.repair : screen.elevation ? msg.needAdmin
         : (screen.step === 'install' && screen.confirmClose) ? msg.confirmCloseStatus
         : msg.keepWindowOpen;
-      if (screen.elevation === 'needed') {
+      if (screen.elevation === 'needed' || screen.elevation === 'repair') {
         actions = <>
           <Button appearance="secondary" onClick={() => installer.cancelElevation()}>{msg.cancel}</Button>
           <Button appearance="primary" className="primary-cta" onClick={() => void installer.elevate()}>
@@ -221,14 +245,15 @@ function Footer({ state, installer, copyLog }: {
       }
       break;
     case 'complete':
-      if (app?.cross_account_admin) {
+      if (screen.provisionedOnly || app?.cross_account_admin) {
         actions = <Button appearance="primary" className="primary-cta" onClick={() => void installer.exit()}>{msg.close}</Button>;
       } else {
-        status = <CloseCountdown installer={installer} locale={locale} />;
+        if (launchStatus === 'failed' || screen.warnings.length) {
+          status = <Button size="small" disabled={launchStatus === 'pending'} onClick={diagnose}>{t(locale).settings.titles.diagnose}</Button>;
+        } else if (launchStatus === 'idle') status = <CloseCountdown installer={installer} locale={locale} />;
         actions = <>
           <Button appearance="secondary" onClick={() => void installer.exit()}>{msg.close}</Button>
-          <Button appearance="primary" className="primary-cta"
-            onClick={() => void installer.launch()}>{msg.launchChatGPT}</Button>
+          {next(launchStatus === 'pending' ? msg.launching : msg.launchChatGPT, () => void installer.launch(), launchStatus === 'pending')}
         </>;
       }
       break;
@@ -236,21 +261,15 @@ function Footer({ state, installer, copyLog }: {
       actions = <Button appearance="primary" className="primary-cta" onClick={() => installer.home()}>{msg.backHome}</Button>;
       break;
     case 'error': {
-      const repickLocal = screen.source === 'verify' && state.localPackage !== null;
+      const label = { retry: msg.retry, reverify: msg.reverify, redownload: msg.redownload, repick: msg.changeLocal }[screen.recovery];
       actions = <>
         <Button appearance="subtle" disabled={!state.ready} onClick={() => installer.back()}>
           {msg.backHome}
         </Button>
-        <Button {...restoreFocus} appearance="secondary" onClick={copyLog}>{msg.copyLog}</Button>
-        {repickLocal ? (
-          <Button appearance="primary" className="primary-cta" onClick={() => void installer.pickLocalPackage()}>
-            {msg.changeLocal}
-          </Button>
-        ) : (
-          <Button appearance="primary" className="primary-cta" onClick={() => void screen.retry()}>
-            {msg.retry}
-          </Button>
+        {screen.recovery === 'reverify' && state.localPackage && (
+          <Button onClick={() => void installer.pickLocalPackage()}>{msg.changeLocal}</Button>
         )}
+        {next(label, () => void screen.retry())}
       </>;
       break;
     }
@@ -271,16 +290,18 @@ export function App({ installer }: { installer: Installer }) {
   const dark = useSyncExternalStore(subscribeTheme, () => colorScheme.matches);
   const msg = t(state.locale);
   const [dialog, setDialog] = useState<{ entry: DialogEntry; open: boolean }>({ entry: 'settings', open: false });
-  const [log, setLog] = useState('');
   const restoreFocus = useRestoreFocusTarget();
   const scroll = useRef<HTMLDivElement>(null);
   const previousStep = useRef(state.screen.step);
-  const canOpenSettings = state.ready && !state.app?.auto_update_running && (
-    state.screen.step === 'welcome' || state.screen.step === 'environment' ||
+  const canOpenSettings = state.ready && state.launchStatus !== 'pending' && !state.app?.auto_update_running && (
+    state.screen.step === 'welcome' || (state.screen.step === 'environment' && (state.screen.checks !== null || !!state.screen.error)) ||
     state.screen.step === 'error' || state.screen.step === 'uninstalled' ||
     (state.screen.step === 'download' && state.download.status === 'paused') ||
     (state.screen.step === 'verify' && !state.screen.checking)
   );
+  const diagnose = () => setDialog({ entry: 'diagnose', open: true });
+  const needsHelp = state.screen.step === 'error' || (state.screen.step === 'environment'
+    && (state.screen.error || state.screen.checks?.some(check => check.status === 'fail')));
   const showSelfUpdate = !!state.selfUpdate?.enabled && state.selfUpdate.has_update &&
     !!state.selfUpdate.latest_version && !state.selfUpdateDismissed && !state.app?.auto_update_running;
 
@@ -309,7 +330,7 @@ export function App({ installer }: { installer: Installer }) {
       } else if (screen.step === 'download' && download.status === 'complete') {
         event.preventDefault();
         void installer.verify();
-      } else if (screen.step === 'verify' && !screen.checking && verified) {
+      } else if (screen.step === 'verify' && !screen.checking && verified && state.mode !== 'download') {
         event.preventDefault();
         void installer.install();
       }
@@ -317,21 +338,6 @@ export function App({ installer }: { installer: Installer }) {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [dialog.open, installer, state]);
-
-  async function copyLog() {
-    try {
-      const text = await installer.readLog() || msg.notices.noLog;
-      try {
-        await navigator.clipboard.writeText(text);
-        installer.notify('success', msg.notices.logCopied);
-      } catch {
-        setLog(text);
-        setDialog({ entry: 'log', open: true });
-      }
-    } catch (error) {
-      installer.reportError(error);
-    }
-  }
 
   useEffect(() => {
     if (installer.demo) return;
@@ -363,7 +369,8 @@ export function App({ installer }: { installer: Installer }) {
               <span className="update-pill-text">
                 {msg.updatePillLabel} <strong className="digits">v{state.selfUpdate.latest_version}</strong>
               </span>
-              <button type="button" className="update-pill-cta" onClick={() => void installer.openRepoUrl('website')}>
+              <button type="button" className="update-pill-cta" disabled={!canOpenSettings}
+                onClick={() => setDialog({ entry: 'upgrade', open: true })}>
                 {msg.updatePillCta}
               </button>
               <button type="button" className="update-pill-close" aria-label={msg.updatePillCloseAria}
@@ -389,6 +396,12 @@ export function App({ installer }: { installer: Installer }) {
           <div className="workspace-scroll" ref={scroll}>
             <div className="workspace-content">
               <ScreenContent state={state} installer={installer} editDirectory={() => setDialog({ entry: 'directory', open: true })} />
+              {needsHelp && (
+                <div className="support-actions">
+                  {state.ready && <Button size="small" onClick={diagnose}>{msg.settings.titles.diagnose}</Button>}
+                  <Button size="small" onClick={() => setDialog({ entry: 'log', open: true })}>{msg.feedbackPreview.title}</Button>
+                </div>
+              )}
               {state.notice && (
                 <MessageBar intent={state.notice.intent} className="notice">
                   <MessageBarBody>{state.notice.text}</MessageBarBody>
@@ -400,7 +413,7 @@ export function App({ installer }: { installer: Installer }) {
               )}
             </div>
           </div>
-          <Footer state={state} installer={installer} copyLog={() => void copyLog()} />
+          <Footer state={state} installer={installer} diagnose={diagnose} />
         </main>
       </div>
       {state.draggingFile && (
@@ -412,8 +425,12 @@ export function App({ installer }: { installer: Installer }) {
           </div>
         </div>
       )}
-      <SettingsDialog open={dialog.open} entry={dialog.entry} installer={installer} state={state}
-        log={log} onClose={() => setDialog((current) => ({ ...current, open: false }))} />
+      {dialog.open && (
+        <Suspense fallback={null}>
+          <SettingsDialog open entry={dialog.entry} installer={installer} state={state}
+            onClose={() => setDialog((current) => ({ ...current, open: false }))} />
+        </Suspense>
+      )}
       <ConfirmCloseDialog open={state.screen.step === 'install' && state.screen.confirmClose}
         installer={installer} locale={state.locale} />
     </FluentProvider>

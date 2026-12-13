@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import test from 'node:test';
+import { publish } from '../scripts/publish-release.mjs';
+
+const tag = 'v1.2.3';
+const repo = 'owner/project';
+const portable = 'chatgpt-installer.exe';
+const setup = 'chatgpt-installer_1.2.3_x64-setup.exe';
+const sums = 'SHA256SUMS.txt';
+const names = [portable, setup, sums];
+
+function fixture(t) {
+  const root = mkdtempSync(join(tmpdir(), 'publish test '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, 'dist-release');
+  mkdirSync(dir);
+  const get = name => readFileSync(join(dir, name));
+  const put = (name, data) => writeFileSync(join(dir, name), data);
+  put(portable, Buffer.from([0, 0xff, 42]));
+  put(setup, 'fake setup');
+  const rows = [setup, portable].map(name => createHash('sha256').update(get(name)).digest('hex') + '  ' + name);
+  put(sums, rows.join('\n') + '\n');
+  const writes = [];
+  const remote = new Map(names.map(name => [name, get(name)]));
+  const release = { tag_name: tag, draft: false, prerelease: false };
+  const gh = (command, arg, ...args) => {
+    if (command === 'api') {
+      assert.equal(arg, 'repos/' + repo + '/releases?per_page=100');
+      assert.deepEqual(args, ['--paginate', '--slurp']);
+      const assets = [...remote.keys()].map(name => ({ name, state: 'uploaded' }));
+      const page = remote.size ? [{ assets, ...release }] : [];
+      return Buffer.from(JSON.stringify([[{ tag_name: 'v0.0.1' }], page]));
+    }
+    assert.equal(command, 'release');
+    assert.equal(args[0], tag);
+    assert.deepEqual(args.slice(-2), ['--repo', repo]);
+    assert.ok(!args.includes('--clobber'));
+    if (arg === 'download') {
+      const name = args[2];
+      assert.deepEqual(args.slice(1, -2), ['--pattern', name, '--output', '-']);
+      return remote.get(name);
+    }
+    assert.ok(['upload', 'create'].includes(arg));
+    writes.push([arg, ...args]);
+    for (const file of args.slice(1, arg === 'create' ? 4 : 2)) {
+      assert.ok(!remote.has(basename(file)), 'must never upload over an existing file');
+      remote.set(basename(file), readFileSync(file));
+    }
+  };
+  return { root, put, remote, writes, rows, release, gh, run: (runGh = gh) => publish({ tag, repo, root, gh: runGh }) };
+}
+
+test('new release verifies the tag and uses release notes or generated notes', t => {
+  for (const withNotes of [true, false]) {
+    const f = fixture(t);
+    f.remote.clear();
+    if (withNotes) {
+      mkdirSync(join(f.root, 'docs'));
+      writeFileSync(join(f.root, 'docs', 'release-notes-v1.2.3.md'), 'Release notes');
+    }
+    assert.equal(f.run(), 'created');
+    assert.deepEqual([...f.remote.keys()], names);
+    assert.equal(f.writes.length, 1);
+    assert.ok(f.writes[0].includes('--verify-tag'));
+    assert.ok(f.writes[0].includes(withNotes ? '--notes-file' : '--generate-notes'));
+    assert.equal(f.run(), 'unchanged');
+    assert.equal(f.writes.length, 1);
+  }
+});
+
+test('repair adds missing files only and writes checksums last', t => {
+  const f = fixture(t);
+  f.remote.delete(sums);
+  f.remote.delete(portable);
+  f.remote.set('extra.txt', Buffer.from('unrelated asset'));
+  assert.equal(f.run(), 'repaired');
+  assert.deepEqual(f.writes.map(w => [w[0], basename(w[2])]), [['upload', portable], ['upload', sums]]);
+  assert.equal(f.run(), 'unchanged');
+  assert.equal(f.writes.length, 2);
+});
+
+test('a changed binary or checksum aborts before any missing file is uploaded', t => {
+  for (const name of names) {
+    const f = fixture(t);
+    f.remote.delete(name === portable ? setup : portable);
+    f.remote.set(name, Buffer.from('not the same'));
+    assert.throws(() => f.run(), /different bytes/);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test('local mismatches, malformed lists and duplicate entries abort before contacting GitHub', t => {
+  for (const fault of ['mismatch', 'extra', 'duplicate', 'empty']) {
+    const f = fixture(t);
+    if (fault === 'mismatch') f.put(setup, 'changed');
+    if (fault === 'extra') f.put('other.exe', 'unexpected');
+    if (fault === 'duplicate') f.put(sums, f.rows[0] + '\n' + f.rows[0]);
+    if (fault === 'empty') f.put(sums, '');
+    assert.throws(() => f.run(() => assert.fail('unexpected call')), /SHA256SUMS|Expected portable/);
+  }
+});
+
+test('network errors and ambiguous release state never trigger writes', t => {
+  for (const issue of ['list', 'download', 'broken', 'draft', 'prerelease', 'incomplete']) {
+    const f = fixture(t);
+    f.remote.delete(portable);
+    if (issue === 'draft' || issue === 'prerelease') f.release[issue] = true;
+    if (issue === 'incomplete') f.release.assets = [{ name: setup, state: 'starter' }];
+    assert.throws(() => f.run((cmd, ...args) => {
+      if (issue === 'broken') return '[]';
+      if ((issue === 'list' && cmd === 'api') || (issue === 'download' && args[0] === 'download')) {
+        throw new Error('network failure');
+      }
+      return f.gh(cmd, ...args);
+    }), /network failure|listing|published stable|incomplete/);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test('a silent upload failure is detected on recheck', t => {
+  const f = fixture(t);
+  f.remote.delete(setup);
+  assert.throws(() => f.run((...args) => args[1] === 'upload' ? undefined : f.gh(...args)), /verify all/);
+});
+
+test('verification entry point never publishes and checks the build version', t => {
+  const f = fixture(t);
+  const script = fileURLToPath(new URL('../scripts/publish-release.mjs', import.meta.url));
+  const run = (...args) => spawnSync(process.execPath, [script, ...args], {
+    cwd: f.root, encoding: 'utf8', env: { ...process.env, GH_TOKEN: '', GH_REPO: '', RELEASE_TAG: '' },
+  });
+  writeFileSync(join(f.root, 'package.json'), JSON.stringify({ version: '1.2.3' }));
+  assert.equal(run('--verify-only').status, 0);
+  assert.match(run().stderr, /Specify --verify-only/);
+  assert.match(run('--typo').stderr, /Specify --verify-only/);
+  writeFileSync(join(f.root, 'package.json'), JSON.stringify({ version: '1.2.4' }));
+  assert.match(run('--verify-only').stderr, /matching setup/);
+});

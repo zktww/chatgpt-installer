@@ -248,9 +248,9 @@ impl AppError {
                 "INSTALL_FAILED",
                 tr(lang, "安装失败（未知错误）", "Installation failed (unknown error)"),
                 match lang {
-                    Lang::Zh => format!("请点击「复制诊断日志」并附上以下信息反馈：{trimmed}"),
+                    Lang::Zh => format!("可在「预览反馈内容」中检查问题摘要。以下是本机返回的详细信息，请勿直接分享敏感内容。\n{trimmed}"),
                     Lang::En => format!(
-                        "Click \"Copy Diagnostic Log\" and include this output when reporting: {trimmed}"
+                        "Use \"Preview feedback\" to review the summary. Check the following local details for private information before sharing.\n{trimmed}"
                     ),
                 },
             )
@@ -264,14 +264,14 @@ impl AppError {
                 "NETWORK_ERROR",
                 "网络连接失败",
                 format!(
-                    "无法连接到官方下载源（{d}）。请检查网络 / 代理设置后重试，已下载的进度会保留。"
+                    "无法连接到官方下载源（{d}）。请检查网络或代理后重试。助手会复用仍然有效的下载进度。"
                 ),
             ),
             Lang::En => Self::new(
                 "NETWORK_ERROR",
                 "Network connection failed",
                 format!(
-                    "Unable to reach the official CDN ({d}). Check your network or proxy settings and retry—downloaded progress is preserved."
+                    "Unable to reach the official CDN ({d}). Check the network or proxy and retry. Valid checkpoints will be reused."
                 ),
             ),
         }

@@ -259,10 +259,56 @@ pub(crate) fn is_chatgpt_package_path(path: &str) -> bool {
         .contains("\\windowsapps\\openai.codex_")
 }
 
+#[cfg(windows)]
+fn process_session(pid: u32) -> Option<u32> {
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let mut session = 0;
+    // SAFETY: session 是有效的可写 DWORD，查询失败时不使用其值。
+    let ok = unsafe { ProcessIdToSessionId(pid, &mut session) };
+    (ok != 0).then_some(session)
+}
+
+#[cfg(any(windows, test))]
+fn matches_launch_session(path: &str, actual: Option<u32>, expected: u32) -> bool {
+    actual == Some(expected)
+        && path
+            .split('\\')
+            .any(|part| crate::install::parse_chatgpt_package_full_name(part).is_some())
+}
+
+/// 启动确认只接受当前桌面会话的官方包。连续两次观察到进程，减少瞬间退出导致的误判。
+#[cfg(windows)]
+pub(crate) fn confirm_chatgpt_launch() -> bool {
+    use std::time::{Duration, Instant};
+    let Some(session) = process_session(std::process::id()) else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let interval = Duration::from_millis(250);
+    let mut seen = false;
+    loop {
+        let running = scan_chatgpt_processes(Some(session)) == Some(true);
+        if running && seen {
+            return true;
+        }
+        seen = running;
+        if deadline.saturating_duration_since(Instant::now()) < interval {
+            return false;
+        }
+        std::thread::sleep(interval);
+    }
+}
+
 /// 原生枚举系统进程路径，判断官方 ChatGPT (`OpenAI.Codex_*`) 是否正在运行（约 1ms，避免 PowerShell 冷启动）。
 /// 快照创建失败返回 `None`，由调用方回退处理。
 #[cfg(windows)]
 pub fn is_chatgpt_running() -> Option<bool> {
+    // 安装前仍需检查所有会话，避免忽略其他用户正在使用的应用。
+    scan_chatgpt_processes(None)
+}
+
+#[cfg(windows)]
+fn scan_chatgpt_processes(session: Option<u32>) -> Option<bool> {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -312,7 +358,10 @@ pub fn is_chatgpt_running() -> Option<bool> {
                     unsafe { QueryFullProcessImageNameW(hproc, 0, buf.as_mut_ptr(), &mut len) };
                 if ok != 0 && (len as usize) <= buf.len() {
                     let path = String::from_utf16_lossy(&buf[..len as usize]);
-                    if is_chatgpt_package_path(&path) {
+                    if is_chatgpt_package_path(&path)
+                        && session
+                            .is_none_or(|s| matches_launch_session(&path, process_session(pid), s))
+                    {
                         return Some(true);
                     }
                 }
@@ -333,7 +382,21 @@ pub fn is_chatgpt_running() -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_chatgpt_package_path;
+    use super::{is_chatgpt_package_path, matches_launch_session};
+
+    #[test]
+    fn launch_requires_the_expected_publisher_and_known_current_session() {
+        let path =
+            r"D:\WindowsApps\OpenAI.Codex_26.1007.2314.0_arm64__2p2nqsd0c76g0\app\ChatGPT.exe";
+        assert!(matches_launch_session(path, Some(4), 4));
+        assert!(!matches_launch_session(path, Some(3), 4));
+        assert!(!matches_launch_session(path, None, 4));
+        assert!(!matches_launch_session(
+            &path.replace("2p2nqsd0c76g0", "other"),
+            Some(4),
+            4
+        ));
+    }
 
     #[test]
     fn matches_windowsapps_package_path() {

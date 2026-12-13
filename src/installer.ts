@@ -1,18 +1,20 @@
 import { appError } from './backend';
 import type {
-  AppError, AppInfo, AutoMode, AutoUpdateInfo, DownloadProgress, EnvironmentCheck, FileDropPayload,
+  AppError, AppInfo, Architecture, Pending, ToolRequest, AutoMode, AutoUpdateInfo, DownloadProgress, DownloadStatus, EnvironmentCheck, FileDropPayload,
   InstallerBackend, InstallProgress, RepoTarget, ResumeAction, SelfUpdateInfo, UpdateCheck, VerifiedPackage,
 } from './backend';
 import { detectBrowserLocale, t } from './i18n';
 import type { LanguagePref, Locale } from './i18n';
 
 export type Step = 'welcome' | 'environment' | 'download' | 'verify' | 'install' | 'complete';
-type Elevation = 'needed' | 'requesting' | null;
+type Elevation = 'needed' | 'requesting' | 'repair' | null;
+type Mode = 'guided' | 'quick' | 'download';
+type Recovery = 'retry' | 'reverify' | 'redownload' | 'repick';
 type Retry = () => void | Promise<void>;
 
 type Screen =
   | { step: 'welcome' }
-  | { step: 'environment'; checks: EnvironmentCheck[] | null; error?: AppError }
+  | { step: 'environment'; checks: EnvironmentCheck[] | null; error?: AppError; suggestion?: string }
   | { step: 'download' }
   | { step: 'verify'; checking: boolean }
   | {
@@ -25,10 +27,10 @@ type Screen =
       forceShutdown: boolean;
       warnings: string[];
     }
-  | { step: 'complete'; version: string | null; warnings: string[] }
+  | { step: 'complete'; version: string; provisionedOnly: boolean; warnings: string[] }
   | { step: 'uninstall'; text: string; removeData: boolean; elevation: Elevation }
   | { step: 'uninstalled'; removeData: boolean; warnings: string[] }
-  | { step: 'error'; source: Step; error: AppError; retry: Retry };
+  | { step: 'error'; source: Step; error: AppError; retry: Retry; recovery: Recovery };
 
 export type DownloadState = DownloadProgress & {
   status: 'idle' | 'connecting' | 'running' | 'pausing' | 'paused' | 'complete';
@@ -36,9 +38,12 @@ export type DownloadState = DownloadProgress & {
   speed: number;
   resumedFrom: number;
   cached: boolean;
+  network?: DownloadStatus & { retryAt: number };
+  transferNote?: 'fallback' | 'restarting';
 };
 
 type UpdateState =
+  | { status: 'idle' }
   | { status: 'checking' }
   | { status: 'checked'; result: UpdateCheck }
   | { status: 'failed'; error: AppError };
@@ -47,6 +52,9 @@ type Notice = { intent: 'success' | 'info' | 'error'; text: string };
 
 export type InstallerState = {
   screen: Screen;
+  mode: Mode;
+  targetArch?: Architecture;
+  pending: Pending | null;
   app: AppInfo | null;
   locale: Locale;
   languagePref: LanguagePref;
@@ -62,7 +70,23 @@ export type InstallerState = {
   autoUpdate: AutoUpdateInfo | null;
   notice: Notice | null;
   ready: boolean;
+  launchStatus: 'idle' | 'pending' | 'confirmed' | 'failed';
+  launchCode?: string;
 };
+
+// Keep the primary action aligned with the operation that will actually run.
+export function homeAction({ app, update, pending }: Pick<InstallerState, 'app' | 'update' | 'pending'>) {
+  if (pending) return 'resume';
+  const checked = update.status === 'checked' ? update.result : null;
+  if (checked?.has_update && checked.remote_confirmed) return 'update';
+  if (!app?.cross_account_admin && (checked ? checked.installed : !!app?.registered_version)) return 'open';
+  if (update.status === 'failed' || update.status === 'checking' || app?.cross_account_admin) return 'guided';
+  return 'install';
+}
+
+const rejectedPackage = new Set([
+  'BAD_PACKAGE', 'BAD_MANIFEST', 'BAD_ARCH', 'BAD_IDENTITY', 'BAD_PUBLISHER', 'BAD_ISSUER', 'BAD_SIGNATURE',
+]);
 
 const emptyDownload: DownloadState = {
   status: 'idle', filename: null, downloaded: 0, total: 0, percent: 0, speed: 0, resumedFrom: 0, cached: false,
@@ -97,6 +121,8 @@ export class Installer {
     app: null,
     locale: detectBrowserLocale(),
     languagePref: 'auto',
+    mode: 'guided',
+    pending: null,
     keepMsix: false,
     localPackage: null,
     draggingFile: false,
@@ -109,6 +135,7 @@ export class Installer {
     autoUpdate: null,
     notice: null,
     ready: false,
+    launchStatus: 'idle',
   };
   private readonly subscribers = new Set<() => void>();
   private listeners: (() => void)[] = [];
@@ -143,13 +170,13 @@ export class Installer {
     this.patch(preserveNotice ? { screen } : { screen, notice: null });
   }
 
-  private fail(error: unknown, source: Step, retry: Retry, code?: string) {
-    this.show({ step: 'error', source, error: appError(error, code), retry });
+  private fail(error: unknown, source: Step, retry: Retry, code?: string, recovery: Recovery = 'retry') {
+    this.show({ step: 'error', source, error: appError(error, code), retry, recovery });
   }
 
   private canAcceptLocalPackage(): boolean {
     const { ready, app, screen, localPackage } = this.state;
-    if (!ready || app?.auto_update_running) return false;
+    if (!ready || app?.auto_update_running || this.state.launchStatus === 'pending') return false;
     if (screen.step === 'welcome') return true;
     if (screen.step === 'verify' && !screen.checking && localPackage !== null) return true;
     if (screen.step === 'error' && localPackage !== null) return true;
@@ -182,11 +209,12 @@ export class Installer {
 
   private async subscribeToBackend() {
     const subscriptions = await Promise.allSettled([
+      this.backend.listen('download-status', status => this.onDownloadStatus(status)),
       this.backend.listen('download-progress', (progress) => this.onDownloadProgress(progress)),
       this.backend.listen('download-done', ({ total }) => this.finishDownload(total)),
       this.backend.listen('download-paused', () => {
         if (this.state.download.status === 'pausing') {
-          this.patch({ download: { ...this.state.download, status: 'paused', speed: 0 } });
+          this.patch({ download: { ...this.state.download, status: 'paused', speed: 0, network: undefined } });
         }
       }),
       this.backend.listen('download-error', (error) => this.failDownload(error)),
@@ -239,6 +267,7 @@ export class Installer {
         languagePref: app.language,
         keepMsix: app.keep_msix,
         localPackage: app.local_msix,
+        pending: app.pending ?? null,
         ready: true,
         selfUpdate: {
           enabled: app.check_self_update,
@@ -251,16 +280,22 @@ export class Installer {
       if (resume === 'install' || resume === 'install-force') void this.install(resume === 'install-force');
       else if (resume === 'uninstall' || resume === 'uninstall-data') void this.uninstall(resume === 'uninstall-data');
       if (this.autoRefreshPending) void this.refreshAfterAutoUpdate();
+      else if (app.skip_check) this.patch({ update: { status: 'idle' } });
       else if (!app.auto_update_running) {
         void this.checkUpdate(true);
         if (app.check_self_update) void this.checkSelfUpdate();
       }
       if (!app.auto_update_running) {
-        scheduleReveal(() => { void this.backend.invoke('show_window').catch(() => {}); });
+        scheduleReveal(() => {
+          const button = typeof document !== 'undefined' ? document.querySelector('.footer-actions .primary-cta') : null;
+          const styled = !!button && getComputedStyle(button).getPropertyValue('--colorBrandBackground').trim() !== ''
+            && getComputedStyle(button).borderRadius !== '0px';
+          void this.backend.invoke('show_window', { styled }).catch(() => {});
+        });
       }
     } catch (error) {
       this.fail(error, 'welcome', () => this.start(), 'STARTUP_FAILED');
-      scheduleReveal(() => { void this.backend.invoke('show_window').catch(() => {}); });
+      scheduleReveal(() => { void this.backend.invoke('show_window', {}).catch(() => {}); });
     } finally {
       this.starting = false;
     }
@@ -281,7 +316,7 @@ export class Installer {
         languagePref: app.language,
         keepMsix: app.keep_msix,
       });
-      if (this.state.screen.step === 'welcome' && !app.auto_update_running) {
+      if (this.state.screen.step === 'welcome' && !app.auto_update_running && !app.skip_check) {
         if (app.check_self_update && !this.state.selfUpdate?.latest_version) void this.checkSelfUpdate();
         await this.checkUpdate(true);
       }
@@ -301,7 +336,7 @@ export class Installer {
     });
     if (effective !== prevLocale) {
       const { screen } = this.state;
-      if (screen.step === 'welcome') void this.checkUpdate(true);
+      if (screen.step === 'welcome' && !this.state.app?.skip_check) void this.checkUpdate(true);
       else if (screen.step === 'environment' && screen.checks !== null) void this.checkEnvironment();
     }
   }
@@ -315,20 +350,54 @@ export class Installer {
     }
   }
 
-  async checkUpdate(refresh = false) {
+  async checkUpdate(background = false) {
     if (!this.state.ready || this.state.app?.auto_update_running) return;
-    if (!refresh && this.state.update.status === 'checking') return;
+    if (!background && this.state.update.status === 'checking') return;
     const request = ++this.updateRequest;
     this.patch({ update: { status: 'checking' } });
     try {
-      const result = await this.backend.invoke('check_update');
-      if (request === this.updateRequest) this.patch({ update: { status: 'checked', result } });
+      const result = await this.backend.invoke('check_update', { fresh: !background });
+      if (request !== this.updateRequest) return;
+      this.patch({
+        update: { status: 'checked', result },
+        app: this.state.app && { ...this.state.app, registered_version: result.installed_version },
+      });
     } catch (error) {
       if (request === this.updateRequest) this.patch({ update: { status: 'failed', error: appError(error) } });
     }
   }
 
-  async checkEnvironment(preserveNotice = false) {
+  async tools(request: ToolRequest) {
+    const result = await this.backend.invoke('tools_action', request);
+    if ('entries' in result) this.patch({ pending: result.pending });
+    return result;
+  }
+
+  async dismissTask() {
+    try { await this.tools({ action: 'dismiss' }); }
+    catch (error) { this.reportError(error); }
+  }
+
+  async resumeTask() {
+    const task = this.state.pending;
+    if (!task) return;
+    // Resume deployment only after a fresh check and explicit user confirmation.
+    await this.begin(task.mode === 'download' ? 'download' : 'guided', task.arch, true);
+  }
+
+  async updateInstaller(version: string) {
+    if (this.state.screen.step !== 'welcome' || this.state.app?.auto_update_running) return;
+    await this.backend.invoke('update_installer', { version });
+  }
+
+  async begin(mode: Mode, arch?: Architecture, resume = false) {
+    if (this.state.screen.step !== 'welcome' || !this.state.ready || this.state.app?.auto_update_running) return;
+    if (this.state.launchStatus === 'pending') return;
+    this.patch({ launchStatus: 'idle', mode, targetArch: mode === 'download' ? arch : undefined });
+    await this.checkEnvironment(false, resume || mode !== 'guided');
+  }
+
+  async checkEnvironment(preserveNotice = false, advance = false) {
     if (!this.state.ready || this.state.app?.auto_update_running) return;
     if (this.state.localPackage !== null) {
       this.patch({ localPackage: null, verified: null });
@@ -337,8 +406,18 @@ export class Installer {
     const pending = { step: 'environment', checks: null } as const;
     this.show(pending, preserveNotice);
     try {
-      const checks = await this.backend.invoke('check_env');
-      if (this.state.screen === pending) this.show({ step: 'environment', checks }, preserveNotice);
+      const checks = await this.backend.invoke('check_env', {
+        downloadOnly: this.state.mode === 'download', ...(this.state.targetArch && { arch: this.state.targetArch }),
+      });
+      if (this.state.screen !== pending) return;
+      const result = { step: 'environment', checks } as const;
+      this.show(result, preserveNotice);
+      if (advance && environmentPassed(result)) this.enterDownload();
+      else if (checks.some(c => c.id === 'disk' && c.status === 'fail')) {
+        const data = await this.tools({ action: 'overview' }).catch(() => null);
+        if (this.state.screen === result && data && 'entries' in data && data.suggestion)
+          this.patch({ screen: { ...result, suggestion: data.suggestion } });
+      }
     } catch (error) {
       if (this.state.screen === pending) this.show({ step: 'environment', checks: null, error: appError(error) }, preserveNotice);
     }
@@ -366,13 +445,15 @@ export class Installer {
   }
 
   private async verifyLocalPackage(path: string) {
-    this.patch({ localPackage: path, verified: null, download: emptyDownload });
+    this.patch({ mode: 'guided', targetArch: undefined, localPackage: path, verified: null, download: emptyDownload });
     this.show({ step: 'verify', checking: true });
     try {
-      const verified = await this.backend.invoke('verify_package');
+      const verified = await this.backend.invoke('verify_package', {});
       this.patch({ verified, screen: { step: 'verify', checking: false } });
     } catch (error) {
-      this.fail(error, 'verify', () => this.verifyLocalPackage(path), 'VERIFY_FAILED');
+      const problem = appError(error, 'VERIFY_FAILED');
+      if (rejectedPackage.has(problem.code)) this.fail(problem, 'verify', () => this.pickLocalPackage(), undefined, 'repick');
+      else this.fail(problem, 'verify', () => this.verifyLocalPackage(path), undefined, 'reverify');
     }
   }
 
@@ -381,9 +462,12 @@ export class Installer {
     if (this.state.localPackage !== null) {
       void this.backend.invoke('clear_local_msix').catch(() => {});
     }
-    this.patch({ download: emptyDownload, verified: null, localPackage: null });
+    if (this.state.download.status !== 'idle' || this.state.mode !== 'guided' || this.state.screen.step === 'error') {
+      void this.tools({ action: 'overview' }).catch(() => {});
+    }
+    this.patch({ launchStatus: 'idle', mode: 'guided', targetArch: undefined, download: emptyDownload, verified: null, localPackage: null });
     this.show({ step: 'welcome' });
-    void this.checkUpdate(true);
+    if (!this.state.app?.skip_check) void this.checkUpdate(true);
   }
 
   back() {
@@ -407,9 +491,9 @@ export class Installer {
     if (screen.step !== 'download' || downloading(download) || download.status === 'complete') return;
     const request = ++this.downloadRequest;
     this.samples = [];
-    this.patch({ localPackage: null, verified: null, download: { ...download, status: 'connecting', speed: 0, resumedFrom: 0 } });
+    this.patch({ localPackage: null, verified: null, download: { ...download, status: 'connecting', speed: 0, network: undefined, transferNote: undefined, resumedFrom: 0 } });
     try {
-      const info = await this.backend.invoke('start_download');
+      const info = await this.backend.invoke('start_download', { mode: this.state.mode, arch: this.state.targetArch });
       if (request !== this.downloadRequest || !downloading(this.state.download)) return;
       const current = this.state.download;
       const filename = info.dest.split(/[\\/]/).pop() || null;
@@ -427,9 +511,32 @@ export class Installer {
     }
   }
 
+  private onDownloadStatus(event: DownloadStatus) {
+    const current = this.state.download;
+    if (current.status !== 'running' && current.status !== 'connecting') return;
+    this.samples = [];
+    if (event.phase === 'transferring') {
+      this.patch({ download: { ...current, network: undefined, speed: 0, resumedFrom: 0 } });
+      return;
+    }
+    // Only reuse progress confirmed by the downloader, never a preallocated file's size.
+    const downloaded = event.saved;
+    const total = event.phase === 'restarting' ? 0 : current.total;
+    this.patch({ download: {
+      ...current, status: 'running', speed: 0, resumedFrom: 0, downloaded, total,
+      percent: total ? Math.min(100, 100 * downloaded / total) : 0,
+      network: { ...event, retryAt: performance.now() + event.delay_ms },
+      transferNote: event.phase === 'retrying' ? current.transferNote : event.phase,
+    } });
+  }
+
   private onDownloadProgress(progress: DownloadProgress) {
     const current = this.state.download;
     if (!downloading(current)) return;
+    if (current.network || current.status === 'pausing') {
+      this.patch({ download: { ...current, ...progress, speed: 0 } });
+      return;
+    }
     const now = performance.now();
     if (progress.downloaded < current.downloaded) this.samples = [];
     this.samples.push({ time: now, bytes: progress.downloaded });
@@ -437,14 +544,14 @@ export class Installer {
     const first = this.samples[0];
     const speed = now > first.time ? Math.max(0, (progress.downloaded - first.bytes) * 1_000 / (now - first.time)) : 0;
     this.patch({ download: {
-      ...current, ...progress, speed, status: current.status === 'pausing' ? 'pausing' : 'running',
+      ...current, ...progress, speed, status: 'running',
     } });
   }
 
   private finishDownload(total: number, cached = false) {
     if (!downloading(this.state.download)) return;
     this.patch({ download: {
-      ...this.state.download, status: 'complete', total, downloaded: total, percent: 100, speed: 0, cached,
+      ...this.state.download, status: 'complete', total, downloaded: total, percent: 100, speed: 0, network: undefined, transferNote: undefined, cached,
     } });
     const complete = this.state.download;
     setTimeout(() => {
@@ -463,7 +570,7 @@ export class Installer {
 
   async pauseDownload() {
     if (this.state.download.status !== 'running') return;
-    this.patch({ download: { ...this.state.download, status: 'pausing' } });
+    this.patch({ download: { ...this.state.download, status: 'pausing', speed: 0 } });
     try {
       await this.backend.invoke('pause_download');
     } catch (error) {
@@ -485,12 +592,15 @@ export class Installer {
     }
     this.show({ step: 'verify', checking: true });
     try {
-      const verified = await this.backend.invoke('verify_package');
+      const verified = await this.backend.invoke('verify_package', { mode: this.state.mode, arch: this.state.targetArch });
       this.patch({ verified, screen: { step: 'verify', checking: false } });
+      if (this.state.mode === 'quick') await this.install();
     } catch (error) {
       const problem = appError(error, 'VERIFY_FAILED');
-      const keepDownloaded = problem.code === 'VERIFY_COMPONENT_ERROR' || problem.code === 'PS_FAILED';
-      this.fail(problem, 'verify', () => (keepDownloaded ? this.verify() : this.redownload()));
+      // A failed read or unavailable component is not evidence of a damaged download.
+      if (this.state.mode === 'quick') this.patch({ mode: 'guided' });
+      if (rejectedPackage.has(problem.code)) this.fail(problem, 'verify', () => this.redownload(), undefined, 'redownload');
+      else this.fail(problem, 'verify', () => this.verify(), undefined, 'reverify');
     }
   }
 
@@ -498,16 +608,17 @@ export class Installer {
     this.show({ step: 'download' });
     this.patch({ download: { ...emptyDownload, status: 'connecting' } });
     try {
-      await this.backend.invoke('discard_package');
+      await this.backend.invoke('discard_package', { mode: this.state.mode, arch: this.state.targetArch });
       this.patch({ download: emptyDownload });
       await this.startDownload();
     } catch (error) {
       this.patch({ download: emptyDownload });
-      this.fail(error, 'verify', () => this.redownload(), 'CACHE_ERROR');
+      this.fail(error, 'verify', () => this.redownload(), 'CACHE_ERROR', 'redownload');
     }
   }
 
-  async install(forceShutdown = false) {
+  async install(forceShutdown = false, allowRepair = false) {
+    if (this.state.mode === 'download') return;
     const current = this.state.screen;
     if (current.step === 'install' && !current.confirmClose && !current.elevation) return;
     const msg = t(this.state.locale);
@@ -522,10 +633,17 @@ export class Installer {
       warnings: [],
     });
     try {
-      await this.backend.invoke('install_package', { forceShutdown });
-      const { screen, verified } = this.getSnapshot();
+      const result = await this.backend.invoke('install_package', allowRepair ? { forceShutdown, allowRepair } : { forceShutdown });
+      const { screen, app } = this.getSnapshot();
       if (screen.step === 'install') {
-        this.show({ step: 'complete', warnings: screen.warnings, version: verified?.version ?? null });
+        ++this.updateRequest; // A pre-install CDN probe must not undo the deployment result.
+        this.patch({
+          launchStatus: 'idle',
+          update: { status: 'idle' },
+          app: app && { ...app, registered_version: result.provisioned_only ? null : result.version },
+          pending: this.state.localPackage ? this.state.pending : null,
+        });
+        this.show({ step: 'complete', warnings: screen.warnings, version: result.version, provisionedOnly: result.provisioned_only });
       }
     } catch (error) {
       const problem = appError(error, 'INSTALL_FAILED');
@@ -538,10 +656,12 @@ export class Installer {
             progress: { stage: 0, text: msg.install.waitingConfirmText, skipped: false },
           },
         });
+      } else if (problem.code === 'REPAIR_REQUIRED' && screen.step === 'install') {
+        this.patch({ screen: { ...screen, elevation: 'repair', progress: { ...screen.progress, text: problem.hint } } });
       } else if (problem.code === 'NEED_ELEVATION' && screen.step === 'install') {
         this.patch({ screen: { ...screen, elevation: 'needed' } });
       } else {
-        this.fail(problem, 'install', () => this.install(forceShutdown));
+        this.fail(problem, 'install', () => this.install());
       }
     }
   }
@@ -564,6 +684,8 @@ export class Installer {
     this.show({ step: 'uninstall', text: t(this.state.locale).uninstallScreen.uninstallingText, removeData, elevation: null });
     try {
       const warnings = await this.backend.invoke('uninstall_package_cmd', { removeData });
+      ++this.updateRequest;
+      this.patch({ update: { status: 'idle' }, app: this.state.app && { ...this.state.app, registered_version: null } });
       this.show({ step: 'uninstalled', warnings, removeData });
     } catch (error) {
       const problem = appError(error, 'UNINSTALL_FAILED');
@@ -578,7 +700,7 @@ export class Installer {
 
   cancelElevation() {
     const { screen, verified } = this.state;
-    if (screen.step === 'install' && screen.elevation === 'needed' && verified) {
+    if (screen.step === 'install' && screen.elevation && verified) {
       this.show({ step: 'verify', checking: false });
     } else {
       this.home();
@@ -587,12 +709,15 @@ export class Installer {
 
   async elevate() {
     const { screen } = this.state;
+    if (screen.step === 'install' && screen.elevation === 'repair') {
+      return this.install(screen.forceShutdown, true);
+    }
     if ((screen.step !== 'install' && screen.step !== 'uninstall') || screen.elevation !== 'needed') return;
     const action: ResumeAction = screen.step === 'install'
       ? (screen.forceShutdown ? 'install-force' : 'install')
       : screen.removeData ? 'uninstall-data' : 'uninstall';
     const retry = screen.step === 'install'
-      ? () => this.install(screen.forceShutdown)
+      ? () => this.install()
       : () => this.uninstall(screen.removeData);
     this.patch({ screen: { ...screen, elevation: 'requesting' } });
     try {
@@ -625,10 +750,14 @@ export class Installer {
       : await this.backend.invoke('set_pkg_dir', { path });
     if (!directory) return false;
     if (directory === this.state.directory) return true;
-    this.patch({ directory, download: emptyDownload, verified: null });
+    const external = this.state.localPackage !== null;
+    this.patch(external ? { directory } : { directory, download: emptyDownload, verified: null, pending: null });
     this.notify('success', t(this.state.locale).notices.dirSaved);
-    const { step } = this.state.screen;
-    if (step === 'environment' || step === 'download') void this.checkEnvironment(true);
+    const { screen } = this.state;
+    if (!external && (screen.step === 'environment' || screen.step === 'download' || screen.step === 'verify' ||
+      (screen.step === 'error' && screen.source !== 'welcome'))) {
+      await this.checkEnvironment(true);
+    }
     return true;
   }
 
@@ -646,8 +775,8 @@ export class Installer {
     this.patch({ autoUpdate: await this.backend.invoke('get_auto_update') });
   }
 
-  async saveAutoUpdate(mode: AutoMode) {
-    this.patch({ autoUpdate: await this.backend.invoke('set_auto_update', { mode }) });
+  async saveAutoUpdate(mode: AutoMode, days = 1) {
+    this.patch({ autoUpdate: await this.backend.invoke('set_auto_update', { mode, days }) });
     const notices = t(this.state.locale).notices;
     this.notify('success', mode === 'off' ? notices.autoOffSaved : notices.autoOnSaved);
   }
@@ -693,23 +822,22 @@ export class Installer {
     }
   }
 
-  readLog() {
-    return this.backend.invoke('get_last_log');
-  }
-
-  async openInstalled() {
-    try {
-      await this.backend.invoke('launch_app');
-    } catch (error) {
-      this.reportError(error);
-    }
+  readLog(currentOnly = true) {
+    return this.backend.invoke('get_last_log', { currentOnly });
   }
 
   async launch() {
+    const { screen, launchStatus, app } = this.state;
+    if (launchStatus === 'pending' || app?.cross_account_admin || app?.auto_update_running) return;
+    if (screen.step !== 'welcome' && (screen.step !== 'complete' || screen.provisionedOnly)) return;
+    this.patch({ launchStatus: 'pending', launchCode: undefined, notice: null });
     try {
       await this.backend.invoke('launch_app');
-      await this.exit();
+      this.patch({ launchStatus: 'confirmed' });
+      const current = this.state.screen;
+      if (current.step === 'complete' && !current.warnings.length) await this.exit();
     } catch (error) {
+      this.patch({ launchStatus: 'failed', launchCode: appError(error).code });
       this.reportError(error);
     }
   }

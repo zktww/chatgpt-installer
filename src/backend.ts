@@ -5,7 +5,26 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import type { LanguagePref, Locale } from './i18n';
 
 export type AppError = { code: string; message: string; hint: string };
+export type Architecture = 'x64' | 'arm64';
+export type Pending = { arch: Architecture; mode: 'guided' | 'quick' | 'download'; phase: 'download' | 'verify' | 'install'; time: number; directory: string };
+export type PackageRequest = { arch?: Architecture; mode?: Pending['mode'] };
+export type ToolRequest = {
+  action: 'overview' | 'diagnose' | 'limit' | 'clean-part' | 'clean-file' | 'verify' | 'export' | 'dismiss';
+  arch?: Architecture; value?: number;
+};
+export type CacheEntry = { arch: Architecture; file: string; version: string | null; bytes: number; partial: number; saved: number; stale: boolean | null };
+export type HistoryEntry = { time: number; source: string; status: string; version: string | null; code: string | null };
+export type Overview = {
+  entries: CacheEntry[]; suggestion: string | null; pending: Pending | null; directory: string; limit: number;
+  history: HistoryEntry[]; last_install: number | null; last_check: number | null;
+};
+export type Diagnostics = { checks: EnvironmentCheck[]; suggestion: string | null; ok: boolean; os: string; installer: string; architecture: string };
+export type ToolResult = Overview | Diagnostics | VerifiedPackage | { path: string; verified: VerifiedPackage };
 export type AppInfo = {
+  os?: string;
+  registered_version?: string | null;
+  skip_check?: boolean;
+  pending?: Pending | null;
   version: string;
   arch: string;
   admin: boolean;
@@ -19,7 +38,7 @@ export type AppInfo = {
 };
 export type ResumeAction = 'install' | 'install-force' | 'uninstall' | 'uninstall-data';
 export type AutoMode = 'off' | 'notify' | 'auto';
-export type AutoUpdateInfo = { mode: AutoMode; task_ok: boolean };
+export type AutoUpdateInfo = { mode: AutoMode; task_ok: boolean; days?: number };
 export type RepoTarget = 'website' | 'repo' | 'releases' | 'issues';
 export type SelfUpdateInfo = {
   enabled: boolean;
@@ -53,6 +72,13 @@ export type DownloadInfo = {
   complete: boolean;
 };
 
+export type DownloadStatus = {
+  phase: 'retrying' | 'fallback' | 'restarting' | 'transferring';
+  retry: number;
+  max_retries: number;
+  delay_ms: number;
+  saved: number;
+};
 export type DownloadProgress = { downloaded: number; total: number; percent: number };
 export type InstallProgress = { stage: number; text: string; skipped: boolean };
 
@@ -72,11 +98,13 @@ export type FileDropPayload =
 
 type Commands = {
   app_info: [AppInfo];
-  show_window: [void];
+  tools_action: [ToolResult, ToolRequest];
+  update_installer: [void, { version: string }];
+  show_window: [void, { styled?: boolean }];
   set_language: [Locale, { language: LanguagePref }];
   take_resume_action: [ResumeAction | null];
-  check_update: [UpdateCheck];
-  check_env: [EnvironmentCheck[]];
+  check_update: [UpdateCheck, { fresh: boolean }];
+  check_env: [EnvironmentCheck[], { downloadOnly: boolean; arch?: Architecture }];
   get_pkg_dir: [string];
   open_pkg_dir: [void];
   pick_pkg_dir: [string | null];
@@ -85,24 +113,25 @@ type Commands = {
   pick_local_msix: [string | null];
   set_local_msix: [string, { path: string }];
   clear_local_msix: [void];
-  start_download: [DownloadInfo];
+  start_download: [DownloadInfo, PackageRequest];
   pause_download: [void];
-  discard_package: [void];
-  verify_package: [VerifiedPackage];
-  install_package: [void, { forceShutdown?: boolean }];
+  discard_package: [void, PackageRequest];
+  verify_package: [VerifiedPackage, PackageRequest];
+  install_package: [{ version: string; provisioned_only: boolean }, { forceShutdown?: boolean; allowRepair?: boolean }];
   restart_elevated_cmd: [void, { action: ResumeAction }];
   uninstall_package_cmd: [string[], { removeData: boolean }];
   get_auto_update: [AutoUpdateInfo];
-  set_auto_update: [AutoUpdateInfo, { mode: AutoMode }];
+  set_auto_update: [AutoUpdateInfo, { mode: AutoMode; days: number }];
   check_self_update: [SelfUpdateInfo];
   set_self_update_check: [void, { enabled: boolean }];
   open_repo_url: [void, { target: RepoTarget }];
-  get_last_log: [string];
+  get_last_log: [string, { currentOnly: boolean }];
   launch_app: [void];
   exit_app: [void];
 };
 
 export type InstallerEvents = {
+  'download-status': DownloadStatus;
   'download-progress': DownloadProgress;
   'download-done': { total: number };
   'download-paused': Record<string, never>;

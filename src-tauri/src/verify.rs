@@ -49,9 +49,15 @@ fn dn_has(dn: &str, rdn: &str) -> bool {
 }
 
 pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
+    verify_for_arch(msix_path, crate::sys::native_arch())
+}
+
+// Alternate architectures are accepted only for saving and exporting files.
+// Every deployment still enters through verify_package using the native architecture.
+pub fn verify_for_arch(msix_path: &Path, host_arch: &str) -> Result<VerifyInfo, AppError> {
     #[cfg(not(windows))]
     {
-        let _ = msix_path;
+        let _ = (msix_path, host_arch);
         Err(AppError::new(
             "UNSUPPORTED_OS",
             pick(
@@ -125,7 +131,6 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
                 },
             ));
         }
-        let host_arch = crate::sys::native_arch();
         if !arch_matches_host(&manifest.arch, host_arch) {
             return Err(AppError::new(
                 "BAD_ARCH",
@@ -319,7 +324,7 @@ fn arch_matches_host(manifest_arch: &str, host_arch: &str) -> bool {
     match host_arch {
         "x86_64" | "x64" => a.eq_ignore_ascii_case("x64"),
         "aarch64" | "arm64" => a.eq_ignore_ascii_case("arm64"),
-        _ => true,
+        _ => false,
     }
 }
 

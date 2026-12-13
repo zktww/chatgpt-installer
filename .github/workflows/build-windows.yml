@@ -3,6 +3,7 @@ name: Build Windows
 # - check：推送到 main / PR 时做静态检查与单元测试（只读权限）
 # - build-windows：仅在打 tag（如 v1.5.1）或手动触发时编译打包（只读权限，不接触签名密钥与发布权限）
 # - sign-and-attest：对构建产物执行可选 SignPath 签名、Authenticode 验签与 GitHub 构建溯源证明（无仓库写权限）
+# - verify-windows：签名流程后在只读、一次性的独立 Windows 环境中验收便携版和安装向导版
 # - release：仅在打 tag 时于独立干净环境中用内置 gh CLI 创建 GitHub Release（唯一拥有 contents: write 的任务）
 on:
   push:
@@ -31,11 +32,21 @@ jobs:
           node-version: '24'
           cache: npm
 
-      - name: Build, type-check, and test frontend
-        run: |
-          npm ci
-          npm test
-          npm run build
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Test frontend, website and offline release checks with coverage
+        run: npm run test:coverage
+
+      - name: Type-check and build frontend
+        run: npm run build
+
+      - name: Validate offline deployment script with synthetic packages
+        shell: powershell
+        run: ./scripts/test-deploy.ps1
+
+      - name: Exercise production UI in Chrome
+        run: npm run test:gui
 
       - name: Set up Node.js 22.12.0 (minimum declared v22 engine)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -61,7 +72,8 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          components: clippy, rustfmt
+          components: clippy, rustfmt, llvm-tools-preview
+          targets: aarch64-pc-windows-msvc
 
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -76,9 +88,25 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --locked --all-targets -- -D warnings
 
+      - name: Check Windows ARM64
+        working-directory: src-tauri
+        run: cargo clippy --locked --target aarch64-pc-windows-msvc --all-targets -- -D warnings
+
       - name: Unit tests
         working-directory: src-tauri
         run: cargo test --locked
+
+      - name: Rust application coverage
+        run: npm run coverage:rust
+        env:
+          COVERAGE_OUTPUT: rust-coverage.txt
+
+      - name: Upload Rust coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-coverage
+          path: rust-coverage.txt
+          if-no-files-found: error
 
   build-windows:
     needs: check
@@ -120,11 +148,11 @@ jobs:
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
-          $tag = $env:REF_NAME.TrimStart('v')
+          $tag = $env:REF_NAME
           $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           $npm = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ($tag -ne $conf -or $tag -ne $cargo -or $tag -ne $npm) {
+          if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' -or $tag -cne "v$conf" -or $tag -cne "v$cargo" -or $tag -cne "v$npm") {
             Write-Error "版本不一致：tag=$tag tauri.conf.json=$conf Cargo.toml=$cargo package.json=$npm"
             exit 1
           }
@@ -151,6 +179,10 @@ jobs:
           Copy-Item -Path $portable -Destination 'dist-release/chatgpt-installer.exe' -Force
           Copy-Item -Path $setupSrc.FullName -Destination "dist-release/chatgpt-installer_${ver}_x64-setup.exe" -Force
           Get-ChildItem -Path 'dist-release'
+
+      - name: Check packaged WebView2, styles and startup metrics
+        shell: pwsh
+        run: ./scripts/windows-smoke.ps1 -Executable dist-release/chatgpt-installer.exe
 
       - name: Upload unsigned build artifacts
         id: upload-unsigned
@@ -290,18 +322,50 @@ jobs:
         with:
           subject-path: 'dist-release/*.exe'
 
-  release:
+  verify-windows:
     needs: sign-and-attest
+    runs-on: windows-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout test scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+
+      - name: Download final Windows artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: chatgpt-installer-windows
+          path: dist-release
+
+      - name: Verify both EXE checksums before execution
+        run: node scripts/publish-release.mjs --verify-only
+
+      - name: Exercise final portable app and setup lifecycle
+        shell: pwsh
+        run: ./scripts/windows-final.ps1
+
+  release:
+    needs: verify-windows
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Checkout release notes
+      - name: Checkout release notes and publisher
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: docs
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /docs/release-notes-*.md
+            /scripts/publish-release.mjs
 
       - name: Download verified release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -314,35 +378,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          exes=(dist-release/*.exe)
-          if [ "${#exes[@]}" -ne 2 ]; then
-            echo "Expected exactly 2 .exe release assets, found ${#exes[@]}" >&2
-            exit 1
-          fi
-          if [ ! -s "dist-release/SHA256SUMS.txt" ]; then
-            echo "Missing dist-release/SHA256SUMS.txt" >&2
-            exit 1
-          fi
-          files=("${exes[@]}" "dist-release/SHA256SUMS.txt")
-          notes_file="docs/release-notes-${RELEASE_TAG}.md"
-          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${files[@]}" --clobber --repo "$GH_REPO"
-            if [ -s "$notes_file" ]; then
-              gh release edit "$RELEASE_TAG" --notes-file "$notes_file" --repo "$GH_REPO"
-            fi
-          elif [ -s "$notes_file" ]; then
-            gh release create "$RELEASE_TAG" "${files[@]}" \
-              --title "$RELEASE_TAG" \
-              --notes-file "$notes_file" \
-              --verify-tag \
-              --repo "$GH_REPO"
-          else
-            gh release create "$RELEASE_TAG" "${files[@]}" \
-              --title "$RELEASE_TAG" \
-              --generate-notes \
-              --verify-tag \
-              --repo "$GH_REPO"
-          fi
+        run: node scripts/publish-release.mjs --publish

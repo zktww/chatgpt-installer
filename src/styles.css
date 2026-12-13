@@ -710,6 +710,7 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
 }
 
 .screen-heading p {
+  overflow-wrap: anywhere;
   margin-top: 4px;
   color: var(--muted);
   font-size: 13px;
@@ -893,6 +894,7 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
 
 .footer-inner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   justify-content: space-between;
@@ -951,6 +953,15 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
   gap: 13px;
   overflow-x: hidden;
 }
+
+.feedback-preview textarea {
+  min-height: 108px;
+  max-height: 35vh;
+  font: 12px/1.55 Consolas, ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+.feedback-preview p { color: var(--muted); line-height: 1.5; }
+.feedback-preview .fui-Select { max-width: 100%; }
 
 .settings-list .setting-row {
   padding-inline: 0;
@@ -1303,3 +1314,11 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
   .platform, .platform-details, .hero-description { color: CanvasText; }
   .step-list li[aria-current] { outline: 1px solid Highlight; }
 }
+
+.support-actions, .recovery {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.recovery > span { flex: 1 1 auto; }

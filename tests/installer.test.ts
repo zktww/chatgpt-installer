@@ -2,15 +2,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 import type {
+  AppInfo,
   CommandHandlers,
   FileDropPayload,
   InstallerBackend,
   InstallerEvents,
 } from '../src/backend.ts';
 import { t } from '../src/i18n.ts';
-import { environmentPassed, Installer } from '../src/installer.ts';
+import { feedbackSummary } from '../src/feedback.ts';
+import { environmentPassed, homeAction, Installer } from '../src/installer.ts';
 
-function createMockHarness(overrides: Partial<CommandHandlers> = {}) {
+function createMockHarness(overrides: Partial<CommandHandlers> = {}, app: Partial<AppInfo> = {}) {
   const events = new EventTarget();
   let dropListener: ((payload: FileDropPayload) => void) | null = null;
   const calls: { name: string; args: unknown }[] = [];
@@ -31,7 +33,10 @@ function createMockHarness(overrides: Partial<CommandHandlers> = {}) {
       language: 'zh',
       effective_lang: 'zh',
       local_msix: null,
+      ...app,
     }),
+    tools_action: () => ({ directory: 'D:\\Cache', entries: [], limit: 0, pending: null, suggestion: null, history: [], last_check: null, last_install: null }),
+    update_installer: () => {},
     show_window: () => {},
     set_language: ({ language }) => (language === 'en' ? 'en' : 'zh'),
     take_resume_action: () => null,
@@ -78,7 +83,7 @@ function createMockHarness(overrides: Partial<CommandHandlers> = {}) {
       version: '26.1201.5006.0',
       size: 727_711_744,
     }),
-    install_package: () => {},
+    install_package: () => ({ version: '26.1201.5006.0', provisioned_only: false }),
     restart_elevated_cmd: () => {},
     uninstall_package_cmd: () => [],
     get_auto_update: () => ({ mode: 'off', task_ok: false }),
@@ -203,6 +208,7 @@ test('running ChatGPT prompts confirm-close dialog and retries with forceShutdow
       if (!forceShutdown) {
         throw { code: 'CHATGPT_RUNNING', message: 'ChatGPT 正在运行', hint: '请先保存工作' };
       }
+      return { version: '26.1201.5006.0', provisioned_only: false };
     },
   });
   await installer.start();
@@ -350,4 +356,316 @@ test('Tauri CSP preserves runtime style-src unsafe-inline for Fluent UI CSS-in-J
   const disabled = tauriConf?.app?.security?.dangerousDisableAssetCspModification;
   assert.equal(Array.isArray(disabled) && disabled.includes('style-src'), true);
   assert.equal(String(tauriConf?.app?.security?.csp).includes("style-src 'self' 'unsafe-inline'"), true);
+});
+
+const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test('quick install advances once, including when the verified package was cached', async () => {
+  const { installer, calls } = createMockHarness({
+    start_download: () => ({ url: '', dest: 'D:\\Cache\\ChatGPT-x64.msix', resumed_from: 16, total: 16, complete: true }),
+  });
+  await installer.start();
+  await installer.begin('quick');
+  await tick();
+  assert.equal(installer.getSnapshot().download.cached, true);
+  await installer.verify();
+  assert.equal(installer.getSnapshot().screen.step, 'complete');
+  assert.deepEqual(calls.filter(c => ['check_env', 'start_download', 'verify_package', 'install_package'].includes(c.name))
+    .map(c => c.name), ['check_env', 'start_download', 'verify_package', 'install_package']);
+});
+
+test('download-only automatically verifies, keeps the file, and cannot dispatch installation', async () => {
+  const { installer, calls, emit } = createMockHarness();
+  await installer.start();
+  await installer.begin('download');
+  await tick();
+  emit('download-done', { total: 140 });
+  await new Promise(r => setTimeout(r, 550));
+  assert.deepEqual(calls.find(c => c.name === 'check_env')?.args, { downloadOnly: true });
+  assert.equal(installer.getSnapshot().verified?.signature, 'Valid');
+  await installer.install();
+  assert.equal(installer.getSnapshot().screen.step, 'verify');
+  assert.ok(!calls.some(c => ['install_package', 'discard_package', 'set_keep_msix'].includes(c.name)));
+  installer.home();
+  assert.equal(installer.getSnapshot().mode, 'guided');
+});
+
+test('check failure and returning home during a pending quick check cannot begin a download', async () => {
+  for (const back of [false, true]) {
+    const { installer, calls } = createMockHarness({
+      check_env: async () => [{ id: 'disk', title: '', detail: '', status: back ? 'ok' : 'fail' }],
+    });
+    await installer.start();
+    const running = installer.begin('quick');
+    if (back) installer.back();
+    await running;
+    assert.equal(installer.getSnapshot().screen.step, back ? 'welcome' : 'environment');
+    assert.ok(!calls.some(c => c.name === 'start_download'));
+  }
+});
+
+test('changing cache directory after verification resets online steps only', async () => {
+  for (const local of [false, true]) {
+    const { installer, emit } = createMockHarness();
+    await installer.start();
+    if (local) await installer.pickLocalPackage();
+    else {
+      await installer.begin('guided');
+      installer.enterDownload();
+      await tick();
+      emit('download-done', { total: 1234 });
+      await installer.verify();
+    }
+    const verified = installer.getSnapshot().verified;
+    assert.ok(verified);
+    await installer.changeDirectory('D:\\New');
+    const state = installer.getSnapshot();
+    assert.equal(state.screen.step, local ? 'verify' : 'environment');
+    assert.equal(state.verified, local ? verified : null);
+    if (!local) {
+      assert.ok(environmentPassed(state.screen));
+      installer.enterDownload();
+      await tick();
+      assert.equal(installer.getSnapshot().download.status, 'running');
+    }
+  }
+});
+
+test('repair requires an explicit continuation, even in quick mode', async () => {
+  const { installer, calls, emit } = createMockHarness({
+    install_package: ({ allowRepair }) => {
+      if (!allowRepair) throw { code: 'REPAIR_REQUIRED', message: 'Repair', hint: 'Restore service' };
+      return { version: '26.1201.5006.0', provisioned_only: false };
+    },
+  });
+  await installer.start();
+  await installer.begin('quick');
+  await tick();
+  emit('download-done', { total: 100 });
+  await installer.verify();
+  const screen = installer.getSnapshot().screen;
+  assert.equal(screen.step, 'install');
+  if (screen.step === 'install') assert.equal(screen.elevation, 'repair');
+  assert.equal(calls.filter(c => c.name === 'install_package').length, 1);
+  await installer.elevate();
+  assert.equal(installer.getSnapshot().screen.step, 'complete');
+  assert.ok(!calls.some(c => c.name === 'restart_elevated_cmd'));
+});
+
+test('uninstall failure never shows success and cleanup warnings remain visible', async () => {
+  for (const failed of [true, false]) {
+    const { installer } = createMockHarness({
+      uninstall_package_cmd: () => {
+        if (failed) throw { code: 'UNINSTALL_FAILED', message: 'Still registered', hint: '' };
+        return ['Cleanup incomplete'];
+      },
+    });
+    await installer.start();
+    await installer.uninstall(true);
+    const screen = installer.getSnapshot().screen;
+    assert.equal(screen.step, failed ? 'error' : 'uninstalled');
+    if (screen.step === 'uninstalled') assert.deepEqual(screen.warnings, ['Cleanup incomplete']);
+  }
+});
+
+test('recovering a quick install rechecks and verifies without replaying deployment consent', async () => {
+  const { installer, calls, emit } = createMockHarness({}, {
+    pending: { mode: 'quick', phase: 'install', time: 12, directory: 'D:\\Cache', arch: 'x64' },
+  });
+  await installer.start();
+  await installer.resumeTask();
+  emit('download-done', { total: 123 });
+  await installer.verify();
+  assert.equal(installer.getSnapshot().mode, 'guided');
+  assert.equal(installer.getSnapshot().verified?.signature, 'Valid');
+  assert.ok(calls.some(c => c.name === 'check_env'));
+  assert.ok(!calls.some(c => ['install_package', 'restart_elevated_cmd'].includes(c.name)));
+});
+
+test('skip startup comparisons leaves explicit fresh checks available', async () => {
+  const { installer, calls } = createMockHarness({}, { skip_check: true });
+  await installer.start();
+  installer.home();
+  await installer.setLanguage('en');
+  assert.ok(!calls.some(c => ['check_update', 'check_self_update'].includes(c.name)));
+  await installer.checkUpdate();
+  assert.deepEqual(calls.find(c => c.name === 'check_update')?.args, { fresh: true });
+});
+
+test('low disk space offers an alternate drive and waits for approval and a recheck', async () => {
+  let checks = 0;
+  const suggestion = 'D:\\ChatGPT-Downloads';
+  const { installer, calls } = createMockHarness({
+    check_env: () => [{ id: 'disk', status: ++checks === 1 ? 'fail' : 'ok', detail: '', title: 'Space' }],
+    tools_action: () => ({ directory: 'C:\\Cache', entries: [], limit: 0, pending: null, suggestion, history: [], last_check: null, last_install: null }),
+  });
+  await installer.start();
+  await installer.begin('quick');
+  const screen = installer.getSnapshot().screen;
+  assert.ok(screen.step === 'environment' && screen.suggestion === suggestion);
+  assert.ok(!calls.some(c => ['start_download', 'set_pkg_dir'].includes(c.name)));
+  await installer.changeDirectory(suggestion);
+  assert.equal(checks, 2);
+  assert.ok(environmentPassed(installer.getSnapshot().screen));
+});
+
+test('home prioritizes unfinished work, then confirmed updates and opening the registered app', async () => {
+  const { installer } = createMockHarness();
+  await installer.start();
+  await tick();
+  const state = installer.getSnapshot();
+  assert.equal(homeAction(state), 'update');
+  assert.equal(homeAction({ ...state, pending: { arch: 'x64', mode: 'download', phase: 'verify', directory: 'D:\\Cache', time: 2 } }), 'resume');
+  assert.equal(homeAction({ ...state, update: { status: 'checking' } }), 'open');
+  assert.equal(homeAction({ ...state, app: null, update: { status: 'checking' } }), 'guided');
+  assert.ok(state.update.status === 'checked');
+  for (const remote_confirmed of [true, false]) {
+    const result = { ...state.update.result, remote_confirmed, has_update: false };
+    assert.equal(homeAction({ ...state, update: { status: 'checked', result } }), 'open');
+  }
+});
+
+test('an install retry never replays force-close permission after a failure or cancelled UAC', async () => {
+  for (const elevation of [true, false]) {
+    const { installer, calls } = createMockHarness({
+      install_package: ({ forceShutdown }) => {
+        throw { code: !forceShutdown ? 'CHATGPT_RUNNING' : elevation ? 'NEED_ELEVATION' : 'INSTALL_FAILED', message: 'failed' };
+      },
+      restart_elevated_cmd: () => { throw { code: 'UAC_CANCELLED', message: 'cancelled' }; },
+    });
+    await installer.start();
+    await installer.pickLocalPackage();
+    await installer.install();
+    installer.confirmCloseAndInstall();
+    await tick();
+    if (elevation) await installer.elevate();
+    const screen = installer.getSnapshot().screen;
+    assert.equal(screen.step, 'error');
+    if (screen.step === 'error') await screen.retry();
+    const retry = installer.getSnapshot().screen;
+    assert.ok(retry.step === 'install' && retry.confirmClose);
+    assert.deepEqual(calls.filter(c => c.name === 'install_package').map(c => c.args), [
+      { forceShutdown: false }, { forceShutdown: true }, { forceShutdown: false },
+    ]);
+  }
+});
+
+test('only rejected downloads offer explicit cache removal, IO errors recheck the current file', async () => {
+  for (const local of [false, true]) {
+    for (const code of ['BAD_SIGNATURE', 'IO_ERROR', 'VERIFY_COMPONENT_ERROR']) {
+      const { installer, calls, emit } = createMockHarness({
+        verify_package: () => { throw { code, message: 'failed', hint: '' }; },
+      });
+      await installer.start();
+      if (local) await installer.pickLocalPackage();
+      else {
+        await installer.begin('quick');
+        await tick();
+        emit('download-done', { total: 42 });
+        await installer.verify();
+      }
+      const screen = installer.getSnapshot().screen;
+      assert.ok(screen.step === 'error');
+      assert.equal(screen.recovery, code === 'BAD_SIGNATURE' ? local ? 'repick' : 'redownload' : 'reverify');
+      assert.equal(calls.some(c => c.name === 'discard_package'), false);
+      await screen.retry();
+      assert.equal(calls.some(c => c.name === 'discard_package'), !local && code === 'BAD_SIGNATURE');
+      assert.equal(calls.some(c => c.name === 'install_package'), false);
+      assert.equal(installer.getSnapshot().mode, 'guided');
+    }
+  }
+});
+
+test('elevated install uses the actual verified result, even without a previous UI verification', async () => {
+  const { installer, calls } = createMockHarness({
+    take_resume_action: () => 'install',
+    install_package: () => ({ version: '42.1.0.0', provisioned_only: true }),
+  }, { cross_account_admin: true });
+  await installer.start();
+  await tick();
+  const screen = installer.getSnapshot().screen;
+  assert.ok(screen.step === 'complete' && screen.provisionedOnly && screen.version === '42.1.0.0');
+  await installer.launch();
+  assert.ok(!calls.some(c => c.name === 'launch_app'));
+});
+
+test('launch timeout or installation warnings keep the helper open, concurrent requests are ignored', async () => {
+  for (const variant of ['success', 'warning', 'timeout']) {
+    const { installer, calls, emit } = createMockHarness({
+      launch_app: async () => {
+        await tick();
+        if (variant === 'timeout') throw { code: 'LAUNCH_UNCONFIRMED', message: 'Not confirmed' };
+      },
+      install_package: () => {
+        if (variant === 'warning') emit('install-warning', 'Provisioning skipped');
+        return { version: '1.2.3.4', provisioned_only: false };
+      },
+    });
+    await installer.start();
+    await installer.pickLocalPackage();
+    await installer.install();
+    await Promise.all([installer.launch(), installer.launch()]);
+    assert.equal(calls.filter(c => c.name === 'launch_app').length, 1);
+    assert.equal(calls.some(c => c.name === 'exit_app'), variant === 'success');
+    assert.equal(installer.getSnapshot().launchStatus, variant === 'timeout' ? 'failed' : 'confirmed');
+  }
+});
+
+test('retry only clears when native writes resume, even with intermediate progress events', async () => {
+  const { installer, emit, calls } = createMockHarness();
+  await installer.start();
+  await installer.begin('download');
+  await tick();
+  const progress = { downloaded: 60, total: 100, percent: 60 };
+  emit('download-progress', progress);
+  const retry = { phase: 'retrying', retry: 2, max_retries: 8, delay_ms: 3000, saved: 40 } as const;
+  emit('download-status', retry);
+  const atRetry = installer.getSnapshot().download;
+  assert.equal(atRetry.speed, 0);
+  assert.equal(atRetry.downloaded, 40);
+  assert.equal(atRetry.percent, 40);
+  assert.equal(atRetry.network?.retry, 2);
+  emit('download-progress', { ...progress, downloaded: 40, percent: 40 });
+  assert.equal(installer.getSnapshot().download.network?.phase, 'retrying');
+  emit('download-status', { ...retry, phase: 'transferring', delay_ms: 0, saved: 41 });
+  assert.equal(installer.getSnapshot().download.network, undefined);
+  emit('download-status', { ...retry, phase: 'fallback', delay_ms: 0, saved: 30 });
+  assert.equal(installer.getSnapshot().download.downloaded, 30);
+  await installer.pauseDownload();
+  emit('download-status', retry);
+  assert.equal(installer.getSnapshot().download.status, 'paused');
+  assert.equal(installer.getSnapshot().download.network, undefined);
+  await installer.startDownload();
+  emit('download-status', { ...retry, phase: 'restarting', saved: 0 });
+  const reset = installer.getSnapshot().download;
+  assert.equal(reset.total, 0);
+  assert.equal(reset.percent, 0);
+  assert.equal(reset.transferNote, 'restarting');
+  emit('download-done', { total: 400 });
+  emit('download-status', retry);
+  assert.equal(installer.getSnapshot().download.network, undefined);
+  assert.equal(installer.getSnapshot().download.status, 'complete');
+  assert.ok(!calls.some(c => c.name === 'discard_package' || c.name === 'install_package'));
+});
+
+test('feedback summary omits raw errors, local paths and check details, and logs require explicit scope', async () => {
+  const sensitive = 'C:\\Users\\user-name\\secret.msix';
+  const { installer, calls } = createMockHarness({
+    verify_package: () => { throw { code: 'BAD_ARCH', message: sensitive, hint: 'private-url' }; },
+    get_last_log: ({ currentOnly }) => currentOnly ? 'current' : 'history',
+  }, { os: 'Windows 11 24H2 (Build 26100)' });
+  await installer.start();
+  await installer.selectAndVerifyLocalPackage(sensitive);
+  const text = feedbackSummary(installer.getSnapshot(), {
+    checks: [{ id: 'net', title: 'private-label', status: 'warn', detail: 'private-url' }],
+    ok: true, os: 'Windows 11 24H2 (Build 26100)', installer: '1.7.3', architecture: 'x64',
+    suggestion: sensitive,
+  });
+  assert.match(text, /Windows 11 24H2 \(Build 26100\)/);
+  assert.match(text, /BAD_ARCH/);
+  assert.match(text, /net = warn/);
+  assert.doesNotMatch(text, /user-name|secret|private|Users/);
+  assert.ok(!calls.some(c => c.name === 'get_last_log'));
+  assert.equal(await installer.readLog(), 'current');
+  assert.equal(await installer.readLog(false), 'history');
 });

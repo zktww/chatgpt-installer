@@ -2,6 +2,8 @@
 
 Thank you for your interest in improving `chatgpt-installer`! / 感谢参与改进 `chatgpt-installer`！
 
+The [product roadmap and release checklist](docs/product-roadmap.md) covers user journeys and verification criteria. To review the simulated installation screens visually, set `GUI_SNAPSHOT_DIR` to a local output folder before running `npm run test:gui`.
+
 ## Core Design Principles / 核心原则
 
 1. **Official Untouched Packages Only**: Never bundle, mirror, modify, or repackage OpenAI's MSIX binaries. All installs must verify OpenAI + Microsoft Authenticode signatures locally.
@@ -38,13 +40,31 @@ Every pull request runs `.github/workflows/build-windows.yml` on `windows-latest
 ```powershell
 # 1. Frontend unit tests, TypeScript strict check, and Vite production bundle
 npm test
+npm run test:coverage
 npm run build
+npm run test:gui  # Installed Chrome, Vite preview and simulated backend
+
 
 # 2. Rust formatting, lints (-D warnings), and unit tests
 cargo fmt --check --manifest-path src-tauri/Cargo.toml
 cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
 cargo test --locked --manifest-path src-tauri/Cargo.toml
+rustup component add llvm-tools-preview
+npm run coverage:rust
+rustup target add aarch64-pc-windows-msvc
+cargo clippy --locked --all-targets --target aarch64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+# 3. Windows PowerShell 5.1, synthetic offline bundles only
+powershell.exe -NoProfile -File scripts/test-deploy.ps1
 ```
+
+Node coverage reports loaded modules. Rust coverage instruments the application unit-test binary for the host platform. Windows integration tests run separately. Tag and manual builds run `scripts/windows-smoke.ps1` on the staged portable executable with isolated preferences, verify WebView2 startup, Fluent styles and busy status, and report startup time, process working set and file size.
+
+After the signing stage, a separate read-only job on a disposable Windows runner verifies the two hashes, opens the final portable build, installs the helper via NSIS, checks the installed version and GUI, then removes the helper. The job does not run in the signing or release environment.
+
+`node scripts/publish-release.mjs --verify-only` verifies the two EXEs in `dist-release` against `SHA256SUMS.txt` and the version in `package.json` without contacting GitHub. The isolated tag release job checks existing assets before writing. Identical files are skipped, missing files are uploaded and verified, and a mismatch requires a new version. A draft, prerelease, incomplete asset or failed query stops publication for review. Use `npm test` to run the offline release fixtures.
+
+Before a release, use disposable Windows 10/11 machines to exercise both architectures, standard user and cross-account elevation, policy blocks, interrupted downloads, offline provisioning, and the signed portable upgrade and backup path. CI smoke tests do not install ChatGPT.
 
 If updating release version metadata across `package.json`, `Cargo.toml`, `tauri.conf.json`, `README*.md`, and `website/`, always run:
 

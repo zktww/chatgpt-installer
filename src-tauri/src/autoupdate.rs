@@ -1,7 +1,7 @@
 //! 可选的定时自动更新（默认关闭，由用户在「设置」中选择）。
 //!
 //! - 开启时：把本程序复制到固定位置（`<数据目录>\bin\`），再用「任务计划程序」
-//!   为**当前用户**注册每日任务（普通权限、仅登录时运行、错过时间开机后补跑）；
+//!   为**当前用户**注册间隔 1、3 或 7 天的任务（普通权限、仅登录时运行、错过时间开机后补跑）；
 //! - 到点以 `--auto-update` 启动：窗口保持隐藏，只检查官方版本；
 //!   - notify：有新版才弹出本窗口，由用户决定；
 //!   - auto：后台下载 → 校验 → 为当前用户安装；ChatGPT 正在运行、需要提权或出错时
@@ -11,19 +11,19 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
-use crate::cmds::{install_flow, pkg_dir, prepare_download, push_log, run_check_update};
-use crate::download::{self, DownloadState};
+use crate::cmds::{pkg_dir, push_log, run_check_update};
 use crate::env_check::has_enough_disk_space;
 use crate::errors::AppError;
 use crate::i18n::pick;
 use crate::install::chatgpt_running;
+use crate::transfer::Transfer;
 
 /// 计划任务启动本程序时携带的参数
 pub const ARG: &str = "--auto-update";
 /// 计划任务名（纯 ASCII：NSIS 卸载钩子里也要用到，避免编码问题）
-pub const TASK_NAME: &str = "ChatGPT Installer AutoUpdate";
+const TASK_NAME: &str = "ChatGPT Installer AutoUpdate";
 /// 每日检查时间（本地时间）；错过时由 StartWhenAvailable 开机后补跑
 const DAILY_AT: &str = "12:00:00";
 
@@ -65,6 +65,7 @@ pub struct AutoUpdateInfo {
     pub mode: String,
     /// 计划任务是否确实存在（模式非 off 但任务被手动删掉时为 false）
     pub task_ok: bool,
+    pub days: u8,
 }
 
 /* ---------------- 进程内状态 ---------------- */
@@ -126,7 +127,15 @@ fn install_self_copy(app: &AppHandle) -> Result<PathBuf, AppError> {
     let up_to_date = target.exists()
         && std::fs::read_to_string(&marker).ok().as_deref() == Some(env!("CARGO_PKG_VERSION"));
     if !same_file && !up_to_date {
-        if let Err(e) = std::fs::copy(&cur, &target) {
+        // Stage on the same volume so failed copies leave the previous executable intact.
+        let replace = || -> std::io::Result<()> {
+            let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+            std::io::copy(&mut std::fs::File::open(&cur)?, &mut temp)?;
+            temp.as_file().sync_all()?;
+            temp.persist(&target)?;
+            Ok(())
+        };
+        if let Err(e) = replace() {
             // 正在运行的副本无法覆盖：旧副本仍可用，下次再刷新
             if !target.exists() {
                 return Err(AppError::new(
@@ -151,7 +160,7 @@ fn xml_escape(s: &str) -> String {
 }
 
 /// 生成计划任务 XML（Task Scheduler 1.2 架构）。
-fn task_xml(exe: &Path, user: Option<&str>) -> String {
+fn task_xml(exe: &Path, user: Option<&str>, days: u8) -> String {
     let user_id = user
         .map(|u| format!("<UserId>{}</UserId>", xml_escape(u)))
         .unwrap_or_default();
@@ -159,13 +168,13 @@ fn task_xml(exe: &Path, user: Option<&str>) -> String {
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>每天检查 OpenAI 官方 ChatGPT 桌面版更新（ChatGPT 安装助手，可在程序右上角「设置」中关闭）</Description>
+    <Description>定期检查 OpenAI 官方 ChatGPT 桌面版更新（ChatGPT 安装助手，可在程序右上角「设置」中关闭）</Description>
   </RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
       <StartBoundary>2026-01-01T{at}</StartBoundary>
       <Enabled>true</Enabled>
-      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+      <ScheduleByDay><DaysInterval>{days}</DaysInterval></ScheduleByDay>
     </CalendarTrigger>
   </Triggers>
   <Principals>
@@ -219,18 +228,43 @@ fn schtasks(_args: &[&str]) -> Result<std::process::Output, AppError> {
     Err(AppError::new("UNSUPPORTED_OS", "仅支持 Windows", ""))
 }
 
+// Task names are machine-wide, even when the trigger runs as one user.
+fn task_name() -> Result<&'static str, AppError> {
+    static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(name) = NAME.get() {
+        return Ok(name);
+    }
+    let sid =
+        crate::ps::text("[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value")?;
+    if !sid.starts_with("S-1-") || !sid[4..].bytes().all(|c| c.is_ascii_digit() || c == b'-') {
+        return Err(AppError::new(
+            "TASK_FAILED",
+            pick(
+                "无法识别当前 Windows 账号",
+                "Cannot identify current Windows account",
+            ),
+            "",
+        ));
+    }
+    Ok(NAME.get_or_init(|| format!("{TASK_NAME} {sid}")))
+}
+
 fn task_exists() -> bool {
-    schtasks(&["/Query", "/TN", TASK_NAME])
+    let Ok(name) = task_name() else {
+        return false;
+    };
+    schtasks(&["/Query", "/TN", name])
         .map(|o| o.status.success())
         .unwrap_or(false)
 }
 
-fn create_task(app: &AppHandle, exe: &Path) -> Result<(), AppError> {
+fn create_task(app: &AppHandle, exe: &Path, days: u8) -> Result<(), AppError> {
+    let name = task_name()?;
     let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
         (Ok(d), Ok(u)) if !d.is_empty() && !u.is_empty() => Some(format!("{d}\\{u}")),
         _ => None,
     };
-    let xml = task_xml(exe, user.as_deref());
+    let xml = task_xml(exe, user.as_deref(), days);
     // schtasks /XML 要求 UTF-16 LE（带 BOM）
     let mut bytes = vec![0xFF, 0xFE];
     for u in xml.encode_utf16() {
@@ -245,7 +279,7 @@ fn create_task(app: &AppHandle, exe: &Path) -> Result<(), AppError> {
         )
     })?;
     let file_s = file.to_string_lossy().into_owned();
-    let out = schtasks(&["/Create", "/TN", TASK_NAME, "/XML", &file_s, "/F"])?;
+    let out = schtasks(&["/Create", "/TN", name, "/XML", &file_s, "/F"])?;
     let _ = std::fs::remove_file(&file);
     if !out.status.success() {
         return Err(AppError::new(
@@ -254,11 +288,38 @@ fn create_task(app: &AppHandle, exe: &Path) -> Result<(), AppError> {
             crate::ps::snippet(&out, 300),
         ));
     }
+    remove_legacy_task();
     Ok(())
 }
 
-fn delete_task() {
-    let _ = schtasks(&["/Delete", "/TN", TASK_NAME, "/F"]);
+// Only migrate the old unscoped task if it points to this profile.
+fn remove_legacy_task() {
+    if schtasks(&["/Query", "/TN", TASK_NAME]).is_ok_and(|o| o.status.success()) {
+        let _ = crate::ps::run(
+            r#"
+            $task = Get-ScheduledTask -TaskPath '\' -TaskName 'ChatGPT Installer AutoUpdate' -ErrorAction SilentlyContinue
+            $exe = Join-Path $env:LOCALAPPDATA 'com.github.chatgpt-installer\bin\chatgpt-installer.exe'
+            if ($task -and $task.Actions.Count -eq 1 -and $task.Actions[0].Execute -eq $exe) {
+                $task | Unregister-ScheduledTask -Confirm:$false
+            }"#,
+        );
+    }
+}
+
+fn delete_task() -> Result<(), AppError> {
+    let name = task_name()?;
+    if task_exists() {
+        let out = schtasks(&["/Delete", "/TN", name, "/F"])?;
+        if !out.status.success() {
+            return Err(AppError::new(
+                "TASK_FAILED",
+                pick("无法删除计划任务", "Could not delete scheduled task"),
+                crate::ps::snippet(&out, 200),
+            ));
+        }
+    }
+    remove_legacy_task();
+    Ok(())
 }
 
 /* ---------------- 命令 ---------------- */
@@ -266,36 +327,66 @@ fn delete_task() {
 pub fn get(app: &AppHandle) -> AutoUpdateInfo {
     let mode = crate::settings::load_auto_update(app);
     let task_ok = mode != "off" && task_exists();
-    AutoUpdateInfo { mode, task_ok }
+    AutoUpdateInfo {
+        mode,
+        task_ok,
+        days: crate::settings::interval(app),
+    }
 }
 
-pub fn set(app: &AppHandle, mode: &str) -> Result<AutoUpdateInfo, AppError> {
+pub fn set(app: &AppHandle, mode: &str, days: u8) -> Result<AutoUpdateInfo, AppError> {
+    if !matches!(days, 1 | 3 | 7) {
+        return Err(AppError::new(
+            "BAD_INTERVAL",
+            pick("检查周期无效", "Invalid check interval"),
+            "1 / 3 / 7",
+        ));
+    }
+    if crate::cmds::is_cross_account_elevation(app) {
+        return Err(AppError::new(
+            "TASK_ACCOUNT",
+            pick(
+                "请使用原账号打开安装助手修改定时更新",
+                "Open the installer as the original user to change scheduled updates",
+            ),
+            "",
+        ));
+    }
     if !matches!(mode, "off" | "notify" | "auto") {
         return Err(AppError::new("BAD_MODE", "未知的自动更新模式", mode));
     }
     if mode == "off" {
-        delete_task();
+        delete_task()?;
         if let Ok(dir) = bin_dir(app) {
             // 副本正在运行时删不掉，不影响：任务已删除，不会再被启动
-            let _ = std::fs::remove_dir_all(dir);
+            for name in [
+                "chatgpt-installer.exe",
+                "version.txt",
+                "autoupdate-task.xml",
+            ] {
+                let _ = std::fs::remove_file(dir.join(name));
+            }
+            let _ = std::fs::remove_dir(dir);
         }
     } else {
         let exe = install_self_copy(app)?;
-        create_task(app, &exe)?;
+        create_task(app, &exe, days)?;
     }
-    crate::settings::save_auto_update(app, mode)?;
+    crate::settings::save_auto_update(app, mode, days)?;
     push_log(app, &format!("[auto] mode -> {mode}"));
     Ok(get(app))
 }
 
 /// 正常（有界面）启动时：已开启自动更新则刷新程序副本、补建被删掉的任务。
 pub fn refresh_on_startup(app: &AppHandle) {
-    if crate::settings::load_auto_update(app) == "off" {
+    if crate::cmds::is_cross_account_elevation(app)
+        || crate::settings::load_auto_update(app) == "off"
+    {
         return;
     }
     match install_self_copy(app) {
         Ok(exe) if !task_exists() => {
-            if let Err(e) = create_task(app, &exe) {
+            if let Err(e) = create_task(app, &exe, crate::settings::interval(app)) {
                 push_log(app, &format!("[auto] re-create task failed: {e}"));
             }
         }
@@ -312,29 +403,64 @@ pub fn run(app: &AppHandle) {
     push_log(app, &format!("[auto] triggered, mode={mode}"));
     if mode == "off" {
         // 设置已关闭但任务残留：顺手清理
-        delete_task();
-        return finish_silently(app, "disabled, task removed");
+        if let Err(e) = delete_task() {
+            push_log(app, &format!("[auto] task cleanup failed: {e}"));
+        }
+        return finish_silently(app, "disabled");
     }
 
-    let check = match run_check_update(app) {
-        Ok(c) => c,
-        Err(e) => return finish_silently(app, &format!("check failed: {e}")),
+    let record = |status: &str, version: Option<&str>, code: Option<&str>| {
+        crate::maintenance::record(app, "scheduled", status, version, code)
     };
+    let mut probe = run_check_update(app);
+    // Give transient DNS/proxy failures one fresh probe. Never repeat system changes.
+    if probe
+        .as_ref()
+        .is_ok_and(|c| c.installed && !c.remote_confirmed)
+    {
+        for _ in 0..5 {
+            if is_ui_shown() || crate::settings::load_auto_update(app) != mode {
+                record("deferred", None, Some("INTERRUPTED"));
+                return finish_silently(app, "check cancelled");
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        if let Some(url) = crate::constants::msix_url_for_arch(crate::sys::native_arch()) {
+            crate::cdn::invalidate(url);
+        }
+        probe = run_check_update(app);
+    }
+    let check = match probe {
+        Ok(c) => c,
+        Err(e) => {
+            record("failed", None, Some(&e.code));
+            return finish_silently(app, &format!("check failed: {e}"));
+        }
+    };
+    let version = check.latest_version.as_deref();
     if !check.installed {
+        record("absent", None, None);
         return finish_silently(app, "ChatGPT not installed, nothing to do");
     }
+    if !check.remote_confirmed {
+        record("unknown", None, Some("UNCONFIRMED"));
+        return finish_silently(app, "remote version unconfirmed");
+    }
     if !check.has_update {
+        record("current", version, None);
         return finish_silently(app, &format!("up to date: {}", check.note));
     }
     push_log(app, &format!("[auto] {}", check.note));
 
     if mode == "notify" {
+        record("available", version, None);
         return finish_with_window(app);
     }
 
     // auto：后台下载并安装
     // 判断不了时按"正在运行"处理，宁可提醒也不强关
     if chatgpt_running().unwrap_or(true) {
+        record("deferred", version, Some("CHATGPT_RUNNING"));
         push_log(
             app,
             "[auto] ChatGPT is running, ask user instead of force closing",
@@ -343,36 +469,55 @@ pub fn run(app: &AppHandle) {
     }
     if let Ok(dir) = pkg_dir(app) {
         if !has_enough_disk_space(&dir) {
+            record("deferred", version, Some("DISK_SPACE"));
             push_log(app, "[auto] not enough disk space");
             return finish_with_window(app);
         }
     }
 
-    let state: State<DownloadState> = app.state();
-    if state.running.swap(true, Ordering::SeqCst) {
-        return finish_silently(app, "a download is already running");
+    // Each architecture owns separate package and checkpoint files. A download
+    // for another PC does not conflict with this user's scheduled native update.
+    if crate::maintenance::pending(app).is_some_and(|job| {
+        crate::constants::msix_filename_for_arch(&job.arch)
+            == crate::constants::msix_filename_for_arch(crate::sys::native_arch())
+    }) {
+        record("deferred", version, Some("PENDING_TASK"));
+        return finish_silently(app, "manual task pending");
     }
-    state.cancel.store(false, Ordering::SeqCst);
-    state.paused.store(false, Ordering::SeqCst);
-    let downloaded = prepare_download(app).and_then(|(url, dest, complete)| {
-        if complete.is_none() {
-            push_log(app, &format!("[auto] downloading {url}"));
-            download::run_download(app, &url, &dest)?;
+    if let Err(e) = crate::install::check_policy() {
+        record("failed", version, Some(&e.code));
+        return finish_with_window(app);
+    }
+    // Only retry an interrupted transfer. Never retry deployment or policy failures unattended.
+    let mut result = Transfer::prepare(app).and_then(Transfer::finish);
+    if result.as_ref().is_err_and(|e| e.code == "NETWORK_ERROR") {
+        for _ in 0..30 {
+            if is_ui_shown() || crate::settings::load_auto_update(app) != "auto" {
+                record("deferred", version, Some("INTERRUPTED"));
+                return finish_silently(app, "retry cancelled");
+            }
+            std::thread::sleep(std::time::Duration::from_secs(1));
         }
-        Ok(())
-    });
-    state.running.store(false, Ordering::SeqCst);
-    if let Err(e) = downloaded {
+        result = Transfer::prepare(app).and_then(Transfer::finish);
+    }
+    if let Err(e) = result {
+        record("failed", version, Some(&e.code));
         // 分片保留，下次（或用户手动）可续传
         return finish_silently(app, &format!("download failed: {e} {}", e.hint));
     }
 
-    match install_flow(app, false) {
-        Ok(()) => {
-            notify_updated_toast(app, check.latest_version.as_deref());
+    if chatgpt_running().unwrap_or(true) || crate::settings::load_auto_update(app) != "auto" {
+        record("deferred", version, Some("INTERRUPTED"));
+        return finish_with_window(app);
+    }
+    match crate::deployment::install_scoped(app, false, false, crate::deployment::Scope::User) {
+        Ok(actual) => {
+            record("installed", Some(&actual), None);
+            notify_updated_toast(app, Some(&actual));
             finish_silently(app, "updated successfully")
         }
         Err(e) => {
+            record("failed", version, Some(&e.code));
             push_log(app, &format!("[auto] install failed: {e} {}", e.hint));
             finish_with_window(app);
         }
@@ -432,7 +577,8 @@ mod tests {
 
     #[test]
     fn task_xml_escapes_path_and_has_arg() {
-        let xml = task_xml(Path::new(r"C:\A&B\x.exe"), Some(r"PC\me"));
+        let xml = task_xml(Path::new(r"C:\A&B\x.exe"), Some(r"PC\me"), 7);
+        assert!(xml.contains("<DaysInterval>7</DaysInterval>"));
         assert!(xml.contains(r"<Command>C:\A&amp;B\x.exe</Command>"));
         assert!(xml.contains("<Arguments>--auto-update</Arguments>"));
         assert!(xml.contains(r"<UserId>PC\me</UserId>"));

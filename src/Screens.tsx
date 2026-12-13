@@ -7,11 +7,13 @@ import {
   DesktopArrowDown24Regular, ErrorCircle24Regular, Info16Regular, Info24Regular, LockClosed24Regular,
   ShieldCheckmark24Regular, Warning20Regular, Warning24Regular,
 } from '@fluentui/react-icons';
+import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import officialIcon from './assets/chatgpt-official.png';
 import type { CheckStatus, EnvironmentCheck } from './backend';
 import { t } from './i18n';
 import type { Locale, Messages } from './i18n';
+import { homeAction } from './installer';
 import type { Installer, InstallerState, Step } from './installer';
 
 const mib = 1024 ** 2;
@@ -53,11 +55,15 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
   const background = app?.auto_update_running;
   const checked = update.status === 'checked' ? update.result : null;
   const checking = update.status === 'checking' || background;
-  const failed = update.status === 'failed';
-  const title = background ? msg.bgUpdating : checking ? msg.checkingVersion
-    : failed ? msg.checkFailed : checked?.has_update ? msg.newVersionFound
-    : !checked?.installed ? msg.notInstalled
-    : checked.remote_confirmed ? msg.upToDate : msg.installed;
+  const local = checked ? checked.installed_version : app?.registered_version;
+  const unknown = !!checked && !checked.remote_confirmed;
+  const failed = update.status === 'failed' || unknown;
+  const canOpen = !!local && !app?.cross_account_admin && !background;
+  const primary = homeAction(state);
+  const title = background ? msg.bgUpdating : checking ? local ? msg.installed : msg.checkingVersion
+    : update.status === 'idle' ? msg.unchecked : update.status === 'failed' ? msg.checkFailed
+    : unknown ? msg.unknown : checked?.has_update ? msg.newVersionFound
+    : checked?.installed ? msg.upToDate : msg.notInstalled;
   return (
     <section className="version-section" aria-labelledby="version-label">
       <h2 id="version-label">{msg.versionSection}</h2>
@@ -73,8 +79,10 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
             <h3>{title}</h3>
             <p title={checked?.note}>
               {background ? msg.bgUpdatingDesc
-                : checking ? msg.readingLocalDesc
+                : checking ? local ? <>{msg.localPrefix} v{local} · {msg.checkingRemote}</> : msg.readingLocalDesc
+                : update.status === 'idle' && local ? <>{msg.localPrefix} v{local}</>
                 : update.status === 'failed' ? update.error.message
+                : unknown ? local ? checked?.note : msg.noRemote
                 : checked?.has_update && checked.latest_version ? (
                   <>
                     <span className="version-pair">{msg.localPrefix} <span className="digits">v{checked.installed_version}</span></span>
@@ -92,9 +100,13 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
           </div>
         </div>
         <div className="version-actions">
-          {checked?.installed && !app?.cross_account_admin && (
+          {canOpen && primary !== 'open' && (
             <Button appearance="subtle" size="small" className="card-open-btn" aria-label={msg.openAppAria}
-              disabled={!!checking} onClick={() => void installer.openInstalled()}>{msg.openAppBtn}</Button>
+              disabled={state.launchStatus === 'pending'} onClick={() => void installer.launch()}>{msg.openAppBtn}</Button>
+          )}
+          {canOpen && primary === 'open' && !checking && (
+            <Button appearance="subtle" size="small" disabled={state.launchStatus === 'pending'}
+              onClick={() => void installer.begin('guided')}>{t(locale).footer.reinstall}</Button>
           )}
           <Button appearance="secondary" size="small" className="card-action-btn" disabled={!!checking}
             onClick={() => void installer.checkUpdate()}>{msg.checkUpdateBtn}</Button>
@@ -124,6 +136,17 @@ export function WelcomeScreen({ state, installer }: { state: InstallerState; ins
           </div>
         </div>
       </section>
+      {state.pending && !state.app?.auto_update_running && (
+        <MessageBar intent="info" layout="multiline">
+          <MessageBarBody>
+            <div className="recovery">
+              <span>{msg.pending} · {state.pending.arch} · {state.pending.mode === 'download'
+                ? t(state.locale).footer.downloadOnly : t(state.locale).steps[state.pending.phase]}</span>
+              <Button size="small" disabled={state.launchStatus === 'pending'} onClick={() => void installer.dismissTask()}>{msg.dismissTask}</Button>
+            </div>
+          </MessageBarBody>
+        </MessageBar>
+      )}
       <UpdateCard state={state} installer={installer} />
       <ul className="feature-grid">
         <li className="surface feature">
@@ -175,19 +198,21 @@ function CheckList({ items, locale }: {
   );
 }
 
-function EnvironmentScreen({ screen, locale }: {
+function EnvironmentScreen({ screen, locale, downloadOnly, installer }: {
+  installer: Installer;
+  downloadOnly: boolean;
   screen: Extract<InstallerState['screen'], { step: 'environment' }>;
   locale: Locale;
 }) {
   const msg = t(locale).env;
   return (
     <>
-      <Heading icon={<ClipboardTaskListLtr24Regular />} title={msg.title} description={msg.desc} />
+      <Heading icon={<ClipboardTaskListLtr24Regular />} title={msg.title} description={downloadOnly ? msg.downloadDesc : msg.desc} />
       {screen.error ? (
         <MessageBar intent="error"><MessageBarBody>{screen.error.message} {screen.error.hint}</MessageBarBody></MessageBar>
       ) : screen.checks ? <CheckList items={screen.checks} locale={locale} /> : (
         <Skeleton className="surface check-list" aria-label={msg.skeletonAria}>
-          {['os', 'arch', 'disk', 'appx', 'net', 'admin'].map((key) => (
+          {(downloadOnly ? ['os', 'arch', 'disk', 'net'] : ['os', 'arch', 'disk', 'appx', 'net', 'admin']).map((key) => (
             <div className="check-row" key={key}>
               <SkeletonItem shape="square" size={36} />
               <div className="check-copy skeleton-copy"><SkeletonItem size={16} /><SkeletonItem size={12} /></div>
@@ -196,21 +221,51 @@ function EnvironmentScreen({ screen, locale }: {
           ))}
         </Skeleton>
       )}
+      {screen.suggestion && (
+        <Button onClick={() => void installer.changeDirectory(screen.suggestion).catch(e => installer.reportError(e))}>
+          {locale === 'zh' ? '切换下载目录并复查' : 'Switch download folder and recheck'} · {screen.suggestion}
+        </Button>
+      )}
     </>
   );
+}
+
+function RetryDelay({ retryAt, msg }: { retryAt: number; msg: Messages['download'] }) {
+  const [now, setNow] = useState(() => performance.now());
+  const seconds = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  useEffect(() => {
+    if (!seconds) return;
+    const timeout = window.setTimeout(() => setNow(performance.now()), 250);
+    return () => clearTimeout(timeout);
+  }, [now, seconds]);
+  return <span>{seconds ? msg.delay(seconds) : msg.reconnecting}</span>;
 }
 
 function DownloadScreen({ state, editDirectory }: { state: InstallerState; editDirectory: () => void }) {
   const { download: data, app, directory, locale } = state;
   const msg = t(locale).download;
   const restoreFocus = useRestoreFocusTarget();
-  const filename = data.filename ?? `ChatGPT-${app?.arch === 'aarch64' ? 'arm64' : 'x64'}.msix`;
+  const filename = data.filename ?? `ChatGPT-${state.targetArch ?? (app?.arch === 'aarch64' ? 'arm64' : 'x64')}.msix`;
   const percent = data.total ? `${Math.min(100, data.percent).toFixed(1)}%` : '';
   const paused = data.status === 'paused';
   const complete = data.status === 'complete';
+  // The native timeout is longer than the useful lifetime of a speed estimate.
+  const [stalledAt, setStalledAt] = useState<typeof data>();
+  const network = data.status === 'running' ? data.network : undefined;
+  useEffect(() => {
+    if (data.status !== 'running' || data.network) return;
+    const timeout = window.setTimeout(() => setStalledAt(data), 5000);
+    return () => clearTimeout(timeout);
+  }, [data]);
+  const stalled = stalledAt === data;
+  const note = network?.phase === 'retrying' ? msg.retryNote : paused ? msg.footnote
+    : data.transferNote === 'fallback' ? msg.fallbackNote
+    : data.transferNote === 'restarting' ? msg.restartNote : msg.footnote;
   const connecting = data.status === 'connecting';
   const title = complete ? data.cached ? msg.pkgReady : msg.complete
     : paused ? msg.paused : data.status === 'pausing' ? msg.pausing : connecting ? msg.connecting
+    : network?.phase === 'restarting' ? msg.restarting : network?.phase === 'fallback' ? msg.fallback
+    : network ? msg.retrying(network.retry, network.max_retries) : stalled ? msg.waiting
     : data.resumedFrom && !data.speed ? msg.resumingFrom(bytes(data.resumedFrom)) : msg.running;
   return (
     <>
@@ -221,12 +276,15 @@ function DownloadScreen({ state, editDirectory }: { state: InstallerState; editD
           <div><h2>{filename}</h2><p>persistent.oaistatic.com</p></div>
           {paused && <Badge appearance="tint" color="warning">{msg.pausedBadge}</Badge>}
         </div>
-        <div className="progress-heading"><strong>{title}</strong><strong className="digits">{percent}</strong></div>
+        <div className="progress-heading"><strong role="status">{title}</strong><strong className="digits">{percent}</strong></div>
         <ProgressBar thickness="large" shape="rounded" value={data.total || paused ? data.percent / 100 : undefined}
           color={complete ? 'success' : 'brand'} aria-label={msg.progressAria} />
         <div className="download-stats digits">
-          <span>{bytes(data.downloaded)}{data.total ? ` / ${bytes(data.total)}` : ''}</span>
-          {data.speed > 0 && !paused && !complete && (
+          {network ? <>
+            <span>{msg.saved(bytes(network.saved))}</span>
+            {!!network.delay_ms && <RetryDelay key={network.retryAt} retryAt={network.retryAt} msg={msg} />}
+          </> : <span>{bytes(data.downloaded)}{data.total ? ` / ${bytes(data.total)}` : ''}</span>}
+          {data.speed > 0 && !stalled && !network && !paused && !complete && (
             <span>{(data.speed / mib).toFixed(1)} MB/s{data.total > data.downloaded ? ` · ${eta((data.total - data.downloaded) / data.speed, msg)}` : ''}</span>
           )}
         </div>
@@ -237,7 +295,7 @@ function DownloadScreen({ state, editDirectory }: { state: InstallerState; editD
       </div>
       <p className="download-footnote">
         <Info16Regular aria-hidden="true" />
-        <span>{msg.footnote}</span>
+        <span>{note}</span>
       </p>
     </>
   );
@@ -245,12 +303,14 @@ function DownloadScreen({ state, editDirectory }: { state: InstallerState; editD
 
 function VerifyScreen({ state, installer, checking }: { state: InstallerState; installer: Installer; checking: boolean }) {
   const info = state.verified;
+  const saved = state.mode === 'download' && !!info;
   const msg = t(state.locale).verify;
   const status = info ? 'ok' : checking ? 'checking' : 'pending';
   const localName = state.localPackage ? (state.localPackage.split(/[\\/]/).pop() || state.localPackage) : null;
   return (
     <>
-      <Heading icon={<ShieldCheckmark24Regular />} title={msg.title} description={msg.desc} />
+      <Heading icon={<ShieldCheckmark24Regular />} title={saved ? msg.saved : msg.title}
+        description={saved ? msg.savedTo(state.directory ?? '') : msg.desc} tone={saved ? 'success' : 'brand'} />
       {state.localPackage && (
         <div className="surface local-pkg-banner">
           <span className="item-icon" data-tone="brand"><Box24Regular aria-hidden="true" /></span>
@@ -292,13 +352,13 @@ function InstallScreen({ screen, locale }: {
       {elevation && (
         <MessageBar intent="warning">
           <MessageBarBody>
-            {elevation === 'requesting' ? msg.confirmUacPrompt : msg.deviceNeedsAdmin}
+            {elevation === 'repair' ? progress.text : elevation === 'requesting' ? msg.confirmUacPrompt : msg.deviceNeedsAdmin}
           </MessageBarBody>
         </MessageBar>
       )}
       <div className="surface install-card">
         <div className="progress-heading" role="status">
-          <strong>{elevation ? msg.waitingAdminHeading : confirmClose ? msg.waitingCloseHeading : progress.text}</strong>
+          <strong>{elevation === 'repair' ? msg.repairHeading : elevation ? msg.waitingAdminHeading : confirmClose ? msg.waitingCloseHeading : progress.text}</strong>
         </div>
         <ProgressBar thickness="large" shape="rounded"
           value={progress.stage ? progress.stage / stages.length : waitingUser ? 0 : undefined}
@@ -321,7 +381,8 @@ function InstallScreen({ screen, locale }: {
   );
 }
 
-function ResultScreen({ version, warnings, removed, removeData, crossAccount, locale }: {
+function ResultScreen({ version, warnings, removed, removeData, crossAccount, launchIssue, locale }: {
+  launchIssue?: boolean;
   version?: string | null;
   warnings: string[];
   removed?: boolean;
@@ -332,16 +393,18 @@ function ResultScreen({ version, warnings, removed, removeData, crossAccount, lo
   const msg = t(locale).result;
   const description = removed
     ? removeData && !warnings.length ? msg.removedWithData : msg.removedOnly
-    : crossAccount ? msg.crossAccountDesc : msg.readyDesc;
+    : crossAccount ? msg.crossAccountDesc : launchIssue ? msg.launchIssueDesc : msg.readyDesc;
+  const title = removed ? warnings.length ? msg.uninstallPartial : msg.uninstallDone
+    : crossAccount ? msg.provisioned : launchIssue ? msg.launchIssue : warnings.length ? msg.installWarning : msg.installDone;
   return (
     <>
-      <Heading icon={<CheckmarkCircle24Regular />} title={removed ? msg.uninstallDone : msg.installDone}
-        description={description} tone="success" />
+      <Heading icon={launchIssue || warnings.length ? <Warning24Regular /> : <CheckmarkCircle24Regular />} title={title}
+        description={description} tone={launchIssue || warnings.length || crossAccount ? 'brand' : 'success'} />
       {!removed && (
         <div className="surface complete-package">
           <img src={officialIcon} alt="" width="52" height="52" />
           <div><strong>ChatGPT</strong><p>{version ? msg.versionLabel(version) : msg.desktopEdition}</p></div>
-          <Badge color="success" appearance="tint">{msg.installedBadge}</Badge>
+          <Badge color={crossAccount ? 'informative' : 'success'} appearance="tint">{crossAccount ? msg.signIn : msg.installedBadge}</Badge>
         </div>
       )}
       {warnings.map((warning, index) => (
@@ -358,7 +421,7 @@ export function ScreenContent({ state, installer, editDirectory }: {
   const msg = t(locale);
   switch (screen.step) {
     case 'welcome': return <WelcomeScreen state={state} installer={installer} />;
-    case 'environment': return <EnvironmentScreen screen={screen} locale={locale} />;
+    case 'environment': return <EnvironmentScreen installer={installer} screen={screen} locale={locale} downloadOnly={state.mode === 'download'} />;
     case 'download': return <DownloadScreen state={state} editDirectory={editDirectory} />;
     case 'verify': return <VerifyScreen state={state} installer={installer} checking={screen.checking} />;
     case 'install': return <InstallScreen screen={screen} locale={locale} />;
@@ -367,7 +430,8 @@ export function ScreenContent({ state, installer, editDirectory }: {
         <ResultScreen
           version={screen.version}
           warnings={screen.warnings}
-          crossAccount={!!state.app?.cross_account_admin}
+          crossAccount={screen.provisionedOnly}
+          launchIssue={state.launchStatus === 'failed'}
           locale={locale}
         />
       );
@@ -389,7 +453,7 @@ export function ScreenContent({ state, installer, editDirectory }: {
         <>
           <Heading icon={<ErrorCircle24Regular />}
             title={screen.source === 'welcome' ? msg.errorScreen.welcomeFailed : msg.errorScreen.stepFailed(stepLabel)}
-            description={msg.errorScreen.desc} tone="danger" />
+            description={screen.recovery === 'retry' ? msg.errorScreen.desc : msg.errorScreen[screen.recovery]} tone="danger" />
           <div className="surface error-card">
             <Badge color="danger" appearance="tint" className="digits">{screen.error.code}</Badge>
             <h2>{screen.error.message}</h2>

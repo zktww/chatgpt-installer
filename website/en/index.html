@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ChatGPT Desktop Installer for Windows — Install &amp; Update Official ChatGPT Without Microsoft Store</title>
-  <meta name="description" content="Free, open-source Windows utility to download, verify (4-step Authenticode &amp; manifest check), install, and update the official ChatGPT desktop MSIX directly from OpenAI's CDN — no Microsoft Store required. Supports resumable downloads, Windows LTSC, ARM64, and automatic 0x80073CFD sideloading fix.">
+  <meta name="description" content="Independent, open-source Windows utility to download, verify (4-step Authenticode &amp; manifest check), install, and update the official ChatGPT desktop MSIX directly from OpenAI's CDN — no Microsoft Store required. Supports resumable downloads, Windows LTSC, ARM64, and guided 0x80073CFD troubleshooting.">
   <meta name="keywords" content="ChatGPT Windows installer, install ChatGPT without Microsoft Store, ChatGPT MSIX download, ChatGPT Windows LTSC, 0x80073CFD fix, 0x80072EFD Microsoft Store, official ChatGPT desktop app Windows, OpenAI Windows app updater">
   <meta name="theme-color" content="#0f8f6e">
   <meta name="google-site-verification" content="AsgB1V6sorB264nES8s9DBdKD9AM3kOuSO638bPIyX0">
@@ -70,7 +70,7 @@
         "releaseNotes": "https://github.com/zktww/chatgpt-installer/releases/latest",
         "screenshot": "https://installer.zktww.cn/assets/screenshot-home-en.png",
         "image": "https://installer.zktww.cn/assets/icon.png",
-        "description": "Open-source Windows utility that downloads the official ChatGPT desktop MSIX directly from OpenAI's CDN, verifies Authenticode signatures locally, and installs or updates it without Microsoft Store.",
+        "description": "Independent open-source Windows utility that downloads the official ChatGPT desktop MSIX directly from OpenAI's CDN, verifies Authenticode signatures locally, and installs or updates it without Microsoft Store.",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -90,7 +90,7 @@
             "name": "Is this an official OpenAI tool? Is it safe?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No — it is an independent, MIT-licensed open-source utility with zero backend servers, zero telemetry, and no proxy relays. It fetches the untouched MSIX directly from OpenAI's official CDN (persistent.oaistatic.com) and enforces a 4-step local Authenticode and manifest check before installing."
+              "text": "This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics to measure visits, download clicks, copy actions and language switches."
             }
           },
           {
@@ -106,7 +106,7 @@
             "name": "How does it fix MSIX errors 0x80073CFD and 0x80073D02?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Error 0x80073CFD means app sideloading is disabled by policy; the installer requests a one-time UAC elevation to enable trusted app sideloading and resumes automatically. Error 0x80073D02 means ChatGPT is currently running; the installer prompts you cleanly to close and update in place."
+              "text": "Error 0x80073CFD can indicate disabled sideloading. Confirm local repairs or contact your administrator if managed by Group Policy. Error 0x80073D02 means ChatGPT is currently running; the installer prompts you cleanly to close and update in place."
             }
           },
           {
@@ -114,7 +114,7 @@
             "name": "Will updating erase my ChatGPT sign-in session or local chat history?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. Updates use native Windows Add-AppxPackage in-place upgrade semantics, preserving your login session, settings, and local data."
+              "text": "The installer uses Windows Add-AppxPackage for in-place updates and does not clear app data. You may need to sign in again."
             }
           },
           {
@@ -122,7 +122,7 @@
             "name": "Why does Windows SmartScreen appear on first launch?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Because this free personal open-source project does not yet carry a commercial EV code-signing certificate. You can click More info -> Run anyway, unblock the file in Properties, or run the one-line PowerShell launcher which avoids browser Mark-of-the-Web prompts."
+              "text": "If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation."
             }
           }
         ]
@@ -162,46 +162,46 @@
       <div class="wrap">
         <div>
           <a class="pill" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">
-            <b>Installer <span data-release-tag>v1.7.3</span></b>
-            <span class="pc-only">Headless CLI mode, cross-account UAC staging &amp; 4x parallel download</span>
-            <span class="h5-only">Headless CLI · 4x parallel · Local .msix</span>
+            <b>Installer <span hidden data-release-tag>v1.7.3</span></b>
+            <span class="pc-only">Release notes and checksums</span>
+            <span class="h5-only">Release notes</span>
           </a>
           <h1>Install Official <em>ChatGPT</em><br>Without Microsoft Store</h1>
-          <p class="lead">Fetch the untouched ChatGPT Windows desktop MSIX directly from OpenAI's CDN with 4-connection parallel acceleration — or drop a local <code>.msix</code> file — and verify its cryptographic signature locally before installation. Supports Windows LTSC &amp; ARM64 in a single 6.0 MB portable executable.</p>
+          <p class="lead">Download the independent Windows installer (~6 MB). It fetches ChatGPT from OpenAI (typically 700 MB or more) and checks the package on your PC before installing. You can also drop in a local .msix file.</p>
 
-          <div class="official-live" aria-label="Live OpenAI CDN package version">
-            <span class="live-dot" aria-hidden="true"></span>
-            <span>Latest Official ChatGPT <strong data-official-ver>v26.1209.2770.0</strong></span>
-            <span class="live-sep" aria-hidden="true">·</span>
-            <span class="live-meta" data-official-meta>Released 2026-12-11 · 738 MB</span>
+          <div class="official-live" role="status" aria-atomic="true">
+            <span class="live-dot" aria-hidden="true" hidden></span>
+            <span>ChatGPT package (x64) <strong data-official-ver>Check in the installer</strong></span>
+            <span class="live-sep" aria-hidden="true" hidden>·</span>
+            <span class="live-meta" data-official-meta hidden></span>
           </div>
 
           <div class="cta-row">
             <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16h12"/></svg>
-              Download Portable .exe <small>6.0 MB</small>
+              Download Installer <small>~6 MB portable</small>
             </a>
             <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/en/" data-done="Copied — Open on Your PC" data-toast="Copied installer.zktww.cn/en/ — open on your Windows PC to download">
               Copy Download Link for PC
             </button>
             <a class="btn btn-ghost" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
-              View Source on GitHub
+              View on GitHub
             </a>
           </div>
 
           <p class="alt-dl pc-only">
-            Other channels: <a href="/dl/chatgpt-installer-setup.exe">NSIS Setup Wizard (2.2 MB)</a> · <a href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">Direct GitHub Release</a> · <a href="/dl/SHA256SUMS.txt">SHA-256</a> · <a href="#cli">PowerShell one-liner</a>
+            Other channels: <a href="/dl/chatgpt-installer-setup.exe">NSIS Setup Wizard (2.2 MB)</a> · <a data-github-portable href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">Direct GitHub Release</a> · <a href="/dl/SHA256SUMS.txt">SHA-256</a> · <a href="#cli">PowerShell one-liner</a>
           </p>
           <p class="alt-dl h5-only">
-            Requires a Windows 10/11 PC — <button type="button" data-copy="https://installer.zktww.cn/dl/chatgpt-installer.exe" data-done="Copied .exe URL" data-toast="Copied direct .exe download URL">copy direct .exe URL</button>
+            Requires a Windows 10/11 PC — <button type="button" data-copy-portable data-copy="https://installer.zktww.cn/dl/chatgpt-installer.exe" data-done="Copied .exe URL" data-toast="Copied direct .exe download URL">copy direct .exe URL</button>
           </p>
 
           <div class="meta">
             <span><i></i>Windows 10 (19041+) / 11</span>
-            <span><i></i>x64 &amp; Native ARM64</span>
+            <span><i></i>Auto-selects x64 or ARM64 MSIX</span>
             <span><i></i>English &amp; 中文 UI</span>
-            <span><i></i>MIT · Zero Telemetry</span>
+            <span><i></i>MIT · No installer telemetry</span>
           </div>
         </div>
 
@@ -230,7 +230,7 @@
         </div>
         <div class="trust-item">
           <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
-          <span><b>4x Parallel Resume</b><small>Multi-range + ETag safety</small></span>
+          <span><b>Parallel Resume</b><small>Multi-range + ETag safety</small></span>
         </div>
         <div class="trust-item">
           <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3.5" y="3.5" width="13" height="13" rx="3"/><path d="M7 10h6M10 7v6" stroke-linecap="round"/></svg></span>
@@ -256,7 +256,7 @@
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
               <b>Direct from OpenAI's CDN, always up to date</b>
-              <p>Compares live package metadata against your installed build and upgrades in place while keeping your login</p>
+              <p>Compares the installed version with the source and offers in-place updates</p>
             </div>
           </div>
 
@@ -267,8 +267,8 @@
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
-              <b>Zero Store dependency &amp; automatic sideloading unlock</b>
-              <p>Installs per-user without admin rights by default; requests elevation only if sideload policy is locked</p>
+              <b>No Store dependency &amp; guided sideloading setup</b>
+              <p>Installs per user by default and asks before changing local settings. Group Policy is respected.</p>
             </div>
           </div>
 
@@ -279,8 +279,8 @@
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
-              <b>4-connection parallel Range resume + offline cache toggle</b>
-              <p>Saturates your bandwidth with segmented checkpoints, custom cache drives, and optional .msix retention</p>
+              <b>adaptive parallel Range resume + offline cache toggle</b>
+              <p>Resume from checkpoints, choose your cache drive, or download the verified .msix without installing</p>
             </div>
           </div>
 
@@ -299,54 +299,37 @@
 
         <div class="matrix-card">
           <div class="matrix-title">
-            <b>How It Compares</b>
-            <span>Installing the exact same official ChatGPT desktop client across channels</span>
+            <b id="file-guide">Which file do I need?</b>
+            <span>Only the installer is portable. Windows still installs ChatGPT.</span>
           </div>
-          <table class="matrix">
+          <table class="matrix" aria-labelledby="file-guide">
             <thead>
               <tr>
-                <th scope="col">Capability</th>
-                <th scope="col" class="col-me">ChatGPT Installer</th>
-                <th scope="col">Microsoft Store</th>
-                <th scope="col">3rd-Party Mirrors</th>
+                <th scope="col">Your goal</th>
+                <th scope="col" class="col-me">Choose</th>
+                <th scope="col">Next step</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>Region-free access</td>
-                <td class="col-me st-yes">Works anywhere</td>
-                <td class="st-no">Region-restricted</td>
-                <td class="st-yes">Yes</td>
+                <th scope="row">Install ChatGPT once</th>
+                <td class="col-me">Portable installer</td>
+                <td>Run the .exe and follow the prompts to install ChatGPT.</td>
               </tr>
               <tr>
-                <td>Release freshness</td>
-                <td class="col-me st-yes">Instant OpenAI CDN</td>
-                <td class="st-mid">Often delayed</td>
-                <td class="st-no">Outdated</td>
+                <th scope="row">Keep the installer in Start</th>
+                <td class="col-me">Setup wizard</td>
+                <td>Install the helper first, then use it to manage ChatGPT.</td>
               </tr>
               <tr>
-                <td>Windows LTSC / No Store</td>
-                <td class="col-me st-yes">Supported</td>
-                <td class="st-no">Unsupported</td>
-                <td class="st-mid">Manual policy fixes</td>
+                <th scope="row">Use a local .msix</th>
+                <td class="col-me">Portable installer and local file</td>
+                <td>Drop the file into the installer to check the signature and architecture.</td>
               </tr>
               <tr>
-                <td>Tamper protection</td>
-                <td class="col-me st-yes">4-step local check</td>
-                <td class="st-yes">Store-verified</td>
-                <td class="st-no">Unverified</td>
-              </tr>
-              <tr>
-                <td>700 MB+ pause &amp; resume</td>
-                <td class="col-me st-yes">Built-in + ETag guard</td>
-                <td class="st-mid">Can stall</td>
-                <td class="st-mid">Varies</td>
-              </tr>
-              <tr>
-                <td>In-place update &amp; clean uninstall</td>
-                <td class="col-me st-yes">One-click + data toggle</td>
-                <td class="st-yes">Auto-update</td>
-                <td class="st-no">Manual reinstall</td>
+                <th scope="row">Resolve an error</th>
+                <td class="col-me"><a href="#faq">FAQ</a></td>
+                <td>Check the error code. Ask your administrator about organizational restrictions.</td>
               </tr>
             </tbody>
           </table>
@@ -390,7 +373,7 @@
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg></span>
             <h3>Clean Uninstaller</h3>
-            <p>Uninstall just the app package while preserving login state, or wipe local <code>%LOCALAPPDATA%</code> data in one click.</p>
+            <p>Uninstall removes ChatGPT for all users and clears machine provisioning. You can also remove the current user's ChatGPT data.</p>
           </div>
         </div>
       </div>
@@ -461,13 +444,13 @@
         <div class="head">
           <div class="kicker">Command Line</div>
           <h2>Prefer the Terminal? Run in One Line</h2>
-          <p class="sub">Verifies SHA-256 against the official release manifest before launching and avoids browser Mark-of-the-Web flags.</p>
+          <p class="sub">This command downloads the installer to your temporary folder, checks the hash against the same release’s SHA-256 manifest and launches the installer on a match. Review the command and its source before running it.</p>
         </div>
         <div class="cmd">
           <div class="cmd-row">
             <span class="cmd-label">PowerShell</span>
-            <code>$f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o $f; if($LASTEXITCODE -eq 0 -and ((curl.exe -fsSL https://github.com/zktww/chatgpt-installer/releases/latest/download/SHA256SUMS.txt) -split '\s+') -contains (Get-FileHash $f).Hash){Start-Process $f}else{throw "SHA-256 verification failed"}</code>
-            <button type="button" class="copy-btn" data-copy="$f=&quot;$env:TEMP\chatgpt-installer.exe&quot;; curl.exe -fL https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o $f; if($LASTEXITCODE -eq 0 -and ((curl.exe -fsSL https://github.com/zktww/chatgpt-installer/releases/latest/download/SHA256SUMS.txt) -split '\s+') -contains (Get-FileHash $f).Hash){Start-Process $f}else{throw &quot;SHA-256 verification failed&quot;}" data-done="Copied" data-toast="Copied SHA-256 verified PowerShell command">Copy</button>
+            <code>$v=(Invoke-RestMethod 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest').tag_name; if($v -notmatch '^v\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b="https://github.com/zktww/chatgpt-installer/releases/download/$v"; $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL "$b/chatgpt-installer.exe" -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL "$b/SHA256SUMS.txt"; if($LASTEXITCODE -eq 0 -and $s -contains "$((Get-FileHash $f).Hash)  chatgpt-installer.exe"){Start-Process $f}else{throw 'SHA-256 verification failed'}</code>
+            <button type="button" class="copy-btn" data-copy="$v=(Invoke-RestMethod 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest').tag_name; if($v -notmatch '^v\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b=&quot;https://github.com/zktww/chatgpt-installer/releases/download/$v&quot;; $f=&quot;$env:TEMP\chatgpt-installer.exe&quot;; curl.exe -fL &quot;$b/chatgpt-installer.exe&quot; -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL &quot;$b/SHA256SUMS.txt&quot;; if($LASTEXITCODE -eq 0 -and $s -contains &quot;$((Get-FileHash $f).Hash)  chatgpt-installer.exe&quot;){Start-Process $f}else{throw 'SHA-256 verification failed'}" data-done="Copied" data-toast="Copied SHA-256 verified PowerShell command">Copy</button>
           </div>
           <div class="cmd-row">
             <span class="cmd-label">WinGet</span>
@@ -490,7 +473,7 @@
         <div class="faq">
           <details open>
             <summary>Is this an official OpenAI tool? Does it collect data?</summary>
-            <p>No. It is an independent, MIT-licensed open-source project with zero backend servers, zero analytics, and zero telemetry. Network requests go strictly to OpenAI's official CDN and GitHub Releases (self-update checks can be toggled off in Settings).</p>
+            <p>This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics to measure visits, download clicks, copy actions and language switches.</p>
           </details>
           <details open>
             <summary>Does it work on Windows LTSC or without Microsoft Store?</summary>
@@ -498,15 +481,15 @@
           </details>
           <details>
             <summary>How does it handle errors 0x80073CFD and 0x80073D02?</summary>
-            <p><code>0x80073CFD</code> indicates sideloading is disabled; click Continue and the installer requests a one-time elevation to enable trusted app sideloading. <code>0x80073D02</code> means ChatGPT is currently running; an in-app prompt lets you close it cleanly and continue.</p>
+            <p><code>0x80073CFD</code> can indicate disabled sideloading. Confirm local repairs or contact your administrator if managed by Group Policy. <code>0x80073D02</code> means ChatGPT is currently running; an in-app prompt lets you close it cleanly and continue.</p>
           </details>
           <details>
             <summary>Why does Windows SmartScreen show up on first launch?</summary>
-            <p>Because this free community project does not yet carry a paid EV code-signing certificate. Click <strong>More info → Run anyway</strong>, check <strong>Unblock</strong> in file Properties, or launch via the PowerShell command above.</p>
+            <p>If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation.</p>
           </details>
           <details>
             <summary>Will updating sign me out or erase local chat history?</summary>
-            <p>No. Updates use native <code>Add-AppxPackage</code> in-place package upgrades, keeping your OpenAI login session, shortcuts, and local history intact.</p>
+            <p>The installer uses Windows Add-AppxPackage for in-place updates and does not clear app data. You may need to sign in again.</p>
           </details>
           <details>
             <summary>Why install the official MSIX instead of an unpacked portable ChatGPT?</summary>
@@ -525,7 +508,7 @@
         <div class="band-actions">
           <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">Download for Windows</a>
           <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/en/" data-done="Copied Link" data-toast="Copied installer.zktww.cn/en/ — open on your PC">Copy Link for PC</button>
-          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener"><span>Release Notes (<span data-release-tag>v1.7.3</span>)</span></a>
+          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener"><span>Release Notes <span hidden data-release-tag>v1.7.3</span></span></a>
         </div>
       </div>
     </div>
@@ -537,7 +520,7 @@
         <span>© 2026 ChatGPT Desktop Installer · Released under the MIT License</span>
         <div class="foot-links">
           <a href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">GitHub</a>
-          <a href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">Releases</a>
+          <a href="https://github.com/zktww/chatgpt-installer/releases" target="_blank" rel="noopener">Releases</a>
           <a href="https://github.com/zktww/chatgpt-installer/issues" target="_blank" rel="noopener">Issues</a>
           <a href="https://linux.do/" target="_blank" rel="noopener">LINUX DO</a>
           <a href="/llms.txt">llms.txt</a>

@@ -1,4 +1,4 @@
-import type { AutoMode, CommandHandlers, FileDropPayload, InstallerBackend, InstallerEvents } from './backend';
+import type { Architecture, AutoMode, CommandHandlers, Overview, EnvironmentCheck, FileDropPayload, InstallerBackend, InstallerEvents } from './backend';
 import { detectBrowserLocale } from './i18n';
 import type { LanguagePref, Locale } from './i18n';
 
@@ -23,14 +23,44 @@ export function createDemoBackend(): InstallerBackend {
   let directory = 'C:\\Users\\demo\\AppData\\Local\\com.github.chatgpt-installer';
   let keepMsix = false;
   let localMsix: string | null = null;
-  let installedVersion: string | null = '1.2025.301.0';
+  const scenario = params.get('scenario');
+  let installedVersion: string | null = scenario === 'first' ? null
+    : scenario === 'current' || scenario === 'offline' ? LATEST_VERSION : '1.2025.301.0';
+  let verifyFailure = scenario === 'component' || scenario === 'corrupt';
   let autoMode: AutoMode = 'off';
   let selfUpdateEnabled = true;
+  let simulateRecovery = ['retry', 'fallback', 'restart', 'stall'].includes(scenario ?? '');
   let demoRunningOnce = params.get('running') === '1';
 
+  let days = 1;
+  let limit = 0;
+  let target: Architecture = 'x64';
+  const saved: Record<Architecture, number> = { x64: 0, arm64: 0 };
+  let pending: Overview['pending'] = params.has('pending') ? {
+    arch: 'x64', mode: 'download', phase: 'download', time: Date.now() / 1000, directory,
+  } : null;
+  function overview(): Overview {
+    return { directory, pending, suggestion: 'D:\\ChatGPT-Downloads', limit, history: [], last_check: null, last_install: null,
+      entries: (['x64', 'arm64'] as const).map(arch => ({
+        arch, file: 'ChatGPT-' + arch + '.msix', stale: false, version: saved[arch] === PACKAGE_SIZE ? LATEST_VERSION : null,
+        bytes: saved[arch] === PACKAGE_SIZE ? PACKAGE_SIZE : 0,
+        partial: saved[arch] < PACKAGE_SIZE ? saved[arch] : 0, saved: saved[arch],
+      })) };
+  }
   const handlers: CommandHandlers = {
+    update_installer: () => { throw new Error(effectiveLang === 'zh' ? '演示模式无法升级' : 'Updates disabled in demo mode'); },
+    tools_action: async ({ action, arch = 'x64', value }) => {
+      if (action === 'diagnose') return { ok: true, checks: await handlers.check_env({ downloadOnly: false }), suggestion: overview().suggestion, os: 'Windows 11', architecture: 'x64', installer: import.meta.env.PACKAGE_VERSION };
+      if (action === 'limit') limit = value ?? 0;
+      if (action === 'dismiss') pending = null;
+      if (action === 'clean-file' || action === 'clean-part') saved[arch] = 0;
+      if (action === 'verify') return handlers.verify_package({ arch });
+      if (action === 'export') return { path: directory + '\\ChatGPT-offline-' + arch, verified: await handlers.verify_package({ arch }) };
+      return overview();
+    },
     app_info: () => ({
       version: import.meta.env.PACKAGE_VERSION,
+      os: 'Windows 11 24H2 (Build 26100)',
       arch: 'x86_64',
       admin: false,
       cross_account_admin: false,
@@ -39,7 +69,7 @@ export function createDemoBackend(): InstallerBackend {
       keep_msix: keepMsix,
       language: languagePref,
       effective_lang: effectiveLang,
-      local_msix: localMsix,
+      local_msix: localMsix, pending, registered_version: installedVersion,
     }),
     show_window: () => {},
     set_language: ({ language }) => {
@@ -49,41 +79,40 @@ export function createDemoBackend(): InstallerBackend {
     },
     take_resume_action: () => null,
     check_update: async () => {
-      await wait(240);
+      await wait(scenario === 'slow' ? 5000 : 240);
       const en = effectiveLang === 'en';
       return {
         installed: installedVersion !== null,
         installed_version: installedVersion,
-        latest_version: LATEST_VERSION,
+        latest_version: scenario === 'offline' ? null : LATEST_VERSION,
         has_update: installedVersion !== null && installedVersion !== LATEST_VERSION,
-        remote_confirmed: true,
-        note: !installedVersion
+        remote_confirmed: scenario !== 'offline',
+        note: scenario === 'offline' ? (en ? 'Offline. Installed v' : '无法连接更新源。本机 v') + installedVersion
+          : !installedVersion
           ? (en ? `Latest official release v${LATEST_VERSION} · Install online or drop a local .msix` : `官方最新可用版本 v${LATEST_VERSION} · 支持在线直装或拖入本地 .msix`)
           : installedVersion === LATEST_VERSION
             ? (en ? `Installed v${installedVersion} is up to date` : `本机 v${installedVersion} 已是最新`)
             : (en ? `Update available: v${LATEST_VERSION} (installed v${installedVersion})` : `发现新版本 v${LATEST_VERSION}（本机 v${installedVersion}）`),
       };
     },
-    check_env: async () => {
+    check_env: async ({ downloadOnly }) => {
       await wait(420);
-      if (effectiveLang === 'en') {
-        return [
-          { id: 'os', title: 'Operating System', detail: 'Windows 11 24H2 (Build 26100), supported', status: 'ok' },
-          { id: 'arch', title: 'CPU Architecture', detail: 'x64, matched package ChatGPT-x64.msix', status: 'ok' },
-          { id: 'disk', title: 'Disk Space', detail: 'Drive C: 128.4 GB free (requires ≥ 4 GB)', status: 'ok' },
-          { id: 'appx', title: 'Deployment Services', detail: 'AppXSvc, ClipSVC, and sideloading policy ready', status: 'ok' },
-          { id: 'net', title: 'Network', detail: 'Official OpenAI CDN reachable (~86 ms)', status: 'ok' },
-          { id: 'admin', title: 'Administrator Privileges', detail: 'Standard user mode; elevation will be requested once during install if needed', status: 'warn' },
-        ];
-      }
-      return [
+      const checks: EnvironmentCheck[] = effectiveLang === 'en' ? [
+        { id: 'os', title: 'Operating System', detail: 'Windows 11 24H2 (Build 26100), supported', status: 'ok' },
+        { id: 'arch', title: 'CPU Architecture', detail: 'x64, matched package ChatGPT-x64.msix', status: 'ok' },
+        { id: 'disk', title: 'Disk Space', detail: downloadOnly ? 'Drive C: 128.4 GB free' : 'Drive C: 128.4 GB free (requires ≥ 4 GB)', status: 'ok' },
+        { id: 'appx', title: 'Deployment Services', detail: 'AppXSvc, ClipSVC, and sideloading policy ready', status: 'ok' },
+        { id: 'net', title: 'Network', detail: 'Official OpenAI CDN reachable (~86 ms)', status: 'ok' },
+        { id: 'admin', title: 'Administrator Privileges', detail: 'Standard user mode; elevation will be requested once during install if needed', status: 'warn' },
+      ] : [
         { id: 'os', title: '操作系统', detail: 'Windows 11 24H2（Build 26100），满足要求', status: 'ok' },
         { id: 'arch', title: 'CPU 架构', detail: 'x64，已自动匹配安装包 ChatGPT-x64.msix', status: 'ok' },
-        { id: 'disk', title: '磁盘空间', detail: 'C: 盘 可用 128.4 GB（需要 ≥ 4 GB）', status: 'ok' },
+        { id: 'disk', title: '磁盘空间', detail: downloadOnly ? 'C: 盘可用 128.4 GB' : 'C: 盘可用 128.4 GB（需要 ≥ 4 GB）', status: 'ok' },
         { id: 'appx', title: '部署服务', detail: 'AppXSvc、ClipSVC 与应用旁加载策略正常', status: 'ok' },
         { id: 'net', title: '网络连通', detail: '官方 CDN 可达，延迟约 86ms', status: 'ok' },
         { id: 'admin', title: '管理员权限', detail: '当前为普通权限：通常可直接为当前用户安装，必要时会请求一次提权', status: 'warn' },
       ];
+      return downloadOnly ? checks.filter(c => c.id !== 'appx' && c.id !== 'admin') : checks;
     },
     get_pkg_dir: () => directory,
     open_pkg_dir: () => {},
@@ -115,19 +144,33 @@ export function createDemoBackend(): InstallerBackend {
       return path;
     },
     clear_local_msix: () => { localMsix = null; },
-    start_download: () => {
+    start_download: ({ arch, mode }) => {
+      target = arch ?? 'x64';
+      downloaded = saved[target];
+      pending = { arch: target, mode: mode ?? 'guided', phase: 'download', time: Date.now() / 1000, directory };
       localMsix = null;
       const tick = () => {
         downloaded = Math.min(downloaded + 58_720_256, PACKAGE_SIZE);
+        saved[target] = downloaded;
         emit('download-progress', { downloaded, total: PACKAGE_SIZE, percent: downloaded / PACKAGE_SIZE * 100 });
-        if (downloaded === PACKAGE_SIZE) emit('download-done', { total: PACKAGE_SIZE });
+        if (simulateRecovery && downloaded >= 3 * 58_720_256) {
+          simulateRecovery = false;
+          const phase = scenario === 'restart' ? 'restarting' : scenario === 'fallback' ? 'fallback' : 'retrying';
+          if (phase === 'restarting') saved[target] = downloaded = 0;
+          const status = { retry: 1, max_retries: 8, saved: downloaded, delay_ms: phase === 'fallback' ? 0 : 3000 };
+          if (scenario !== 'stall') emit('download-status', { phase, ...status });
+          downloadTimer = setTimeout(() => {
+            if (scenario !== 'stall') emit('download-status', { ...status, phase: 'transferring', delay_ms: 0 });
+            tick();
+          }, scenario === 'stall' ? 8000 : status.delay_ms || 1500);
+        } else if (downloaded === PACKAGE_SIZE) emit('download-done', { total: PACKAGE_SIZE });
         else downloadTimer = setTimeout(tick, 170);
       };
       const complete = downloaded === PACKAGE_SIZE;
       if (!complete) downloadTimer = setTimeout(tick, 190);
       return {
-        url: 'https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix',
-        dest: `${directory}\\ChatGPT-x64.msix`,
+        url: 'https://persistent.oaistatic.com/codex-app-prod/ChatGPT-' + target + '.msix',
+        dest: `${directory}\\ChatGPT-${target}.msix`,
         resumed_from: downloaded,
         total: complete ? PACKAGE_SIZE : 0,
         complete,
@@ -140,10 +183,16 @@ export function createDemoBackend(): InstallerBackend {
     },
     discard_package: () => {
       localMsix = null;
-      downloaded = 0;
+      saved[target] = downloaded = 0;
     },
-    verify_package: async () => {
+    verify_package: async ({ mode }) => {
       await wait(600);
+      if (verifyFailure) {
+        verifyFailure = false;
+        if (scenario === 'component') throw { code: 'VERIFY_COMPONENT_ERROR', message: 'PowerShell', hint: 'Microsoft.PowerShell.Security' };
+        throw { code: 'BAD_SIGNATURE', message: 'Authenticode', hint: 'HashMismatch' };
+      }
+      if (mode === 'download') pending = null;
       return {
         signature: 'Valid',
         publisher: '50BDFD77-8903-4850-9FFE-6E8522F64D5B',
@@ -169,7 +218,10 @@ export function createDemoBackend(): InstallerBackend {
       await wait(320);
       emit('install-progress', { stage: 3, text: en ? 'Installation complete' : '安装完成', skipped: false });
       installedVersion = LATEST_VERSION;
-      if (!keepMsix && !localMsix) downloaded = 0;
+      if (!keepMsix && !localMsix) saved[target] = downloaded = 0;
+      pending = null;
+      if (scenario === 'warning') emit('install-warning', en ? 'Provisioning skipped' : '已跳过整机预置');
+      return { version: LATEST_VERSION, provisioned_only: scenario === 'provisioned' };
     },
     uninstall_package_cmd: async () => {
       const en = effectiveLang === 'en';
@@ -183,10 +235,11 @@ export function createDemoBackend(): InstallerBackend {
         ? { code: 'UAC_CANCELLED', message: 'Administrator permission was not granted', hint: 'Browser demo mode cannot trigger Windows UAC.' }
         : { code: 'UAC_CANCELLED', message: '未获得管理员权限', hint: '浏览器无法请求 Windows 管理员权限。' };
     },
-    get_auto_update: () => ({ mode: autoMode, task_ok: autoMode !== 'off' }),
-    set_auto_update: ({ mode }) => {
+    get_auto_update: () => ({ mode: autoMode, days, task_ok: autoMode !== 'off' }),
+    set_auto_update: ({ mode, days: interval }) => {
+      days = interval;
       autoMode = mode;
-      return { mode, task_ok: mode !== 'off' };
+      return { mode, days, task_ok: mode !== 'off' };
     },
     check_self_update: async () => {
       await wait(180);
@@ -213,8 +266,13 @@ export function createDemoBackend(): InstallerBackend {
       } as const;
       window.open(urls[target], '_blank', 'noopener,noreferrer');
     },
-    get_last_log: () => '[demo] ChatGPT Installer · Browser Preview Mode',
-    launch_app: () => {},
+    get_last_log: ({ currentOnly }) => (currentOnly ? '' : '[demo] Previous session\n') +
+      '[demo] Current session\n[verify] %USERPROFILE%\\Downloads\\ChatGPT-x64.msix',
+    launch_app: async () => {
+      await wait(150);
+      if (scenario === 'launch-failed') throw { code: 'LAUNCH_UNCONFIRMED',
+        message: effectiveLang === 'zh' ? '暂未确认 ChatGPT 已启动。请从开始菜单打开。' : 'Launch unconfirmed. Try the Start menu.', hint: '' };
+    },
     exit_app: () => {},
   };
 

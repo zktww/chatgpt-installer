@@ -25,7 +25,7 @@ pub const APP_AUMID: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
 /// 本项目官方网站（国内与全球边缘加速）及版本查询接口
 pub const SITE_URL_ZH: &str = "https://installer.zktww.cn";
 pub const SITE_URL_EN: &str = "https://installer.zktww.cn/en/";
-pub const SITE_LATEST_API_URL: &str = "https://installer.zktww.cn/api/latest";
+pub const SITE_LATEST_API_URL: &str = "https://installer.zktww.cn/api/latest?installer=1";
 
 /// 本项目 GitHub 开源仓库与固定页面地址（仅允许打开此白名单内的链接）
 pub const REPO_URL: &str = "https://github.com/zktww/chatgpt-installer";

@@ -23,7 +23,7 @@ Only the latest minor release series receives security updates and bug fixes. Be
    - Internal `AppxManifest.xml` `<Identity>` must match `Name="OpenAI.Codex"`, publisher ID, and the host's native CPU architecture (`x64` or `arm64`).
 3. **Strict External URL & Path Allowlisting**: Frontend IPC commands cannot open arbitrary URLs; `open_repo_url` only accepts a fixed allowlist of compile-time HTTPS constants.
 4. **CI Build Provenance & Checksums**: Official Windows binaries are built solely on GitHub-hosted runners in isolated read-only jobs (`.github/workflows/build-windows.yml`), published with `SHA256SUMS.txt` and OIDC build provenance attestations (`gh attestation verify <file>.exe --repo zktww/chatgpt-installer`).
-5. **PII-Redacted Diagnostics**: Exporting diagnostic logs automatically redacts local Windows user profile paths (`%USERPROFILE%`, `%LOCALAPPDATA%`, `C:\Users\<REDACTED>\`).
+5. **Diagnostic previews**. The default summary omits logs and file paths. Optional log exports mask common Windows profile paths, UNC server and share names, URL credentials and queries. Local raw logs may contain personal data. Review the exact preview and remove remaining sensitive information before sharing.
 
 ## Reporting a Vulnerability
 
@@ -52,7 +52,7 @@ Please include affected version(s), Windows build/architecture, reproduction ste
 1. **纯客户端、零遥测**：客户端不包含任何统计埋点、日志上传或第三方安装包中转服务器，仅通过系统原生 TLS 直连 OpenAI 官方分发源（`https://persistent.oaistatic.com/codex-app-prod/`）拉取原版 MSIX。
 2. **强制四重本地密码学验签**：无论是在线下载还是拖入本地 `.msix` 文件，安装前均在本机强制核验 Authenticode 数字签名有效性、OpenAI 官方发布者精确 RDN（`CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B`）、微软根证书链（`O=Microsoft Corporation`）以及包内 `AppxManifest.xml` 身份与架构；跨账号 UAC 提权暂存至 `%ProgramData%` 后还会对暂存副本做二次验签以消除 TOCTOU 风险。
 3. **GitHub Actions 构建溯源与校验和**：所有官方发布二进制均在只读隔离的 GitHub Actions 环境中编译，附带 `SHA256SUMS.txt` 校验和文件与 GitHub OIDC 构建溯源证明（可通过 `gh attestation verify <文件名>.exe --repo zktww/chatgpt-installer` 离线核验）。
-4. **诊断日志自动隐私脱敏**：「复制诊断日志」在导出前会自动将路径中的本地 Windows 用户名脱敏为 `%LOCALAPPDATA%` / `%USERPROFILE%` / `<REDACTED>`。
+4. **诊断内容预览**。默认摘要不含日志和文件路径。可选的日志导出会遮盖常见 Windows 用户目录、网络共享的主机和共享名、链接凭据及查询参数。本机原始日志可能含个人信息。分享前请检查预览内容，移除残留的敏感信息。
 
 ### 报告安全漏洞
 

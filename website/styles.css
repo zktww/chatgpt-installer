@@ -11,9 +11,6 @@
   --tint: #e5f5ef;
   --tint-strong: #d4efe5;
   --card: #ffffff;
-  --yes: #0d8264;
-  --mid: #9a6410;
-  --no: #b44339;
 }
 
 *,
@@ -631,17 +628,10 @@ h2 {
   font-weight: 720;
 }
 
-.st-yes {
-  color: var(--yes);
-  font-weight: 650;
-}
-
-.st-mid {
-  color: var(--mid);
-}
-
-.st-no {
-  color: var(--no);
+.matrix a {
+  color: var(--brand-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Feature Cards */

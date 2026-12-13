@@ -1,0 +1,462 @@
+use super::*;
+use std::cmp::Ordering::*;
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
+use std::sync::Arc;
+
+#[test]
+fn throttled_workers_share_deadlines_and_can_pause() {
+    let state = DownloadState::default();
+    assert!(state.throttle(1024).is_ok());
+    assert!(state.next_slot.lock().unwrap().is_none());
+    state.limit.store(1024, Ordering::Relaxed);
+    state.paused.store(true, Ordering::SeqCst);
+    state.cancel.store(true, Ordering::SeqCst);
+    assert!(matches!(state.throttle(1024), Err(AttemptFailure::Terminal(e)) if e.code == "PAUSED"));
+    let first = state.next_slot.lock().unwrap().unwrap();
+    assert!(state.throttle(1024).is_err());
+    assert_eq!(
+        state
+            .next_slot
+            .lock()
+            .unwrap()
+            .unwrap()
+            .duration_since(first),
+        Duration::from_secs(1)
+    );
+}
+
+#[test]
+fn version_compare() {
+    assert_eq!(
+        cmp_versions("26.1007.2314.0", "1.2025.301.0"),
+        Some(Greater)
+    );
+    assert_eq!(cmp_versions("1.2.0", "1.2.0.0"), Some(Equal));
+    assert_eq!(cmp_versions("v1.5.0", "1.4.0"), Some(Greater));
+    assert_eq!(cmp_versions("V1.4.0", "v1.4.0"), Some(Equal));
+    assert_eq!(cmp_versions("1.2.3.4", "1.2.10.0"), Some(Less));
+    assert_eq!(cmp_versions("1.x", "1.0"), None);
+    assert_eq!(cmp_versions("v", "1.0.0"), None);
+}
+
+#[test]
+fn retryable_statuses_and_interruptible_backoff() {
+    assert!(is_retryable_http_status(408));
+    assert!(is_retryable_http_status(429));
+    assert!(is_retryable_http_status(502));
+    assert!(is_retryable_http_status(504));
+    assert!(!is_retryable_http_status(403));
+    assert!(!is_retryable_http_status(404));
+
+    let st = DownloadState::default();
+    assert!(wait_backoff_or_cancel(&st, Duration::from_millis(20)).is_ok());
+
+    st.paused.store(true, Ordering::SeqCst);
+    st.cancel.store(true, Ordering::SeqCst);
+    let err = wait_backoff_or_cancel(&st, Duration::from_secs(5)).unwrap_err();
+    assert_eq!(err.code, "PAUSED");
+}
+
+#[test]
+fn timeout_reader_detects_stall() {
+    struct HangingReader;
+    impl Read for HangingReader {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            std::thread::sleep(Duration::from_secs(5));
+            Ok(0)
+        }
+    }
+    let st = DownloadState::default();
+    let reader = TimeoutReader::spawn(HangingReader);
+    let res = reader.next_chunk(&st, Duration::from_millis(120));
+    assert!(matches!(res, Err(AttemptFailure::Transient(_))));
+}
+
+#[test]
+fn partitions_and_validates_segments() {
+    let segs = partition_range(100, 1100, 4);
+    assert_eq!(segs.len(), 5);
+    let meta = SegmentsMeta {
+        total: 1100,
+        etag: "\"v1\"".into(),
+        segments: segs,
+    };
+    assert!(meta.is_valid_for(1100, "\"v1\""));
+    assert!(!meta.is_valid_for(1100, "\"v2\""));
+    assert_eq!(meta.downloaded_bytes(), 100);
+}
+
+fn handle_test_conn(stream: std::net::TcpStream, data: &[u8], support_range: bool) {
+    let mut reader = BufReader::new(&stream);
+    let mut req_line = String::new();
+    if reader.read_line(&mut req_line).is_err() || req_line.is_empty() {
+        return;
+    }
+    let is_head = req_line.starts_with("HEAD ");
+    let mut range_hdr: Option<String> = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("range") {
+                range_hdr = Some(v.trim().to_string());
+            }
+        }
+    }
+    let mut out = &stream;
+    let total = data.len();
+    if is_head {
+        let accept = if support_range { "bytes" } else { "none" };
+        let hdr = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nETag: \"test-etag-1\"\r\nAccept-Ranges: {accept}\r\nConnection: close\r\n\r\n"
+            );
+        let _ = out.write_all(hdr.as_bytes());
+        return;
+    }
+    let parsed_range = range_hdr
+        .as_deref()
+        .filter(|_| support_range)
+        .and_then(|s| s.strip_prefix("bytes="))
+        .and_then(|r| r.split_once('-'));
+    if let Some((s_str, e_str)) = parsed_range {
+        let start: usize = s_str.parse().unwrap_or(0);
+        let end: usize = if e_str.is_empty() {
+            total - 1
+        } else {
+            e_str.parse().unwrap_or(total - 1).min(total - 1)
+        };
+        let slice = &data[start..=end];
+        let len = slice.len();
+        let hdr = format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total}\r\nETag: \"test-etag-1\"\r\nConnection: close\r\n\r\n"
+            );
+        let _ = out.write_all(hdr.as_bytes());
+        let _ = out.write_all(slice);
+        return;
+    }
+    let hdr = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nETag: \"test-etag-1\"\r\nConnection: close\r\n\r\n"
+        );
+    let _ = out.write_all(hdr.as_bytes());
+    let _ = out.write_all(data);
+}
+
+fn spawn_test_server(data: Arc<Vec<u8>>, support_range: bool) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let data = Arc::clone(&data);
+            std::thread::spawn(move || handle_test_conn(stream, &data, support_range));
+        }
+    });
+    format!("http://{addr}/ChatGPT-x64.msix")
+}
+
+#[test]
+fn parallel_download_and_single_fallback_match_exact_bytes() {
+    let payload: Arc<Vec<u8>> = Arc::new((0..300_000u32).map(|i| (i % 251) as u8).collect());
+    let tmp = std::env::temp_dir().join(format!("chatgpt-dl-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+
+    // 1. 分段并发下载校验字节完全一致
+    let url_parallel = spawn_test_server(Arc::clone(&payload), true);
+    let dest1 = tmp.join("parallel.msix");
+    let st = DownloadState::default();
+    let events = Mutex::new(Vec::new());
+    let hooks = DownloadHooks {
+        state: &st,
+        on_progress: &|_| {},
+        on_status: &|event| events.lock().unwrap().push(event.phase),
+        on_log: &|_| {},
+    };
+    let n1 = run_download_inner(
+        &url_parallel,
+        &dest1,
+        &hooks,
+        ParallelConfig {
+            connections: 4,
+            min_parallel_bytes: 64 * 1024,
+        },
+    )
+    .unwrap();
+    assert_eq!(n1, payload.len() as u64);
+    assert_eq!(fs::read(&dest1).unwrap(), *payload);
+    assert!(!segments_meta_path(&dest1).exists());
+    assert!(events.lock().unwrap().is_empty());
+
+    // 2. 不支持 Range 的服务器自动无缝回退到单流下载并完整落盘
+    let url_single = spawn_test_server(Arc::clone(&payload), false);
+    let dest2 = tmp.join("fallback.msix");
+    let n2 = run_download_inner(
+        &url_single,
+        &dest2,
+        &hooks,
+        ParallelConfig {
+            connections: 4,
+            min_parallel_bytes: 64 * 1024,
+        },
+    )
+    .unwrap();
+    assert_eq!(n2, payload.len() as u64);
+    assert_eq!(fs::read(&dest2).unwrap(), *payload);
+    assert_eq!(
+        *events.lock().unwrap(),
+        [DownloadPhase::Fallback, DownloadPhase::Transferring]
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn single_stream_fallback_reuses_only_contiguous_bytes() {
+    let payload = Arc::new((0..64_000).map(|n| (n % 251) as u8).collect::<Vec<_>>());
+    let url = spawn_test_server(Arc::clone(&payload), true);
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("fallback.msix");
+    let mut sparse = vec![0; payload.len()];
+    sparse[..2000].copy_from_slice(&payload[..2000]);
+    fs::write(dest.with_extension("part"), sparse).unwrap();
+    fs::write(dest.with_extension("part.etag"), "\"test-etag-1\"").unwrap();
+    let mut segments = partition_range(0, payload.len() as u64, 4);
+    segments[0].cursor = 2000;
+    segments[2].cursor = segments[2].end;
+    let meta = SegmentsMeta {
+        total: payload.len() as u64,
+        etag: "\"test-etag-1\"".into(),
+        segments,
+    };
+    fs::write(
+        segments_meta_path(&dest),
+        serde_json::to_vec(&meta).unwrap(),
+    )
+    .unwrap();
+    let first = AtomicU64::new(u64::MAX);
+    let transitions = Mutex::new(Vec::new());
+    let hooks = DownloadHooks {
+        state: &DownloadState::default(),
+        on_status: &|event| transitions.lock().unwrap().push(event),
+        on_log: &|_| {},
+        on_progress: &|p| {
+            first.fetch_min(p.downloaded, Ordering::Relaxed);
+        },
+    };
+    run_download_inner(
+        &url,
+        &dest,
+        &hooks,
+        ParallelConfig {
+            connections: 4,
+            min_parallel_bytes: MIN_PARALLEL_BYTES,
+        },
+    )
+    .unwrap();
+    assert_eq!(first.load(Ordering::Relaxed), 2000);
+    let transitions = transitions.lock().unwrap();
+    assert_eq!(transitions.len(), 2);
+    assert_eq!(transitions[0].phase, DownloadPhase::Fallback);
+    assert_eq!(transitions[0].saved, 2000);
+    assert_eq!(transitions[1].phase, DownloadPhase::Transferring);
+    assert_eq!(fs::read(&dest).unwrap(), *payload);
+    assert_eq!(
+        read_etag(&dest.with_extension("etag")).as_deref(),
+        Some("\"test-etag-1\"")
+    );
+    assert!(!dest.with_extension("part.etag").exists());
+}
+
+#[test]
+fn unreadable_or_truncated_checkpoint_does_not_claim_progress() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("truncated.msix");
+    let path = segments_meta_path(&dest);
+    fs::write(dest.with_extension("part"), [0; 10]).unwrap();
+    let meta = SegmentsMeta {
+        total: 1024,
+        etag: "one".into(),
+        segments: partition_range(100, 1024, 4),
+    };
+    fs::write(&path, serde_json::to_vec(&meta).unwrap()).unwrap();
+    assert_eq!(resumed_bytes(&dest), 0);
+    fs::write(&path, [0xff]).unwrap();
+    assert_eq!(resumed_bytes(&dest), 0);
+}
+
+#[test]
+fn transient_failure_reports_saved_prefix_and_waits_for_data_or_pause() {
+    for pause in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/recover", listener.local_addr().unwrap());
+        let payload = b"previous-bytes-plus-new-data";
+        let prefix = b"previous-bytes";
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            for line in BufReader::new(&stream).lines() {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            stream
+                .write_all(
+                    b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            drop(stream);
+            if !pause {
+                handle_test_conn(listener.accept().unwrap().0, payload, true);
+            }
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("resume.msix");
+        fs::write(dest.with_extension("part"), prefix).unwrap();
+        fs::write(dest.with_extension("part.etag"), "\"test-etag-1\"").unwrap();
+        let state = DownloadState::default();
+        let events = Mutex::new(Vec::new());
+        let hooks = DownloadHooks {
+            state: &state,
+            on_log: &|_| {},
+            on_progress: &|_| {},
+            on_status: &|event| {
+                events.lock().unwrap().push(event);
+                if pause && event.phase == DownloadPhase::Retrying {
+                    state.paused.store(true, Ordering::SeqCst);
+                    state.cancel.store(true, Ordering::SeqCst);
+                }
+            },
+        };
+        let cfg = ParallelConfig {
+            connections: 1,
+            min_parallel_bytes: 1,
+        };
+        let result = run_download_inner(&url, &dest, &hooks, cfg);
+        let events = events.lock().unwrap();
+        assert_eq!(events[0].phase, DownloadPhase::Retrying);
+        assert_eq!(events[0].retry, 1);
+        assert!(events[0].delay_ms > 0);
+        assert_eq!(events[0].saved, prefix.len() as u64);
+        if pause {
+            assert_eq!(result.unwrap_err().code, "PAUSED");
+            assert_eq!(events.len(), 1);
+            assert_eq!(fs::read(dest.with_extension("part")).unwrap(), prefix);
+        } else {
+            assert_eq!(result.unwrap(), payload.len() as u64);
+            assert_eq!(events.len(), 2);
+            assert_eq!(events[1].phase, DownloadPhase::Transferring);
+            assert!(events[1].saved > events[0].saved);
+            assert_eq!(events[1].delay_ms, 0);
+            assert_eq!(fs::read(&dest).unwrap(), payload);
+        }
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn repeated_416_is_bounded_and_preserves_previous_package() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/package", listener.local_addr().unwrap());
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_server = hits.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten().take(20) {
+            let mut reader = BufReader::new(&stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let head = line.starts_with("HEAD ");
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let response = if head {
+                hits_server.fetch_add(1, Ordering::Relaxed);
+                "HTTP/1.1 200 OK\r\nContent-Length: 64000\r\nAccept-Ranges: bytes\r\nETag: \"new\"\r\nConnection: close\r\n\r\n"
+            } else {
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            };
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("keep.msix");
+    fs::write(&dest, b"previous").unwrap();
+    fs::write(dest.with_extension("etag"), "old").unwrap();
+    let statuses = Mutex::new(Vec::new());
+    let hooks = DownloadHooks {
+        state: &DownloadState::default(),
+        on_progress: &|_| {},
+        on_status: &|event| statuses.lock().unwrap().push(event),
+        on_log: &|_| {},
+    };
+    let result = run_download_inner(
+        &url,
+        &dest,
+        &hooks,
+        ParallelConfig {
+            connections: 4,
+            min_parallel_bytes: 1,
+        },
+    );
+    assert_eq!(result.unwrap_err().code, "NETWORK_ERROR");
+    let statuses = statuses.lock().unwrap();
+    assert_eq!(statuses.len(), MAX_CONSECUTIVE_RETRIES as usize);
+    for (n, event) in statuses.iter().enumerate() {
+        assert_eq!(event.phase, DownloadPhase::Restarting);
+        assert_eq!(event.retry, n as u32 + 1);
+        assert_eq!(event.max_retries, MAX_TOTAL_RETRIES);
+        assert!(event.delay_ms > 0);
+        assert_eq!(event.saved, 0);
+    }
+    assert_eq!(
+        hits.load(Ordering::Relaxed),
+        MAX_CONSECUTIVE_RETRIES as usize + 1
+    );
+    assert_eq!(fs::read(&dest).unwrap(), b"previous");
+    assert_eq!(
+        read_etag(&dest.with_extension("etag")).as_deref(),
+        Some("old")
+    );
+}
+
+#[test]
+fn pause_and_resume_retain_verified_segment_boundaries() {
+    let payload = Arc::new((0..300_000).map(|n| (n % 251) as u8).collect::<Vec<_>>());
+    let url = spawn_test_server(Arc::clone(&payload), true);
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("paused.msix");
+    let state = DownloadState::default();
+    let hooks = DownloadHooks {
+        state: &state,
+        on_status: &|_| {},
+        on_log: &|_| {},
+        on_progress: &|p| {
+            if p.downloaded > 0 {
+                state.paused.store(true, Ordering::SeqCst);
+                state.cancel.store(true, Ordering::SeqCst);
+            }
+        },
+    };
+    let cfg = ParallelConfig {
+        connections: 4,
+        min_parallel_bytes: 1,
+    };
+    assert_eq!(
+        run_download_inner(&url, &dest, &hooks, cfg)
+            .unwrap_err()
+            .code,
+        "PAUSED"
+    );
+    assert!(resumed_bytes(&dest) > 0);
+    let resume = DownloadHooks {
+        state: &DownloadState::default(),
+        on_status: &|_| {},
+        on_log: &|_| {},
+        on_progress: &|_| {},
+    };
+    run_download_inner(&url, &dest, &resume, cfg).unwrap();
+    assert_eq!(fs::read(&dest).unwrap(), *payload);
+}

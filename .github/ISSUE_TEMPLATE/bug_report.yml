@@ -7,7 +7,8 @@ body:
     attributes:
       value: |
         感谢反馈！提交前可先查阅 README 中的常见错误码速查表。
-        *Tip: Clicking "Copy Diagnostic Log / 复制诊断日志" in the installer automatically redacts your Windows username.*
+        可在错误页或安装诊断中打开「预览反馈内容」。建议先提供摘要，粘贴前请删除个人信息。
+        Open “Preview feedback” on the error screen or under Diagnostics. Start with the summary and review it for private information before sharing.
 
   - type: input
     id: installer_version
@@ -53,6 +54,6 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Diagnostic Log / 诊断日志（已自动脱敏）
-      description: Paste output from the "Copy Diagnostic Log / 复制诊断日志" button if available.
+      label: Reviewed summary or log / 已检查的问题摘要或日志
+      description: Optional. Remove personal details, internal paths and credentials. / 选填。请去除个人信息、内部路径和凭据。
       render: text

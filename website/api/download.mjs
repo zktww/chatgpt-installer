@@ -24,7 +24,11 @@ async function handle(request) {
   const rawKind = url.searchParams.get('kind');
   const kind = rawKind === 'setup' ? 'setup' : rawKind === 'checksums' ? 'checksums' : 'portable';
 
-  let upstreamUrl = PORTABLE_LATEST_URL;
+  const version = url.searchParams.get('version');
+  if (version !== null && !/^\d+\.\d+\.\d+$/.test(version)) {
+    return new Response('Invalid release version', { status: 400 });
+  }
+  let upstreamUrl = kind === 'setup' ? LATEST_RELEASE_URL : PORTABLE_LATEST_URL;
   let filename = 'chatgpt-installer.exe';
 
   try {
@@ -32,12 +36,16 @@ async function handle(request) {
       upstreamUrl = CHECKSUMS_LATEST_URL;
       filename = 'SHA256SUMS.txt';
     } else if (kind === 'setup') {
-      const ver = await resolveLatestVersion(request.signal);
+      const ver = version || await resolveLatestVersion(request.signal);
       if (!ver) {
         return Response.redirect(LATEST_RELEASE_URL, 302);
       }
       filename = `chatgpt-installer_${ver}_x64-setup.exe`;
       upstreamUrl = `https://github.com/${REPO}/releases/download/v${ver}/${filename}`;
+    }
+
+    if (version) {
+      upstreamUrl = `https://github.com/${REPO}/releases/download/v${version}/${filename}`;
     }
 
     const reqHeaders = { 'User-Agent': 'chatgpt-installer-site/1.0' };
@@ -74,7 +82,9 @@ async function handle(request) {
     }
 
     if (upstream.status === 200 && !range) {
-      headers.set('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
+      headers.set('Cache-Control', version
+        ? 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+        : 'public, max-age=0, s-maxage=60, must-revalidate');
     }
 
     return new Response(request.method === 'HEAD' ? null : upstream.body, {

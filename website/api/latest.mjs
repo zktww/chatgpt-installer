@@ -62,7 +62,8 @@ async function fetchOfficialChatGpt(signal) {
 }
 
 export async function GET(request) {
-  const timeoutSignal = AbortSignal.timeout(5500);
+  const installerOnly = new URL(request.url).searchParams.get('installer') === '1';
+  const timeoutSignal = AbortSignal.timeout(installerOnly ? 3000 : 5500);
   const signal = request.signal
     ? AbortSignal.any([request.signal, timeoutSignal])
     : timeoutSignal;
@@ -70,7 +71,7 @@ export async function GET(request) {
   try {
     const [instRes, offRes] = await Promise.allSettled([
       fetchInstallerRelease(signal),
-      fetchOfficialChatGpt(signal),
+      installerOnly ? null : fetchOfficialChatGpt(signal),
     ]);
 
     const installer = instRes.status === 'fulfilled' ? instRes.value : null;
@@ -80,12 +81,13 @@ export async function GET(request) {
       return Response.json({ error: 'Unable to resolve upstream metadata' }, { status: 502 });
     }
 
+    const suffix = installer ? `?version=${installer.version}` : '';
     return Response.json(
       {
         ...(installer || {}),
-        portableUrl: '/dl/chatgpt-installer.exe',
-        setupUrl: '/dl/chatgpt-installer-setup.exe',
-        checksumsUrl: '/dl/SHA256SUMS.txt',
+        portableUrl: '/dl/chatgpt-installer.exe' + suffix,
+        setupUrl: '/dl/chatgpt-installer-setup.exe' + suffix,
+        checksumsUrl: '/dl/SHA256SUMS.txt' + suffix,
         official,
       },
       {

@@ -1,6 +1,6 @@
 # <img src="src-tauri/icons/icon.png" width="34" height="34" align="top" alt="" /> ChatGPT Desktop Installer for Windows
 
-An open-source Windows utility that connects directly to OpenAI's official CDN to **download, cryptographically verify, install, and update** the official ChatGPT Windows desktop app (`MSIX`) — **without Microsoft Store, region locks, or delayed Store rollouts**.
+An independent, open-source Windows installer. It downloads ChatGPT from OpenAI, verifies the package on your PC and installs or updates it without opening Microsoft Store. The project is unaffiliated with OpenAI and Microsoft.
 
 [![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.7.3-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.0MB%20single%20exe-0f8f6e)
 
@@ -10,33 +10,40 @@ An open-source Windows utility that connects directly to OpenAI's official CDN t
 
 ---
 
-## Why This Tool?
+## Quick Start
 
-Installing or updating the official ChatGPT Windows desktop client frequently runs into friction:
+This guide covers the current source tree. Check the [release notes](../../releases) for available features in your build.
 
-1. **Microsoft Store Region Locks & Rollout Delays**: The app is unavailable in restricted Store regions, and Microsoft Store rollouts often lag behind OpenAI's latest desktop release.
-2. **Broken or Missing Microsoft Store**: Store downloads frequently fail with `0x80072EFD` or stall indefinitely on *"Starting download"*, while **Windows Enterprise LTSC** and stripped-down workstation images do not include Microsoft Store or `App Installer` at all.
-3. **Fragile 700 MB+ Browser Downloads & Sideload Errors**: The official `.msix` bundle is ~700 MB–1 GB+ (~1.65 GB unpacked). Standard browser downloads restart from scratch on network drops, and double-clicking `.msix` files often fails when sideloading policy is disabled (`0x80073CFD`).
-4. **Untrusted Third-Party Mirrors**: Repackaged "offline installers" shared on file-hosting sites have no built-in authenticity check, risking tampering and account theft.
+1. Choose a way to get the installer.
+   - **WinGet** ([track package status](https://winget.zktww.cn/p/zktww.ChatGPTInstaller)):
+     ```powershell
+     winget install zktww.ChatGPTInstaller
+     ```
+   - **Portable `.exe` (Recommended)**: Download `chatgpt-installer.exe` from [GitHub Releases](../../releases) or the [Official Website](https://installer.zktww.cn/en/) and run directly — zero installation required.
+   - **NSIS Setup Wizard**: Download `chatgpt-installer_x.x.x_x64-setup.exe` from [GitHub Releases](../../releases) (creates Start Menu shortcuts).
+   - **Download, verify the release checksum and launch from PowerShell**
+     ```powershell
+     $v=(Invoke-RestMethod 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest').tag_name; if($v -notmatch '^v\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b="https://github.com/zktww/chatgpt-installer/releases/download/$v"; $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL "$b/chatgpt-installer.exe" -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL "$b/SHA256SUMS.txt"; if($LASTEXITCODE -eq 0 -and $s -contains "$((Get-FileHash $f).Hash)  chatgpt-installer.exe"){Start-Process $f}else{throw 'SHA-256 verification failed'}
+     ```
+2. Choose a workflow on the home screen.
+   - **Install Now / Update Now** checks the environment, downloads, verifies and installs. Closing ChatGPT, elevating privileges and changing system settings still require confirmation.
+   - **Step by step** lets you inspect each stage. You can also drop a local .msix onto the window.
+   - **Download only** saves a verified .msix without installing or changing your retention preference. Select the destination in Settings before downloading.
+   - **Open ChatGPT** is the primary action for an installed copy without a confirmed update, including when the update server is unreachable.
+   - **Resume task** repeats checks. Resuming an installation requires fresh confirmation.
 
-| Capability | ChatGPT Desktop Installer | Microsoft Store | 3rd-Party Mirrors |
-| :--- | :--- | :--- | :--- |
-| **Region-free availability** | Works anywhere, no region switch | Region-restricted | Yes |
-| **Release freshness** | Instant sync with OpenAI's CDN | Often lags behind | Manual re-uploads |
-| **Windows LTSC / No Store** | Native support | Unavailable | Often fails on `0x80073CFD` |
-| **Tamper protection** | Enforced 4-step local signature check | Store-verified | Unverified |
-| **700 MB+ parallel pause & resume** | 4-connection Range + `ETag` guard | Can stall | Throttled / varies |
+> **Before the first launch** Only the helper is portable. Windows still registers ChatGPT, and you sign in with your own account. If SmartScreen appears, check the source and compare the file hash against `SHA256SUMS.txt` in the same [GitHub release](../../releases). Stop if the source is unknown or the checksum differs.
 
 ---
 
 ## Key Features
 
-### 1. Direct OpenAI CDN & Lossless In-Place Updates
+### 1. Direct OpenAI CDN & In-Place Updates
 - **Zero-Proxy Official Source**: Pulls untouched `.msix` packages directly from OpenAI's official distribution bucket (`persistent.oaistatic.com/codex-app-prod/`, automatically matching `x64` or `ARM64`). No third-party relays, no binary modifications.
-- **Millisecond Version Lookup & In-Place Upgrade**: Reads the installed version straight from the Windows `AppModel` registry (~1 ms, avoiding cold PowerShell startup) and compares it against OpenAI's live CDN metadata (`x-ms-meta-package_version`, with `ETag` fallback). Upgrades use native `Add-AppxPackage` semantics, **preserving your signed-in session and local chat history**.
+- **Millisecond Version Lookup & In-Place Upgrade**: Reads the installed version straight from the Windows `AppModel` registry (~1 ms, avoiding cold PowerShell startup) and compares it against OpenAI's live CDN metadata (`x-ms-meta-package_version`, with `ETag` fallback). Upgrades use `Add-AppxPackage` and do not explicitly clear app data. You may need to sign in again.
 
-### 2. 4-Connection Parallel Range Acceleration + Resumable Checkpoints
-- **4x Multi-Range Streaming**: Automatically probes `Range` and `ETag` support to split 700 MB+ downloads across **4 concurrent connections** using lock-free offset writes (`FileExt::seek_write`), falling back seamlessly to single-stream download if a proxy blocks multi-range requests.
+### 2. Adaptive Parallel Range Acceleration + Resumable Checkpoints
+- **Adaptive parallel downloads** use up to eight connections depending on package size. Idle workers pick up the next range. Transient errors reduce concurrency, with at most eight retries per download. A single stream reuses only the contiguous prefix.
 - **Stall Watchdog & Crash-Safe Resume**: Each connection runs a 25-second read-stall watchdog with exponential backoff auto-retry. Segmented cursors are persisted to `.segments.json` so you can pause, lose Wi-Fi, or close the window and resume from the exact byte offset later.
 - **Cross-Version Splice Guard**: Validates `ETag` / `If-Range` across every segment. If OpenAI publishes a new release while your download is paused, stale segments are discarded automatically so two versions are never spliced together.
 - **Custom Cache Drive & Offline Package Retention**: Move the download folder to `D:\` (with dual-drive free space pre-checks for both the cache drive and `C:\` system unpack space), and optionally toggle **"Keep downloaded `.msix` package after install"** for offline backup or other PCs.
@@ -52,42 +59,44 @@ Whether downloaded online or selected offline via **"Local `.msix`…"** / **dra
 - **Physical CPU Architecture Detection**: Calls Win32 `IsWow64Process2` to detect the true hardware architecture — even when running under x64 emulation on **Surface / Snapdragon X Elite ARM64** devices, it automatically fetches the native `ChatGPT-arm64.msix`.
 - **Least-Privilege & Cross-Account UAC Handover**:
   - Attempts standard-user registration first without UAC;
-  - Requests one-time elevation when Windows requires admin rights (`0x80073D28` for packaged sandbox service registration, `0x80073CFD` to unlock `AllowAllTrustedApps`, or to automatically restore disabled `AppXSvc` / `ClipSVC` services);
+  - Requests elevation when necessary and asks before repairing local deployment services or enabling sideloading. Explicit Group Policy restrictions are respected. Silent installation returns exit code 2 when confirmation is required.
   - **Cross-account elevation safety**: When a standard user elevates with a separate administrator account, stages the package in `%ProgramData%` with secondary signature verification and provisions machine-wide without polluting the administrator's personal profile or re-downloading 700 MB.
-- **Clean Uninstaller**: Remove only the app package (keeping login session & chats) or wipe `%LOCALAPPDATA%` data completely in one click.
+- **Verified removal** checks both app registration and machine-wide provisioning. Optional cleanup targets only the original user’s ChatGPT package data.
 - **Native Windows 11 Fluent 2 Bilingual UI**: Built with Rust, Tauri v2, and Fluent UI React v9 (~6.0 MB portable single `.exe`, ~2.2 MB NSIS setup). Auto-adapts to **English / Simplified Chinese** and system light/dark themes without startup white flash, with automatic PII username redaction in diagnostic logs.
 
 ### 5. Optional Scheduled Auto-Update (Off by Default)
 Configure under **Settings → ChatGPT Auto-Update**:
 - **Off**: Check only when you launch the installer;
-- **Notify me**: Checks OpenAI's CDN daily via a standard-privilege Windows Scheduled Task and pops up when a new version is available;
+- **Notify me**: Checks OpenAI's CDN every 1, 3 or 7 days via a standard-privilege Windows Scheduled Task and pops up when a new version is available;
 - **Download & install automatically**: Downloads, verifies, and updates silently in the background — **never force-closes an active ChatGPT window** (prompts cleanly instead if ChatGPT is running or elevation is required).
 
 ---
 
-## Quick Start
+## Recovery and maintenance
 
-1. Pick any installation method:
-   - **WinGet** ([track package status](https://winget.zktww.cn/p/zktww.ChatGPTInstaller)):
-     ```powershell
-     winget install zktww.ChatGPTInstaller
-     ```
-   - **Portable `.exe` (Recommended)**: Download `chatgpt-installer.exe` from [GitHub Releases](../../releases) or the [Official Website](https://installer.zktww.cn/en/) and run directly — zero installation required.
-   - **NSIS Setup Wizard**: Download `chatgpt-installer_x.x.x_x64-setup.exe` from [GitHub Releases](../../releases) (creates Start Menu shortcuts).
-   - **One-Line PowerShell Verified Launch** (verifies SHA-256 against `SHA256SUMS.txt` before execution and avoids browser Mark-of-the-Web flags):
-     ```powershell
-     $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe -o $f; if($LASTEXITCODE -eq 0 -and ((curl.exe -fsSL https://github.com/zktww/chatgpt-installer/releases/latest/download/SHA256SUMS.txt) -split '\s+') -contains (Get-FileHash $f).Hash){Start-Process $f}else{throw "SHA-256 verification failed"}
-     ```
-2. Launch the app to run the guided check, download, verification, and installation wizard — or drag a local `.msix` file onto the window for offline verification and installation.
-
-> **Note on Windows SmartScreen on First Launch**:
-> Because this is a free, independent open-source project without a paid commercial EV code-signing certificate, Windows Defender SmartScreen may show *"Windows protected your PC"* on first double-click:
-> - **Option 1**: Click **More info → Run anyway**;
-> - **Option 2**: Right-click `chatgpt-installer.exe` → **Properties** → check **Unblock** at the bottom → **OK**, or use the PowerShell command above.
+- Resume an interrupted online task from Home. Installation requires fresh verification and confirmation. Dismissing the task keeps the files. Select external local files again after restarting.
+- **Settings → Diagnostics** checks DNS, proxy configuration, CDN access, deployment and signing tools, current registration and the native cache. Switch to a suggested drive and recheck if needed.
+- **Interrupted downloads** hide stale speed and time estimates. During recovery the installer shows the retry count, wait time and reusable data. It explains switches to a single connection or restarts after a package change.
+- **Preview feedback** is available after a failure or under **Diagnostics**. The default summary omits logs, file paths and detailed error text. Optionally include the current session, recent logs across sessions, or diagnostic JSON. Review and edit the preview before copying. Nothing is submitted automatically.
+- **Packages & Cache** lists x64 and ARM64 packages and partial downloads. Set an aggregate speed limit, reverify, export for offline use or confirm deletion. Export fetches the license online. Only native packages can be installed.
+- **Update History** keeps the latest 30 events locally. Scheduled checks retry an unconfirmed version once and can retry an interrupted download once after a delay.
+- A user-initiated **installer update** checks the release version, SHA-256, product name and matching valid signing certificates on a standard-privilege portable build. The sibling `ChatGPT-Installer-backup-*` folder retains `previous.exe`. A launch exception or nonzero exit within six seconds triggers a rollback attempt for the helper only. Use Releases for unsigned builds, certificate changes and setup installations.
 
 ### Headless CLI Mode (Scripts & Enterprise Deployment)
 
+See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrapper](scripts/deploy.ps1). Check `--help` before rollout. Use `--scope=user` for the calling account or elevated `--scope=machine` for verified provisioning. Confirm individual registration after sign-in.
+
 ```powershell
+.\chatgpt-installer.exe --diagnose --json | ConvertFrom-Json
+.\chatgpt-installer.exe --export-offline --arch=arm64 --pkg-dir=D:\Cache --json | ConvertFrom-Json
+.\chatgpt-installer.exe --install --silent --scope=user --log-file=D:\install.jsonl --json | ConvertFrom-Json
+
+# Download and verify without installing
+(Start-Process -Wait -PassThru .\chatgpt-installer.exe -ArgumentList "--download-only","--pkg-dir=D:\Cache").ExitCode
+
+# Machine-readable version check
+.\chatgpt-installer.exe --check --json | ConvertFrom-Json
+
 # Check installed vs latest official CDN version (exit codes: 0=up-to-date, 10=update available/not installed, 1=error)
 (Start-Process -Wait -PassThru .\chatgpt-installer.exe -ArgumentList "--check").ExitCode
 
@@ -118,7 +127,7 @@ Build outputs:
 
 > - Run `npm run dev` and open `http://127.0.0.1:1420` (or `?lang=en`) to preview the UI in a browser using the mock backend.
 > - Run `npm test` for frontend state-machine & bilingual dictionary tests, `npm run build` for TypeScript type-checking and frontend bundle build, and `cargo test --locked --manifest-path src-tauri/Cargo.toml` for Rust unit and HTTP Range integration tests.
-> - Diagnostic logs are stored at `%LOCALAPPDATA%\com.github.chatgpt-installer\installer.log`.
+> - The raw local log is at `%LOCALAPPDATA%\com.github.chatgpt-installer\installer.log`. Exported logs mask common profile paths, network shares, URL credentials and query strings. Check for sensitive filenames and other personal information before sharing.
 
 ---
 
@@ -131,6 +140,8 @@ chatgpt-installer/
 ├── src/                      # React 19 + TypeScript + Fluent UI v9
 │   ├── App.tsx               # App shell, step navigation, drag-drop overlay & footer
 │   ├── Screens.tsx           # Welcome, check, download, verify, install & result views
+│   ├── FeedbackPreview.tsx   # Editable summaries and opt-in log previews
+│   ├── ToolsPane.tsx         # Cache, diagnostics, history and self-update
 │   ├── SettingsDialog.tsx    # Cache folder, package retention, auto-update, language & logs
 │   ├── i18n.ts               # Bilingual dictionary (English & Simplified Chinese)
 │   ├── installer.ts          # State machine & async IPC orchestration
@@ -143,11 +154,18 @@ chatgpt-installer/
     │   ├── i18n.rs           # Windows UI locale detection & backend bilingual helpers
     │   ├── constants.rs      # OpenAI official CDN endpoints & certificate constants
     │   ├── env_check.rs      # OS build, physical CPU arch, dual-drive space & CDN check
-    │   ├── download.rs       # 4-connection parallel Range engine, checkpoints & watchdog
+    │   ├── cdn.rs            # Shared HTTP client and short-lived HEAD cache
+    │   ├── transfer.rs       # Shared desktop, CLI and scheduled download workflow
+    │   ├── deployment.rs     # Package checks, repair consent, staging and cleanup
+    │   ├── maintenance.rs    # Task recovery, cache, offline export and history
+    │   ├── diagnostics.rs    # Diagnostics and drive recommendations
+    │   ├── self_update.rs    # Signed portable upgrades
+    │   ├── download/         # Parallel and serial transfers, reader and tests
+    │   ├── download.rs       # Adaptive parallel Range engine, checkpoints & watchdog
     │   ├── verify.rs         # 4-step Authenticode signature, CA chain & manifest check
     │   ├── install.rs        # MSIX deployment, 1ms registry version lookup & uninstaller
     │   ├── elevate.rs        # RunAs elevation & UAC cancellation handling
-    │   ├── autoupdate.rs     # Optional scheduled daily update check & background updater
+    │   ├── autoupdate.rs     # Optional scheduled update check & background updater
     │   ├── sys.rs            # Native Win32 APIs (admin, WOW64 arch, disk space, window icons)
     │   ├── ps.rs             # Windowless PowerShell runner & safe literal escaping
     │   ├── settings.rs       # Persistent settings (folder, language, package retention)
@@ -165,12 +183,14 @@ chatgpt-installer/
 | Code | Meaning | Automatic Handling / Resolution |
 | :--- | :--- | :--- |
 | `0x80073D02` | ChatGPT is currently running | Detected before deployment with an in-app confirmation dialog; click **Close & Install** to close cleanly and upgrade |
-| `0x80073CFD` | App sideloading is disabled | Click **Continue** — the installer requests elevation once, enables `AllowAllTrustedApps`, and retries automatically |
-| `0x800B0109` | Untrusted certificate chain | Corrupted package or missing Windows root certs; click **Retry** to discard and re-download |
+| `0x80073CFD` | App sideloading is disabled | Confirm local repairs or contact your administrator if managed by Group Policy |
+| `0x800B0109` | Untrusted certificate chain | Check the certificate chain and package source. Keep the original until you decide to replace it. |
 | `0x80073D28` | Package requires admin rights | Initial registration of the packaged sandbox service requires UAC; click **Continue** to elevate and resume |
 | `0x80070070` / `0x80073CF4` | Insufficient `C:` drive space | Windows unpacks ~2 GB into `C:\Program Files\WindowsApps` even when downloading to another drive; free up space on `C:` |
 | `0x80073CF9` / `0x80070422` | Deployment service disabled | Open `services.msc` and set `AppXSvc`, `ClipSVC`, and `Windows Update` to **Manual**, then retry |
-| `VERIFY_COMPONENT_ERROR` | System verification module failed to load | Launch directly from File Explorer (avoiding polluted terminal `PSModulePath`) or run `sfc /scannow` as Administrator |
+| `VERIFY_COMPONENT_ERROR` | Verification component unavailable | Check PowerShell in Diagnostics and reverify the original file |
+| `REGISTRATION_UNKNOWN` | Cannot read registration | Check the Start menu and the deployment components for this user |
+| `LAUNCH_UNCONFIRMED` | Process not confirmed | Try opening ChatGPT from Start and run Diagnostics if needed |
 | `NEED_ELEVATION` | Elevation needed | Click **Continue** to relaunch elevated and resume seamlessly from the current step |
 | `UAC_CANCELLED` | UAC prompt cancelled | Click **Retry** and approve the Windows UAC prompt |
 
@@ -178,10 +198,9 @@ chatgpt-installer/
 
 ## Privacy Policy & Disclaimer
 
-**This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.**
-
-- **100% Local Execution**: Zero backend servers, zero user accounts, zero analytics, and zero telemetry.
-- **Transparent Network Requests**: Connects directly to OpenAI's official CDN (`https://persistent.oaistatic.com/codex-app-prod/` for `ChatGPT-x64.msix`, `ChatGPT-arm64.msix`, and `ChatGPT-License.xml` during machine-wide provisioning) only when checking updates, checking environment connectivity, or downloading packages (plus once daily if you explicitly enable Scheduled Auto-Update). On startup, it checks the public release version endpoint (`https://installer.zktww.cn/api/latest` with fallback to GitHub Releases `HEAD`) for new versions of the installer itself, which can be disabled anytime under **Settings → Installer Update Alerts**.
+- **Desktop installer** The app has no telemetry. Installation history and diagnostic logs stay local. Review paths and environment details before sharing logs in public.
+- **Project website** Google Analytics measures visits, download clicks, copy actions and language switches. Download clicks do not measure successful installations.
+- **Transparent Network Requests**: Connects directly to OpenAI's official CDN (`https://persistent.oaistatic.com/codex-app-prod/` for `ChatGPT-x64.msix`, `ChatGPT-arm64.msix`, and `ChatGPT-License.xml` for provisioning or offline export) for startup checks, diagnostics, downloads, offline export and any enabled scheduled checks. On startup, it checks the public release version endpoint (`https://installer.zktww.cn/api/latest?installer=1` with fallback to GitHub Releases `HEAD`) for new versions of the installer itself, which can be disabled anytime under **Settings → Installer Update Alerts**. User-initiated installer upgrades fetch versioned assets and checksums from GitHub Releases.
 - **Non-Affiliation**: This is an independent open-source project and is not affiliated with, endorsed by, or sponsored by OpenAI or Microsoft. Using ChatGPT after installation requires signing in with your own OpenAI account.
 
 ---

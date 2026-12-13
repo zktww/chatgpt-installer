@@ -5,18 +5,24 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod autoupdate;
+mod cdn;
 mod cli;
 mod cmds;
 mod constants;
+mod deployment;
+mod diagnostics;
 mod download;
 mod elevate;
 mod env_check;
 mod errors;
 mod i18n;
 mod install;
+mod maintenance;
 mod ps;
+mod self_update;
 mod settings;
 mod sys;
+mod transfer;
 mod verify;
 
 use std::path::PathBuf;
@@ -74,15 +80,23 @@ fn main() {
     let mut builder = tauri::Builder::default();
 
     // 单实例：再次双击时聚焦已有窗口，避免两个进程同时写同一个下载分片。
-    // 提权重启（--resume）与无头只读检查（--check）不注册单实例锁。
+    // 提权重启与无头命令跳过插件。CLI 写操作自行获取相同互斥锁，以便向调用方返回 BUSY。
     #[cfg(windows)]
     {
-        if resume_action.is_none() && cli_mode != Some(cli::CliMode::Check) {
+        if resume_action.is_none() && cli_mode.is_none() {
             builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-                if argv
-                    .iter()
-                    .any(|a| matches!(a.as_str(), autoupdate::ARG | "--silent" | "-s" | "--check"))
-                {
+                if argv.iter().any(|a| {
+                    matches!(
+                        a.as_str(),
+                        autoupdate::ARG
+                            | "--silent"
+                            | "-s"
+                            | "--check"
+                            | "--download-only"
+                            | "--export-offline"
+                            | "--diagnose"
+                    )
+                }) {
                     return;
                 }
                 autoupdate::show_main(app);
@@ -109,6 +123,8 @@ fn main() {
             resume_action: std::sync::Mutex::new(resume_action),
         })
         .invoke_handler(tauri::generate_handler![
+            self_update::update_installer,
+            maintenance::tools_action,
             app_info,
             show_window,
             set_language,
@@ -190,7 +206,7 @@ fn main() {
                 lang.as_str()
             ),
         );
-        let code = cli::run_headless(handle, mode);
+        let code = cli::run_headless(handle, mode, &raw_args);
         drop(app);
         std::process::exit(code);
     }

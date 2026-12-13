@@ -1,0 +1,13 @@
+.tool-pane { display: grid; gap: 12px; font-size: 13px; min-width: 0; }
+.tool-pane p, .tool-pane .fui-MessageBarBody { overflow-wrap: anywhere; line-height: 1.55; }
+.tool-pane p { color: var(--muted); margin: 3px 0; }
+.tool-line, .tool-actions, .tool-nav {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.tool-line { justify-content: space-between; border-bottom: 1px solid var(--surface-border); padding: 0 0 10px; }
+.tool-line > div:first-child { min-width: 0; flex: 1; }
+.tool-package { border: 1px solid var(--surface-border); border-radius: 9px; padding: 12px; }
+.tool-package .tool-actions { margin-top: 10px; }
+.tool-nav { padding-bottom: 10px; }
+.tool-nav button { flex: 1; }
+.tool-pane .tool-actions[role=alert] { padding: 10px; background: var(--shell-bg); border-radius: 8px; }

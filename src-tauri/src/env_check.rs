@@ -4,7 +4,7 @@ use tauri::AppHandle;
 
 use crate::constants::*;
 use crate::i18n::{current_lang, tr, Lang};
-use crate::sys::{is_admin, native_arch};
+use crate::sys::is_admin;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EnvItem {
@@ -26,16 +26,33 @@ fn item(id: &'static str, title: &'static str, detail: String, status: &'static 
 
 /// 执行全部检查项。任一 fail 都应阻止进入下一步。
 /// 网络检测最慢（最多 15 秒），放到独立线程与本地检测并行。
-pub fn check_env(app: &AppHandle) -> Vec<EnvItem> {
+pub fn check_env(app: &AppHandle, download_only: bool, arch: &str) -> Vec<EnvItem> {
     let lang = current_lang();
     std::thread::scope(|s| {
-        let net = s.spawn(move || check_network(lang));
-        let local = vec![
+        let cached = crate::download::target_for(app, arch)
+            .ok()
+            .is_some_and(|(_, path)| path.is_file());
+        let net = s.spawn(move || {
+            let mut net = check_network(lang, arch);
+            if cached && net.status == "fail" {
+                net.status = "warn";
+                net.detail = tr(
+                    lang,
+                    "无法连接 CDN，将校验已有缓存包",
+                    "CDN unavailable. The cached package will be verified.",
+                )
+                .into();
+            }
+            net
+        });
+        let mut local = vec![
             check_os(lang),
-            check_arch(lang),
-            check_disk(app, lang),
-            check_appx(lang),
+            check_arch(lang, arch),
+            check_disk(app, lang, download_only),
         ];
+        if !download_only {
+            local.push(check_appx(lang));
+        }
         let net = net.join().unwrap_or_else(|_| {
             let detail = tr(
                 lang,
@@ -51,7 +68,9 @@ pub fn check_env(app: &AppHandle) -> Vec<EnvItem> {
         });
         let mut all = local;
         all.push(net);
-        all.push(check_admin(lang));
+        if !download_only {
+            all.push(check_admin(lang));
+        }
         all
     })
 }
@@ -141,9 +160,9 @@ pub fn ensure_supported_windows_build() -> Result<(), crate::errors::AppError> {
     Ok(())
 }
 
-fn check_arch(lang: Lang) -> EnvItem {
+fn check_arch(lang: Lang, arch: &str) -> EnvItem {
     let title = tr(lang, "CPU 架构", "CPU Architecture");
-    let arch = native_arch();
+
     let label = match arch {
         "x86_64" => "x64",
         "aarch64" => "ARM64",
@@ -341,7 +360,7 @@ fn evaluate_disk_space(
     evaluate_disk_space_lang(dl_label, dl_free, sys_label, sys_free, Lang::Zh)
 }
 
-fn check_disk(app: &AppHandle, lang: Lang) -> EnvItem {
+fn check_disk(app: &AppHandle, lang: Lang, download_only: bool) -> EnvItem {
     let title = tr(lang, "磁盘空间", "Disk Space");
     // 同时检查下载目录所在盘与系统盘（用户把下载改到 D 盘时，Windows 安装 MSIX 仍需在 C 盘解压约 1.65 GB）
     let dir = match crate::cmds::pkg_dir(app) {
@@ -365,6 +384,28 @@ fn check_disk(app: &AppHandle, lang: Lang) -> EnvItem {
     };
     let dl_label = drive_label(&dir, lang);
     let dl_free = crate::sys::free_bytes(&dir);
+    if download_only {
+        let (status, detail) = match dl_free {
+            Some(n) if n < DOWNLOAD_DRIVE_BYTES => (
+                "fail",
+                tr(
+                    lang,
+                    "下载目录至少需要 1.5 GB 可用空间",
+                    "At least 1.5 GB free required for downloads",
+                ),
+            ),
+            Some(_) => ("ok", tr(lang, "下载空间充足", "Enough space for download")),
+            None => (
+                "warn",
+                tr(
+                    lang,
+                    "无法读取下载盘可用空间",
+                    "Cannot read available space on download drive",
+                ),
+            ),
+        };
+        return item("disk", title, format!("{dl_label} · {detail}"), status);
+    }
     let (status, detail) = if same_drive {
         evaluate_disk_space_lang(&dl_label, dl_free, None, None, lang)
     } else {
@@ -375,9 +416,9 @@ fn check_disk(app: &AppHandle, lang: Lang) -> EnvItem {
     item("disk", title, detail, status)
 }
 
-fn check_network(lang: Lang) -> EnvItem {
+fn check_network(lang: Lang, arch: &str) -> EnvItem {
     let title = tr(lang, "网络连通", "Network");
-    let url = match msix_url_for_arch(native_arch()) {
+    let url = match msix_url_for_arch(arch) {
         Some(u) => u,
         None => {
             let detail = tr(
@@ -388,29 +429,9 @@ fn check_network(lang: Lang) -> EnvItem {
             return item("net", title, detail.into(), "fail");
         }
     };
-    let client = match reqwest::blocking::Client::builder()
-        .connect_timeout(std::time::Duration::from_secs(10))
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return item(
-                "net",
-                title,
-                match lang {
-                    Lang::Zh => format!("网络组件初始化失败：{e}"),
-                    Lang::En => format!("Failed to initialize HTTP client: {e}"),
-                },
-                "fail",
-            )
-        }
-    };
-    let start = std::time::Instant::now();
-    match client.head(url).send() {
-        Ok(resp) if resp.status().is_success() || resp.status().as_u16() == 405 => {
-            // 部分 CDN 对 HEAD 返回 405，视为可达
-            let ms = start.elapsed().as_millis();
+    match crate::cdn::probe(url) {
+        Ok(resp) if resp.success() || resp.status == 405 => {
+            let ms = resp.latency_ms;
             item(
                 "net",
                 title,
@@ -425,8 +446,8 @@ fn check_network(lang: Lang) -> EnvItem {
             "net",
             title,
             match lang {
-                Lang::Zh => format!("官方 CDN 返回异常状态码 {}", resp.status()),
-                Lang::En => format!("Official CDN returned HTTP {}", resp.status()),
+                Lang::Zh => format!("官方 CDN 返回异常状态码 {}", resp.status),
+                Lang::En => format!("Official CDN returned HTTP {}", resp.status),
             },
             "fail",
         ),
@@ -592,45 +613,52 @@ pub(crate) fn evaluate_appx_readiness(
     if clip_svc == SvcStart::Disabled {
         disabled.push("ClipSVC");
     }
-    let sideload_off = gpo_allow == Some(0) || (gpo_allow.is_none() && unlock_allow == Some(0));
+    if gpo_allow == Some(0) {
+        return (
+            "fail",
+            tr(
+                lang,
+                "组织策略已禁用旁加载，请联系系统管理员",
+                "Sideloading is disabled by policy. Contact your administrator.",
+            )
+            .into(),
+        );
+    }
+    let sideload_off = gpo_allow.is_none() && unlock_allow == Some(0);
 
     match (!disabled.is_empty(), sideload_off, lang) {
         (true, true, Lang::Zh) => (
             "warn",
             format!(
-                "服务 {} 已禁用且旁加载关闭，安装时将请求提权自动修复",
+                "服务 {} 已禁用且旁加载关闭，确认后可修复本地设置",
                 disabled.join(" / ")
             ),
         ),
         (true, true, Lang::En) => (
             "warn",
             format!(
-                "Service {} and sideloading are disabled; installer will request elevation to fix",
+                "Service {} and sideloading are disabled; confirm local repairs to continue",
                 disabled.join(" / ")
             ),
         ),
         (true, false, Lang::Zh) => (
             "warn",
-            format!(
-                "系统服务 {} 已被禁用，安装时将请求管理员权限自动恢复",
-                disabled.join(" / ")
-            ),
+            format!("系统服务 {} 已被禁用，确认后可恢复", disabled.join(" / ")),
         ),
         (true, false, Lang::En) => (
             "warn",
             format!(
-                "Service {} is disabled; installer will request elevation during install to restore",
+                "Service {} is disabled; confirm to restore it",
                 disabled.join(" / ")
             ),
         ),
         (false, true, Lang::Zh) => (
             "warn",
-            "应用旁加载策略当前关闭，安装时将按需请求提权自动开启".to_string(),
+            "应用旁加载策略当前关闭，确认后可开启本地旁加载".to_string(),
         ),
         (false, true, Lang::En) => (
             "warn",
-            "App sideloading is disabled; installer will request elevation during install"
-                .to_string(),
+            "App sideloading is disabled; confirm to enable it".to_string(),
         ),
         (false, false, Lang::Zh) => ("ok", "AppXSvc、ClipSVC 与应用旁加载策略正常".to_string()),
         (false, false, Lang::En) => (
@@ -735,6 +763,6 @@ mod tests {
             Some(1),
             Lang::En,
         );
-        assert_eq!(st_pol, "warn");
+        assert_eq!(st_pol, "fail");
     }
 }

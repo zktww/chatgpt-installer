@@ -31,5 +31,8 @@ Var RestoreStartMenuShortcut
 
 ; Remove the optional daily auto-update task when the app is uninstalled.
 !macro NSIS_HOOK_PREUNINSTALL
-  nsExec::Exec 'schtasks.exe /Delete /TN "ChatGPT Installer AutoUpdate" /F'
+  ; Match the current SID and only clean up tasks that run this profile's copy.
+  Push $0
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $$name = 'ChatGPT Installer AutoUpdate'; $$exe = Join-Path $$env:LOCALAPPDATA 'com.github.chatgpt-installer\bin\chatgpt-installer.exe'; Get-ScheduledTask -TaskPath '\' -TaskName @(($$name + ' ' + $$sid), $$name) -ErrorAction SilentlyContinue | Where-Object { $$_.Actions.Count -eq 1 -and $$_.Actions[0].Execute -eq $$exe } | Unregister-ScheduledTask -Confirm:$$false"`
+  Pop $0
 !macroend

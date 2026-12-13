@@ -1,0 +1,70 @@
+# 企业部署 / Managed deployment
+
+适用于包含 `--export-offline` 的构建。先用 `--help` 确认版本支持。企业部署指 IT 人员通过已有的终端管理工具或登录脚本，在多台 Windows 电脑上重复执行相同的安装步骤。助手在每台电脑本地运行。分组、审批、分批下发和日志汇总由组织现有系统负责。无需搭建本项目的服务器，也不会创建 ChatGPT 账号或分配订阅。
+
+## 先在一台联网电脑准备
+
+使用可信的安装助手和专用缓存目录。x64 和 ARM64 分别导出。下例从当前目录运行便携版。PowerShell 管道便于读取 JSON，批处理需要可靠的进程退出码时请参考 [deploy.ps1](../scripts/deploy.ps1)。
+
+```powershell
+.\chatgpt-installer.exe --help | Out-Host
+.\chatgpt-installer.exe --diagnose --json | ConvertFrom-Json
+.\chatgpt-installer.exe --download-only --arch=arm64 --pkg-dir=D:\Cache --json | ConvertFrom-Json
+$kit = .\chatgpt-installer.exe --export-offline --arch=x64 --pkg-dir=D:\Cache --json | ConvertFrom-Json
+if ($null -eq $kit.exit_code -or $kit.exit_code -ne 0) { throw 'Export failed' }
+$kit.path
+```
+
+`--download-only` 保留已验签的 MSIX。`--export-offline` 会下载或复用缓存，重新验签副本，联网获取授权文件，在 `path` 下生成以下文件。也可在「设置 → 安装包与缓存」里对已有安装包执行导出。
+
+- `ChatGPT-x64.msix` 或 `ChatGPT-arm64.msix`
+- `ChatGPT-License.xml`
+- `SHA256SUMS.txt` 和 `README.txt`
+
+在受控位置保留完整目录。另行分发已核对来源的 `chatgpt-installer.exe` 和 `deploy.ps1`。校验清单用于发现传输损坏。清单与文件一起被改写时，校验和本身无法证明来源。助手安装前仍会校验签名、发布者、包身份及本机架构，授权适用性由 Windows 在预置时判断。
+
+## 在目标电脑试点
+
+在组织允许的 Windows PowerShell 环境运行。将安装助手和脚本放在同一目录，以下示例假定套件位于 `C:\IT Kits\ChatGPT`。脚本要求两份文件均存在且摘要匹配，日志父目录需事先存在。
+
+```powershell
+.\deploy.ps1 -Bundle 'C:\IT Kits\ChatGPT' -Arch x64 -ValidateOnly
+.\deploy.ps1 -Bundle 'C:\IT Kits\ChatGPT' -Arch x64 -Scope user
+```
+
+`-ValidateOnly` 只检查文件摘要。实际部署在以下两种方式中选择其一。
+
+| 范围 | 执行身份 | 成功判定 |
+| --- | --- | --- |
+| `--scope=user` | 登录的目标用户 | 复查当前账户的注册版本。以 SYSTEM 身份运行无法替代目标用户登录。 |
+| `--scope=machine` | 管理员 | 复查整机预置版本。用户登录后再确认个人注册和启动。 |
+
+整机示例为 `.\deploy.ps1 -Bundle 'C:\IT Kits\ChatGPT' -Arch x64 -Scope machine`。脚本不会自动提权、关闭应用或修改组织策略。建议先覆盖一台 x64、一台 ARM64 及一种受限用户环境，检查用户登录后的启动情况，再逐批扩大范围。失败时暂停下一批，保留套件和结果，先定位失败原因。助手不会通过卸载用户数据来强制降级。
+
+直接接入自有部署工具时，可使用以下等价的单机命令。
+
+```powershell
+.\chatgpt-installer.exe --install --silent --scope=user --no-update-check --json '--local-msix=C:\IT Kits\ChatGPT\ChatGPT-x64.msix' '--log-file=C:\IT Logs\result.jsonl' | ConvertFrom-Json
+```
+
+- 省略 `--scope` 保持原有自动选择逻辑。同账户管理员可能同时尝试整机预置。需要严格校验范围时应显式选择。`--arch` 仅供下载和导出。
+- `--no-update-check` 跳过启动时的版本查询或静默安装前的在线版本比较。下载、导出、诊断和主动检查仍可能联网。直接使用整机安装命令时，如果本地 MSIX 旁缺少授权文件，会尝试联网获取。脚本会提前阻止这种情况。
+- `--diagnose` 测试 DNS、官方 CDN、代理配置、系统服务、策略、磁盘、PowerShell 组件和本机缓存。隔离网络下可能报告连通性失败。`--check` 比较当前用户的安装版本与官方版本，不能用于确认整机预置。
+- `--json` 为检查、诊断、下载、导出和安装返回单个 JSON 对象。`--log-file` 向 `.jsonl` 或 `.log` 追加已做路径脱敏的时间、退出码和摘要。标准输出可包含完整文件路径或错误详情，集中采集前请检查。默认脚本日志为 `%LOCALAPPDATA%\chatgpt-deploy.jsonl`。
+
+| exit_code | 含义与处理 |
+| --- | --- |
+| 0 | 成功或确认已是最新版。检查 `status` 区分 `installed`、`provisioned` 和 `current`。 |
+| 1 | 参数错误、校验或部署失败、版本未确认、日志写入失败等。检查 `error.code` 和 `log_error`。日志写入失败时先复查实际安装结果。 |
+| 2 | 助手忙、应用运行中、需要管理员权限或修复确认。等任务结束或由用户处理后重试。 |
+| 10 | 仅 `--check` 使用。远端已确认，存在新版或当前用户尚未安装。 |
+
+## English deployment notes
+
+Use a build whose `--help` lists `--export-offline`. IT can run the same local CLI from a login script or an existing device manager. Keep scheduling, rollout groups, log collection and access control in that system. The installer does not enroll devices or create accounts.
+
+1. On a connected PC, run the export example above for each architecture. Distribute the directory returned in `path` from a managed location. Supply a trusted installer and [deploy.ps1](../scripts/deploy.ps1) separately. Checksums detect transfer damage. A trusted source for the manifest is essential.
+2. Run `-ValidateOnly` to check the MSIX and license hashes. Actual deployment also checks the MSIX signature, publisher, identity and native architecture. Windows evaluates license applicability during provisioning.
+3. Choose `-Scope user` in the target user's session for per-user registration or `-Scope machine` from an elevated session for verified provisioning. Confirm registration and launch after sign-in. The script never forces application shutdown or approves a repair. Pilot both architectures before wider rollout.
+4. `--no-update-check` skips startup or silent version comparisons. An online download, diagnostics, export, or a missing provisioning license can still cause network requests. The wrapper requires a complete local bundle. `--check` reports current-user status only.
+5. Read the process status and the JSON `exit_code`. Zero means success, 1 means failure or unconfirmed status, 2 requires action, and 10 means an update or first install is available during `--check`. Review raw output for paths before forwarding. The optional `--log-file` appends a redacted summary in JSON Lines format. If logging failed, verify the installed version before retrying.

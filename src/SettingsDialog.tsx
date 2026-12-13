@@ -1,22 +1,26 @@
 import {
   Badge, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Field,
-  Input, MessageBar, MessageBarBody, Radio, RadioGroup, Spinner, Switch, Textarea,
+  Input, MessageBar, MessageBarBody, Radio, RadioGroup, Spinner, Switch,
 } from '@fluentui/react-components';
 import {
   Alert24Regular, ArrowClockwise24Regular, Delete24Regular, FolderOpen24Regular, LocalLanguage24Regular,
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState } from 'react';
 import { appError } from './backend';
-import type { AutoMode } from './backend';
+import { FeedbackPreview } from './FeedbackPreview';
+import type { AutoMode, Diagnostics } from './backend';
 import { t } from './i18n';
 import type { LanguagePref } from './i18n';
 import type { Installer, InstallerState } from './installer';
 
-type SettingsPage = 'settings' | 'directory' | 'autoUpdate' | 'uninstall' | 'log';
-export type DialogEntry = Extract<SettingsPage, 'settings' | 'directory' | 'log'>;
+import { ToolsPane } from './ToolsPane';
+import type { ToolPage } from './ToolsPane';
+
+type SettingsPage = ToolPage | 'settings' | 'directory' | 'autoUpdate' | 'uninstall' | 'log';
+export type DialogEntry = Extract<SettingsPage, 'settings' | 'directory' | 'log' | 'upgrade' | 'diagnose'>;
 
 type EntryProps = {
-  entry: DialogEntry; installer: Installer; state: InstallerState; log: string; onClose: () => void;
+  entry: DialogEntry; installer: Installer; state: InstallerState; onClose: () => void;
 };
 
 export function SettingsDialog({ open, ...props }: EntryProps & { open: boolean }) {
@@ -32,13 +36,15 @@ export function SettingsDialog({ open, ...props }: EntryProps & { open: boolean 
   );
 }
 
-function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: EntryProps & {
+function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: EntryProps & {
   busy: boolean; setBusy: (busy: boolean) => void;
 }) {
   const msg = t(state.locale);
   const s = msg.settings;
   const [page, setPage] = useState<SettingsPage>(entry);
+  const [lastReport, setLastReport] = useState<Diagnostics>();
   const [path, setPath] = useState(state.directory ?? '');
+  const [days, setDays] = useState(1);
   const [mode, setMode] = useState<AutoMode>('off');
   const [removeData, setRemoveData] = useState(false);
   const [error, setError] = useState('');
@@ -55,7 +61,7 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
   }, [path, state.directory]);
 
   useEffect(() => {
-    if (page !== 'settings') return;
+    if (page === 'directory' || page === 'log') return;
     const frame = requestAnimationFrame(() => {
       titleRef.current?.focus({ preventScroll: true });
     });
@@ -75,8 +81,12 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
 
   function navigate(next: SettingsPage) {
     setError('');
+    if (next === 'settings') setLastReport(undefined);
     if (next === 'directory') setPath(state.directory ?? '');
-    if (next === 'autoUpdate') setMode(state.autoUpdate?.mode ?? 'off');
+    if (next === 'autoUpdate') {
+      setMode(state.autoUpdate?.mode ?? 'off');
+      setDays(state.autoUpdate?.days ?? 1);
+    }
     if (next === 'uninstall') setRemoveData(false);
     setPage(next);
   }
@@ -119,7 +129,7 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
     setError('');
     setBusy(true);
     try {
-      await installer.saveAutoUpdate(mode);
+      await installer.saveAutoUpdate(mode, days);
       navigate('settings');
     } catch (problem) {
       const fault = appError(problem);
@@ -156,6 +166,11 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
     }
   }
 
+  if (page === 'log') {
+    return <FeedbackPreview {...{ installer, state, busy, setBusy }} report={lastReport}
+      onBack={lastReport ? () => navigate('diagnose') : onClose} />;
+  }
+
   const modeOptions: { value: AutoMode; name: string; desc: string }[] = [
     { value: 'off', ...s.modes.off },
     { value: 'notify', ...s.modes.notify },
@@ -173,6 +188,11 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
       <DialogContent className="settings-content" key={page}>
         {page === 'settings' && (
           <div className="settings-list">
+            <div className="tool-nav">
+              {(['diagnose', 'cache', 'history'] as const).map(id => (
+                <Button size="small" key={id} disabled={busy} onClick={() => navigate(id)}>{s.titles[id]}</Button>
+              ))}
+            </div>
             <div className="setting-row">
               <span className="item-icon" data-tone="brand"><FolderOpen24Regular aria-hidden="true" /></span>
               <div>
@@ -189,7 +209,7 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
                 <h3>{s.autoRowTitle}</h3>
                 <p>{loadingAuto ? s.reading : (autoLabel ?? s.configureTask)}{brokenTask ? s.taskMissing : ''}</p>
               </div>
-              <Button size="small" disabled={loadingAuto} onClick={() => navigate('autoUpdate')}>{s.changeModeBtn}</Button>
+              <Button size="small" disabled={loadingAuto || !!state.app?.cross_account_admin} onClick={() => navigate('autoUpdate')}>{s.changeModeBtn}</Button>
             </div>
             <div className="setting-row">
               <span className="item-icon" data-tone="brand"><Alert24Regular aria-hidden="true" /></span>
@@ -206,7 +226,7 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
               </div>
               <div className="setting-inline-actions">
                 {selfHasUpdate && (
-                  <Button size="small" onClick={() => void installer.openRepoUrl('website')}>{s.getUpdateBtn}</Button>
+                  <Button size="small" onClick={() => navigate('upgrade')}>{s.getUpdateBtn}</Button>
                 )}
                 <Switch
                   aria-label={s.selfRowTitle}
@@ -250,6 +270,10 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
               </Button>
             </div>
           </div>
+        )}
+        {(page === 'diagnose' || page === 'history' || page === 'cache' || page === 'upgrade') && (
+          <ToolsPane {...{ page, installer, state, busy, setBusy, onClose }} initialReport={lastReport}
+            onPreview={report => { setLastReport(report); navigate('log'); }} />
         )}
         {page === 'directory' && (
           <>
@@ -298,6 +322,12 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
                 } />
               ))}
             </RadioGroup>
+            {mode !== 'off' && <RadioGroup layout="horizontal" value={String(days)} disabled={busy}
+              aria-label={state.locale === 'zh' ? '检查周期' : 'Check interval'}
+              onChange={(_, data) => setDays(Number(data.value))}>
+              {[1, 3, 7].map(d => <Radio key={d} value={String(d)} label={state.locale === 'zh'
+                ? (d === 1 ? '每天' : '每 ' + d + ' 天') : (d === 1 ? 'Daily' : 'Every ' + d + ' days')} />)}
+            </RadioGroup>}
           </>
         )}
         {page === 'uninstall' && (
@@ -306,11 +336,6 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
             <Checkbox checked={removeData} onChange={(_, data) => setRemoveData(data.checked === true)}
               label={s.removeDataLabel} />
           </>
-        )}
-        {page === 'log' && (
-          <Field label={s.logFieldLabel}>
-            <Textarea readOnly resize="vertical" value={log} rows={8} onFocus={(event) => event.target.select()} />
-          </Field>
         )}
         {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
       </DialogContent>
@@ -343,29 +368,23 @@ function SettingsBody({ entry, installer, state, log, onClose, busy, setBusy }: 
       ) : (
         <DialogActions>
           {busy && <Spinner size="extra-tiny" aria-label={s.savingAria} />}
-          {page === 'log' ? (
-            <Button appearance="primary" onClick={onClose}>{s.done}</Button>
-          ) : (
-            <>
-              <Button appearance="secondary" disabled={busy} onClick={back}>
-                {entry === 'settings' ? s.back : s.cancel}
-              </Button>
-              {page === 'directory' && (
-                <Button appearance="primary" type="submit" form="directory-form" disabled={busy || !path.trim()}>
-                  {s.save}
-                </Button>
-              )}
-              {page === 'autoUpdate' && (
-                <Button appearance="primary" disabled={busy || (mode === state.autoUpdate?.mode && !brokenTask)}
-                  onClick={() => void saveAutoUpdate()}>{s.save}</Button>
-              )}
-              {page === 'uninstall' && (
-                <Button appearance="primary" className="danger-button" onClick={() => {
-                  onClose();
-                  void installer.uninstall(removeData);
-                }}>{s.confirmUninstall}</Button>
-              )}
-            </>
+          <Button appearance="secondary" disabled={busy} onClick={back}>
+            {entry === 'settings' ? s.back : s.cancel}
+          </Button>
+          {page === 'directory' && (
+            <Button appearance="primary" type="submit" form="directory-form" disabled={busy || !path.trim()}>
+              {s.save}
+            </Button>
+          )}
+          {page === 'autoUpdate' && (
+            <Button appearance="primary" disabled={busy || (mode === state.autoUpdate?.mode && days === (state.autoUpdate.days ?? 1) && !brokenTask)}
+              onClick={() => void saveAutoUpdate()}>{s.save}</Button>
+          )}
+          {page === 'uninstall' && (
+            <Button appearance="primary" className="danger-button" onClick={() => {
+              onClose();
+              void installer.uninstall(removeData);
+            }}>{s.confirmUninstall}</Button>
           )}
         </DialogActions>
       )}

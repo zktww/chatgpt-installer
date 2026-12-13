@@ -3,26 +3,28 @@
 //! 支持参数：
 //! - `--version` / `-V`：输出当前安装助手版本号并退出（退出码 0）；
 //! - `--help` / `-h`：输出命令行参数与退出码说明并退出（退出码 0）；
-//! - `--check`：无界面检查本机与 OpenAI 官方源版本对比（0=已确认最新，10=有更新或尚未安装，1=离线或检查失败）；
+//! - `--download-only`：下载、校验并保留官方包，不安装；
+//! - `--check [--json]`：无界面检查本机与 OpenAI 官方源版本对比（0=已确认最新，10=有更新或尚未安装，1=离线或检查失败）；
 //! - `--silent`（或 `--install --silent`，可选 `--force-close`、`--local-msix=<path>`、`--pkg-dir=<dir>`）：
-//!   无界面执行环境校验、4 连接并发下载、四重数字签名校验与安装（0=成功或已是最新，2=ChatGPT 运行中或需管理员权限，1=失败）。
-use std::sync::atomic::Ordering;
+//!   无界面执行环境校验、自适应并发下载、四重数字签名校验与安装（0=成功或已是最新，2=ChatGPT 运行中或需管理员权限，1=失败）。
 
-use tauri::{AppHandle, Manager, State};
+use crate::deployment::Scope;
+use crate::errors::AppError;
+use serde_json::{json, Value};
+use tauri::AppHandle;
 
-use crate::cmds::{
-    install_flow, local_msix_override, pkg_dir, prepare_download, push_log, run_check_update,
-    UpdateCheck,
-};
-use crate::download::{self, DownloadState};
+use crate::cmds::{local_msix_override, pkg_dir, push_log, run_check_update, UpdateCheck};
 use crate::env_check::{ensure_supported_windows_build, has_enough_disk_space};
 use crate::install::chatgpt_running;
+use crate::transfer::Transfer;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CliMode {
     Version,
     Help,
-    Check,
+    Check { json: bool },
+    DownloadOnly,
+    Diagnose,
     SilentInstall { force_close: bool },
 }
 
@@ -32,6 +34,8 @@ where
     S: AsRef<str>,
 {
     let mut check = false;
+    let mut json = false;
+    let mut download_only = false;
     let mut silent = false;
     let mut force_close = false;
 
@@ -40,16 +44,22 @@ where
             "--version" | "-V" => return Some(CliMode::Version),
             "--help" | "-h" => return Some(CliMode::Help),
             "--check" => check = true,
+            "--json" => json = true,
+            "--download-only" | "--export-offline" => download_only = true,
+            "--diagnose" => return Some(CliMode::Diagnose),
             "--silent" | "-s" => silent = true,
             "--force-close" => force_close = true,
             _ => {}
         }
     }
 
-    if silent {
+    // Explicit read-only modes always win over --silent.
+    if check {
+        Some(CliMode::Check { json })
+    } else if download_only {
+        Some(CliMode::DownloadOnly)
+    } else if silent {
         Some(CliMode::SilentInstall { force_close })
-    } else if check {
-        Some(CliMode::Check)
     } else {
         None
     }
@@ -104,9 +114,17 @@ pub fn handle_immediate_flag(mode: CliMode) -> bool {
                 "ChatGPT Desktop Installer v{} (https://installer.zktww.cn)\n\n\
                  Usage:\n  \
                    chatgpt-installer.exe                      Launch graphical installer wizard\n  \
-                   chatgpt-installer.exe --check              Check installed vs latest official ChatGPT version\n  \
+                   chatgpt-installer.exe --check [--json]     Compare installed and latest versions\n  \
+                   chatgpt-installer.exe --download-only      Download, verify, and keep the official MSIX without installing\n  \
                    chatgpt-installer.exe --install --silent   Headless download, 4-step verify, and install/update\n\n\
                  Options:\n  \
+                   --diagnose [--json]    Check network, deployment and signature components\n  \
+                   --export-offline       Save MSIX, license and SHA-256 list together\n  \
+                   --arch=x64|arm64       Target for download/export only\n  \
+                   --scope=user|machine   Register current user or provision machine (--silent)\n  \
+                   --no-update-check      Skip startup or silent version comparison\n  \
+                   --json                 Print one machine-readable result with exit_code\n  \
+                   --log-file=<PATH>      Append a redacted JSON Lines result (.log or .jsonl)\n  \
                    --force-close          Close running ChatGPT automatically during --silent update\n  \
                    --local-msix=<PATH>    Verify and install a local .msix file\n  \
                    --pkg-dir=<DIR>        Override download cache directory\n  \
@@ -114,28 +132,17 @@ pub fn handle_immediate_flag(mode: CliMode) -> bool {
                    -h, --help             Print this help message\n\n\
                  Exit Codes:\n  \
                    0   Completed or confirmed up to date\n  \
-                   1   Error or unable to confirm remote version (see %LOCALAPPDATA%\\com.github.chatgpt-installer\\installer.log)\n  \
+                   1   Error or unconfirmed version (see %LOCALAPPDATA%\\com.github.chatgpt-installer\\installer.log)\n  \
                    2   User or administrator action required (e.g. ChatGPT running or UAC needed)\n  \
                    10  Update available or ChatGPT not installed (--check mode)",
                 env!("CARGO_PKG_VERSION")
             );
             true
         }
-        CliMode::Check | CliMode::SilentInstall { .. } => false,
-    }
-}
-
-fn emit_cli(app: &AppHandle, line: &str) {
-    push_log(app, &format!("[cli] {line}"));
-    println!("{line}");
-}
-
-pub fn run_headless(app: &AppHandle, mode: CliMode) -> i32 {
-    attach_parent_console();
-    match mode {
-        CliMode::Check => exec_check(app),
-        CliMode::SilentInstall { force_close } => exec_silent_install(app, force_close),
-        CliMode::Version | CliMode::Help => 0,
+        CliMode::Diagnose
+        | CliMode::Check { .. }
+        | CliMode::DownloadOnly
+        | CliMode::SilentInstall { .. } => false,
     }
 }
 
@@ -149,112 +156,347 @@ pub(crate) fn check_exit_code(res: &UpdateCheck) -> i32 {
     }
 }
 
-fn exec_check(app: &AppHandle) -> i32 {
-    match run_check_update(app) {
-        Ok(res) => {
-            emit_cli(
-                app,
-                &format!(
-                    "installed={} installed_version={} latest_version={} has_update={} confirmed={}",
-                    res.installed,
-                    res.installed_version.as_deref().unwrap_or("none"),
-                    res.latest_version.as_deref().unwrap_or("unknown"),
-                    res.has_update,
-                    res.remote_confirmed
-                ),
-            );
-            check_exit_code(&res)
-        }
-        Err(e) => {
-            emit_cli(app, &format!("check failed: {e} {}", e.hint));
-            1
-        }
+fn argument<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    args.iter()
+        .find_map(|a| a.strip_prefix(name)?.strip_prefix('='))
+}
+
+fn bad(detail: &str) -> AppError {
+    AppError::new("BAD_ARGS", "Invalid arguments", detail)
+}
+
+fn scope(args: &[String]) -> Result<Scope, AppError> {
+    match argument(args, "--scope") {
+        None => Ok(Scope::Default),
+        Some("user") => Ok(Scope::User),
+        Some("machine") => Ok(Scope::Machine),
+        _ => Err(bad("--scope=user|machine")),
     }
 }
 
-fn exec_silent_install(app: &AppHandle, force_close: bool) -> i32 {
-    if let Err(e) = ensure_supported_windows_build() {
-        emit_cli(app, &format!("unsupported OS: {e} {}", e.hint));
-        return 1;
+// The Windows single-instance plugin exits with success on collisions. Headless writers
+// take the same mutex directly so callers get a real BUSY result. See windows-smoke.ps1.
+#[cfg(windows)]
+fn writer_lock(app: &AppHandle) -> Result<std::os::windows::io::OwnedHandle, AppError> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
+        System::Threading::CreateMutexW,
+    };
+    let name: Vec<u16> = format!("{}-sim", app.config().identifier)
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    // SAFETY: the name is NUL terminated. Transfer a non-null kernel handle exactly once.
+    let (handle, status) = unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        (handle, GetLastError())
+    };
+    if handle.is_null() {
+        return Err(AppError::busy());
     }
+    let guard = unsafe { OwnedHandle::from_raw_handle(handle) };
+    if status == ERROR_ALREADY_EXISTS {
+        return Err(AppError::busy());
+    }
+    Ok(guard)
+}
 
-    let has_local_override = local_msix_override(app).is_some();
-    if !has_local_override {
-        if let Ok(check) = run_check_update(app) {
-            if check.installed && !check.has_update && check.remote_confirmed {
-                emit_cli(
-                    app,
-                    &format!(
-                        "already up to date (v{})",
-                        check.installed_version.as_deref().unwrap_or("unknown")
-                    ),
-                );
-                return 0;
-            }
+fn open_log(path: &str) -> std::io::Result<std::fs::File> {
+    let path = std::path::Path::new(path);
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    if !(ext.eq_ignore_ascii_case("log") || ext.eq_ignore_ascii_case("jsonl"))
+        || path.symlink_metadata().is_ok_and(|m| !m.is_file())
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+}
+
+fn execute(
+    app: &AppHandle,
+    mode: CliMode,
+    args: &[String],
+) -> Result<(i32, Value, String), AppError> {
+    let has = |name: &str| args.iter().any(|a| a == name);
+    for a in args {
+        let valid = matches!(
+            a.as_str(),
+            "--silent"
+                | "-s"
+                | "--check"
+                | "--json"
+                | "--install"
+                | "--download-only"
+                | "--diagnose"
+                | "--export-offline"
+                | "--no-update-check"
+                | "--force-close"
+        );
+        if !valid
+            && !a.split_once('=').is_some_and(|(name, v)| {
+                !v.is_empty()
+                    && matches!(
+                        name,
+                        "--local-msix"
+                            | "--pkg-dir"
+                            | "--data-dir"
+                            | "--scope"
+                            | "--arch"
+                            | "--log-file"
+                    )
+            })
+        {
+            return Err(bad("See --help for accepted options"));
         }
     }
-
-    if !force_close && chatgpt_running() == Some(true) {
-        emit_cli(
-            app,
-            "ChatGPT is currently running; pass --force-close or update interactively",
-        );
-        return 2;
+    for key in [
+        "--scope",
+        "--arch",
+        "--local-msix",
+        "--pkg-dir",
+        "--data-dir",
+        "--log-file",
+    ] {
+        if args
+            .iter()
+            .filter(|arg| arg.split_once('=').is_some_and(|(name, _)| name == key))
+            .count()
+            > 1
+        {
+            return Err(bad("Duplicate option"));
+        }
     }
+    let scope = scope(args)?;
+    if argument(args, "--arch").is_some() && mode != CliMode::DownloadOnly {
+        return Err(bad("--arch requires --download-only or --export-offline"));
+    }
+    if scope != Scope::Default && !matches!(mode, CliMode::SilentInstall { .. }) {
+        return Err(bad("--scope requires --silent"));
+    }
+    #[cfg(windows)]
+    let _writer = matches!(mode, CliMode::DownloadOnly | CliMode::SilentInstall { .. })
+        .then(|| writer_lock(app))
+        .transpose()?;
+    match mode {
+        CliMode::Check { .. } => {
+            let res = run_check_update(app)?;
+            let text = format!(
+                "installed={} installed_version={} latest_version={} has_update={} confirmed={}",
+                res.installed,
+                res.installed_version.as_deref().unwrap_or("none"),
+                res.latest_version.as_deref().unwrap_or("unknown"),
+                res.has_update,
+                res.remote_confirmed
+            );
+            Ok((check_exit_code(&res), json!(res), text))
+        }
+        CliMode::Diagnose => {
+            let report = crate::diagnostics::report(app)?;
+            let code = if report["ok"] == true { 0 } else { 1 };
+            let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+            Ok((code, report, text))
+        }
+        CliMode::DownloadOnly => {
+            ensure_supported_windows_build()?;
+            if local_msix_override(app).is_some() {
+                return Err(bad("--download-only does not accept --local-msix"));
+            }
+            let arch = crate::maintenance::architecture(argument(args, "--arch"))?;
+            let job = Transfer::for_arch(app, arch)?;
+            let info = job.info();
+            let export = has("--export-offline");
+            let copies = u64::from(!info.complete) + u64::from(export);
+            if crate::sys::free_bytes(&pkg_dir(app)?)
+                .is_some_and(|n| n < copies * crate::constants::DOWNLOAD_DRIVE_BYTES)
+            {
+                return Err(AppError::new(
+                    "DISK_SPACE",
+                    "Insufficient space for download or export",
+                    "",
+                ));
+            }
+            job.finish()?;
+            if export {
+                let data = crate::maintenance::export(app, arch)?;
+                let text = format!(
+                    "verified offline package {}",
+                    data["path"].as_str().unwrap_or_default()
+                );
+                return Ok((0, data, text));
+            }
+            let verified = crate::verify::verify_for_arch(std::path::Path::new(&info.dest), arch)?;
+            let text = format!("verified version={} path={}", verified.version, info.dest);
+            Ok((
+                0,
+                json!({"verified":verified,"path":info.dest,"arch":arch}),
+                text,
+            ))
+        }
+        CliMode::SilentInstall { force_close } => {
+            ensure_supported_windows_build()?;
+            if scope == Scope::Machine && !crate::sys::is_admin() {
+                return Err(AppError::need_elevation());
+            }
+            let label = match scope {
+                Scope::Machine => "machine",
+                Scope::User => "user",
+                Scope::Default => "default",
+            };
+            let local = local_msix_override(app).is_some();
+            if !local && scope != Scope::Machine && !has("--no-update-check") {
+                if let Ok(check) = run_check_update(app) {
+                    if check.installed && !check.has_update && check.remote_confirmed {
+                        return Ok((
+                            0,
+                            json!({"status":"current","scope":label,"version":check.installed_version}),
+                            "already up to date".into(),
+                        ));
+                    }
+                }
+            }
+            crate::install::check_policy()?;
+            if !force_close && chatgpt_running() == Some(true) {
+                return Err(AppError::chatgpt_running());
+            }
+            if !local {
+                if !has_enough_disk_space(&pkg_dir(app)?) {
+                    return Err(AppError::new("DISK_SPACE", "Insufficient disk space", ""));
+                }
+                Transfer::prepare(app)?.finish()?;
+            }
+            let version = crate::deployment::install_scoped(app, force_close, false, scope)?;
+            let status = if scope == Scope::Machine {
+                "provisioned"
+            } else {
+                "installed"
+            };
+            Ok((
+                0,
+                json!({"status":status,"version":version,"scope":label}),
+                format!("{status} version={version} scope={label}"),
+            ))
+        }
+        _ => Err(bad("See --help")),
+    }
+}
 
-    if !has_local_override {
-        if let Ok(dir) = pkg_dir(app) {
-            if !has_enough_disk_space(&dir) {
-                emit_cli(app, "insufficient free disk space for download and unpack");
+pub fn run_headless(app: &AppHandle, mode: CliMode, args: &[String]) -> i32 {
+    attach_parent_console();
+    let json_mode = args.iter().any(|a| a == "--json");
+    let mut log = match argument(args, "--log-file") {
+        Some(path) => match open_log(path) {
+            Ok(f) => Some(f),
+            Err(_) => {
+                println!(
+                    "{}",
+                    json!({"exit_code":1,"error":{"code":"LOG_IO","message":"Cannot open log file"}})
+                );
                 return 1;
             }
-        }
-        let state: State<DownloadState> = app.state();
-        if state.running.swap(true, Ordering::SeqCst) {
-            emit_cli(app, "another download is already running");
-            return 2;
-        }
-        state.cancel.store(false, Ordering::SeqCst);
-        state.paused.store(false, Ordering::SeqCst);
-        let downloaded = prepare_download(app).and_then(|(url, dest, complete)| {
-            if complete.is_none() {
-                emit_cli(app, &format!("downloading {url}"));
-                download::run_download(app, &url, &dest)?;
-            }
-            Ok(())
-        });
-        state.running.store(false, Ordering::SeqCst);
-        if let Err(e) = downloaded {
-            emit_cli(app, &format!("download failed: {e} {}", e.hint));
-            return 1;
-        }
-    }
-
-    match install_flow(app, force_close) {
-        Ok(()) => {
-            emit_cli(app, "installation completed successfully");
-            0
-        }
-        Err(e) if matches!(e.code.as_str(), "NEED_ELEVATION" | "CHATGPT_RUNNING") => {
-            emit_cli(app, &format!("action required ({}): {}", e.code, e.message));
-            2
-        }
+        },
+        None => None,
+    };
+    let (mut code, mut data, text) = match execute(app, mode, args) {
+        Ok(result) => result,
         Err(e) => {
-            emit_cli(app, &format!("install failed: {e} {}", e.hint));
-            1
+            let code = if matches!(
+                e.code.as_str(),
+                "NEED_ELEVATION" | "CHATGPT_RUNNING" | "REPAIR_REQUIRED" | "BUSY"
+            ) {
+                2
+            } else {
+                1
+            };
+            (code, json!({"error":e}), format!("failed: {e} {}", e.hint))
+        }
+    };
+    data["exit_code"] = json!(code);
+    let roots = crate::cmds::collect_redaction_roots(app);
+    let line = crate::cmds::redact_log_pii(&text, &roots);
+    push_log(app, &format!("[cli] {line}"));
+    if let Some(file) = log.as_mut() {
+        use std::io::Write;
+        if writeln!(
+            file,
+            "{}",
+            json!({"time":crate::maintenance::now(),"exit_code":code,"result":line})
+        )
+        .is_err()
+        {
+            code = 1;
+            data["exit_code"] = json!(code);
+            data["log_error"] = json!("LOG_IO");
         }
     }
+    if json_mode {
+        println!("{data}");
+    } else {
+        println!("{text}");
+    }
+    code
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn logs_never_overwrite_the_package_or_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "ChatGPT-x64.msix",
+            "settings.json",
+            "ChatGPT-License.xml",
+            "folder.log",
+        ] {
+            let path = dir.path().join(name);
+            if name == "folder.log" {
+                std::fs::create_dir(&path).unwrap();
+            }
+            assert!(open_log(path.to_str().unwrap()).is_err());
+        }
+        let path = dir.path().join("audit.JSONL");
+        std::fs::write(&path, b"first").unwrap();
+        drop(open_log(path.to_str().unwrap()).unwrap());
+        assert_eq!(std::fs::read(path).unwrap(), b"first");
+    }
+
+    #[test]
+    fn enterprise_arguments_and_safe_defaults() {
+        assert_eq!(
+            parse_mode(["--diagnose", "--silent"]),
+            Some(CliMode::Diagnose)
+        );
+        assert_eq!(
+            parse_mode(["--export-offline", "--silent"]),
+            Some(CliMode::DownloadOnly)
+        );
+        assert!(scope(&["--scope=all".into()]).is_err());
+        assert_eq!(scope(&["--scope=machine".into()]).unwrap(), Scope::Machine);
+        assert_eq!(scope(&["--scope=user".into()]).unwrap(), Scope::User);
+    }
+    #[test]
     fn parses_cli_flags_cleanly() {
         assert_eq!(parse_mode(["--version"]), Some(CliMode::Version));
         assert_eq!(parse_mode(["-h"]), Some(CliMode::Help));
-        assert_eq!(parse_mode(["--check"]), Some(CliMode::Check));
+        assert_eq!(
+            parse_mode(["--check"]),
+            Some(CliMode::Check { json: false })
+        );
+        assert_eq!(
+            parse_mode(["--silent", "--check", "--json"]),
+            Some(CliMode::Check { json: true })
+        );
+        assert_eq!(
+            parse_mode(["--download-only", "--silent"]),
+            Some(CliMode::DownloadOnly)
+        );
         assert_eq!(
             parse_mode(["--install", "--silent"]),
             Some(CliMode::SilentInstall { force_close: false })
