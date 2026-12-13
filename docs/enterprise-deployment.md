@@ -39,7 +39,7 @@ $kit.path
 | `--scope=user` | 登录的目标用户 | 复查当前账户的注册版本。以 SYSTEM 身份运行无法替代目标用户登录。 |
 | `--scope=machine` | 管理员 | 复查整机预置版本。用户登录后再确认个人注册和启动。 |
 
-整机示例为 `.\deploy.ps1 -Bundle 'C:\IT Kits\ChatGPT' -Arch x64 -Scope machine`。脚本不会自动提权、关闭应用或修改组织策略。建议先覆盖一台 x64、一台 ARM64 及一种受限用户环境，检查用户登录后的启动情况，再逐批扩大范围。失败时暂停下一批，保留套件和结果，先定位失败原因。助手不会通过卸载用户数据来强制降级。
+整机示例为 `.\deploy.ps1 -Bundle 'C:\IT Kits\ChatGPT' -Arch x64 -Scope machine`。显式指定范围，且验签后确认该范围已安装或已预置同版时，返回 `status=current`，无需关闭运行中的 ChatGPT。脚本不会自动提权、关闭应用或修改组织策略。建议先覆盖一台 x64、一台 ARM64 及一种受限用户环境，检查用户登录后的启动情况，再逐批扩大范围。失败时暂停下一批，保留套件和结果，先定位失败原因。助手不会通过卸载用户数据来强制降级。
 
 直接接入自有部署工具时，可使用以下等价的单机命令。
 
@@ -65,6 +65,6 @@ Use a build whose `--help` lists `--export-offline`. IT can run the same local C
 
 1. On a connected PC, run the export example above for each architecture. Distribute the directory returned in `path` from a managed location. Supply a trusted installer and [deploy.ps1](../scripts/deploy.ps1) separately. Checksums detect transfer damage. A trusted source for the manifest is essential.
 2. Run `-ValidateOnly` to check the MSIX and license hashes. Actual deployment also checks the MSIX signature, publisher, identity and native architecture. Windows evaluates license applicability during provisioning.
-3. Choose `-Scope user` in the target user's session for per-user registration or `-Scope machine` from an elevated session for verified provisioning. Confirm registration and launch after sign-in. The script never forces application shutdown or approves a repair. Pilot both architectures before wider rollout.
+3. Choose `-Scope user` in the target user's session for per-user registration or `-Scope machine` from an elevated session for verified provisioning. An already registered or provisioned package of the same version returns `current` after verification. Confirm registration and launch after sign-in using the [Windows acceptance checklist](windows-acceptance.md). The script never forces application shutdown or approves a repair. Pilot both architectures before wider rollout.
 4. `--no-update-check` skips startup or silent version comparisons. An online download, diagnostics, export, or a missing provisioning license can still cause network requests. The wrapper requires a complete local bundle. `--check` reports current-user status only.
 5. Read the process status and the JSON `exit_code`. Zero means success, 1 means failure or unconfirmed status, 2 requires action, and 10 means an update or first install is available during `--check`. Review raw output for paths before forwarding. The optional `--log-file` appends a redacted summary in JSON Lines format. If logging failed, verify the installed version before retrying.

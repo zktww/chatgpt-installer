@@ -56,9 +56,13 @@ cargo clippy --locked --all-targets --target aarch64-pc-windows-msvc --manifest-
 
 # 3. Windows PowerShell 5.1, synthetic offline bundles only
 powershell.exe -NoProfile -File scripts/test-deploy.ps1
+powershell.exe -NoProfile -File scripts/test-portable-update.ps1
+powershell.exe -NoProfile -File scripts/test-windows-readiness.ps1
 ```
 
 Node coverage reports loaded modules. Rust coverage instruments the application unit-test binary for the host platform. Windows integration tests run separately. Tag and manual builds run `scripts/windows-smoke.ps1` on the staged portable executable with isolated preferences, verify WebView2 startup, Fluent styles and busy status, and report startup time, process working set and file size.
+
+To run a candidate build without publishing, include `[windows-acceptance]` in the head commit message of a push to `main`. The read-only build job runs in parallel with checks. It exercises the portable helper, the UI readiness event, NSIS installation, the installed helper, and removal on a disposable Windows runner. This path has no signing step or release upload. See the [Windows acceptance guide](docs/windows-acceptance.md) for user-session and hardware checks.
 
 After the signing stage, a separate read-only job on a disposable Windows runner verifies the two hashes, opens the final portable build, installs the helper via NSIS, checks the installed version and GUI, then removes the helper. The job does not run in the signing or release environment.
 

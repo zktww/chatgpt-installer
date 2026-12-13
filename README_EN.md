@@ -68,7 +68,7 @@ Whether downloaded online or selected offline via **"Local `.msix`…"** / **dra
 Configure under **Settings → ChatGPT Auto-Update**:
 - **Off**: Check only when you launch the installer;
 - **Notify me**: Checks OpenAI's CDN every 1, 3 or 7 days via a standard-privilege Windows Scheduled Task and pops up when a new version is available;
-- **Download & install automatically**: Downloads, verifies, and updates silently in the background — **never force-closes an active ChatGPT window** (prompts cleanly instead if ChatGPT is running or elevation is required).
+- **Download & install automatically**: Only a confirmed newer version qualifies. An ETag change alone prompts a notification. Before deployment the scheduler rechecks running apps, pending tasks, preferences and registration. The verified package must match the version offered. A version change leaves the file available for another check.
 
 ---
 
@@ -80,7 +80,7 @@ Configure under **Settings → ChatGPT Auto-Update**:
 - **Preview feedback** is available after a failure or under **Diagnostics**. The default summary omits logs, file paths and detailed error text. Optionally include the current session, recent logs across sessions, or diagnostic JSON. Review and edit the preview before copying. Nothing is submitted automatically.
 - **Packages & Cache** lists x64 and ARM64 packages and partial downloads. Set an aggregate speed limit, reverify, export for offline use or confirm deletion. Export fetches the license online. Only native packages can be installed.
 - **Update History** keeps the latest 30 events locally. Scheduled checks retry an unconfirmed version once and can retry an interrupted download once after a delay.
-- A user-initiated **installer update** checks the release version, SHA-256, product name and matching valid signing certificates on a standard-privilege portable build. The sibling `ChatGPT-Installer-backup-*` folder retains `previous.exe`. A launch exception or nonzero exit within six seconds triggers a rollback attempt for the helper only. Use Releases for unsigned builds, certificate changes and setup installations.
+- A user-initiated **installer update** checks the release version, SHA-256, product name and matching valid signing certificates on a standard-privilege portable build. The sibling `ChatGPT-Installer-backup-*` folder retains `previous.exe`. If launch fails or the new helper exits before the styled window is ready, the updater checks the original digest and signature before attempting rollback. If the process is still running after 45 seconds without confirmation, the backup is retained and the process is left alone. Use Releases for unsigned builds, certificate changes and setup installations.
 
 ### Headless CLI Mode (Scripts & Enterprise Deployment)
 
@@ -177,6 +177,8 @@ chatgpt-installer/
 ```
 
 ---
+
+Before rewriting malformed settings, the installer saves the original bytes in a sibling `settings-invalid-*.bak` file. Read failures leave the original file in place. Keep backups private because they may contain local paths.
 
 ## Common Error Codes
 

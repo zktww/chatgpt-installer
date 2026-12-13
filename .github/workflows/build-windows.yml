@@ -1,7 +1,7 @@
 name: Build Windows
 
 # - check：推送到 main / PR 时做静态检查与单元测试（只读权限）
-# - build-windows：仅在打 tag（如 v1.5.1）或手动触发时编译打包（只读权限，不接触签名密钥与发布权限）
+# - build-windows：打 tag、手动触发或 main 提交标注 [windows-acceptance] 时编译打包
 # - sign-and-attest：对构建产物执行可选 SignPath 签名、Authenticode 验签与 GitHub 构建溯源证明（无仓库写权限）
 # - verify-windows：签名流程后在只读、一次性的独立 Windows 环境中验收便携版和安装向导版
 # - release：仅在打 tag 时于独立干净环境中用内置 gh CLI 创建 GitHub Release（唯一拥有 contents: write 的任务）
@@ -44,6 +44,14 @@ jobs:
       - name: Validate offline deployment script with synthetic packages
         shell: powershell
         run: ./scripts/test-deploy.ps1
+
+      - name: Exercise portable update failures and rollback with disposable files
+        shell: powershell
+        run: ./scripts/test-portable-update.ps1
+
+      - name: Verify current-user acceptance evidence with simulated packages
+        shell: powershell
+        run: ./scripts/test-windows-readiness.ps1
 
       - name: Exercise production UI in Chrome
         run: npm run test:gui
@@ -109,9 +117,11 @@ jobs:
           if-no-files-found: error
 
   build-windows:
-    needs: check
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: >-
+      startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[windows-acceptance]'))
     runs-on: windows-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     outputs:
@@ -181,10 +191,18 @@ jobs:
           Get-ChildItem -Path 'dist-release'
 
       - name: Check packaged WebView2, styles and startup metrics
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: ./scripts/windows-smoke.ps1 -Executable dist-release/chatgpt-installer.exe
 
+      - name: Verify portable and setup lifecycle on main without signing or publishing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        timeout-minutes: 12
+        run: ./scripts/windows-final.ps1
+
       - name: Upload unsigned build artifacts
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         id: upload-unsigned
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -194,7 +212,7 @@ jobs:
           retention-days: 5
 
   sign-and-attest:
-    needs: build-windows
+    needs: [check, build-windows]
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     permissions:

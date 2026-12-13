@@ -11,8 +11,15 @@ $settings = Join-Path $profile 'settings.json'
 # Exercise loading existing user preferences and a harmless legacy field.
 [IO.File]::WriteAllText($settings, '{"language":"en","auto_update":"off","check_self_update":false,"keep_msix":true,"legacy":1}')
 $clock = [Diagnostics.Stopwatch]::StartNew()
-$app = Start-Process -FilePath $exe.FullName -PassThru -ArgumentList @('--no-update-check', ('"--data-dir=' + $work + '"'), ('"--pkg-dir=' + $work + '"'))
+$token = [guid]::NewGuid().ToString('N')
+$signal = [Threading.EventWaitHandle]::new($false, 'ManualReset', ('Local\ChatGPT-Installer-' + $token))
+$app = $null
 try {
+    $start = [Diagnostics.ProcessStartInfo]::new($exe.FullName)
+    $start.UseShellExecute = $false
+    $start.EnvironmentVariables['CG_INSTALLER_READY'] = $token
+    $start.Arguments = '--no-update-check "--data-dir=' + $work + '" "--pkg-dir=' + $work + '"'
+    $app = [Diagnostics.Process]::Start($start)
     $ready = $false
     do {
         Start-Sleep -Milliseconds 200
@@ -23,6 +30,7 @@ try {
         }
     } until ($ready -or $clock.Elapsed.TotalSeconds -gt 35)
     if (!$ready) { throw 'WebView2 readiness or Fluent style check failed' }
+    if (!$signal.WaitOne(3000)) { throw 'Portable update readiness signal missing' }
     $clock.Stop()
     $app.Refresh()
     $memory = $app.WorkingSet64
@@ -51,7 +59,8 @@ try {
     Write-Host $metrics
     if ($env:GITHUB_STEP_SUMMARY) { Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $metrics }
 } finally {
-    if (!$app.HasExited) {
+    $signal.Dispose()
+    if ($app -and !$app.HasExited) {
         $null = $app.CloseMainWindow()
         if (!$app.WaitForExit(5000)) { $app.Kill(); $app.WaitForExit() }
     }
