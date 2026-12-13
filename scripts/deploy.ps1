@@ -5,8 +5,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Bundle,
     [Parameter(Mandatory=$true)][ValidateSet('x64','arm64')][string]$Arch,
     [ValidateSet('user','machine')][string]$Scope = 'user',
-    [string]$Installer = (Join-Path $PSScriptRoot 'chatgpt-installer.exe'),
-    [string]$Log = (Join-Path $env:LOCALAPPDATA 'chatgpt-deploy.jsonl'),
+    [ValidateNotNullOrEmpty()][string]$Installer,
+    [ValidateNotNullOrEmpty()][string]$Log,
     [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -24,6 +24,17 @@ try {
     if ($ValidateOnly) {
         Write-Output '{"exit_code":0,"status":"checksums_verified"}'
         exit 0
+    }
+    # Windows PowerShell can bind parameters before $PSScriptRoot is available.
+    # A checksum-only job needs neither an installer nor a user profile.
+    if (!$PSBoundParameters.ContainsKey('Installer')) {
+        $Installer = Join-Path $PSScriptRoot 'chatgpt-installer.exe'
+    }
+    if (!$PSBoundParameters.ContainsKey('Log')) {
+        if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
+            throw 'LOCALAPPDATA is unavailable. Supply an explicit -Log path.'
+        }
+        $Log = Join-Path $env:LOCALAPPDATA 'chatgpt-deploy.jsonl'
     }
     $exe = (Get-Item -LiteralPath $Installer).FullName
     $package = Join-Path $root $msix
