@@ -30,6 +30,7 @@ impl AppError {
         )
     }
 
+    #[cfg(windows)]
     pub fn uac_cancelled() -> Self {
         Self::new(
             "UAC_CANCELLED",

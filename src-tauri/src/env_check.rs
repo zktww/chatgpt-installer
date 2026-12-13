@@ -336,6 +336,20 @@ fn evaluate_disk_space_lang(
                 ),
             }
         }
+        (Some(df),None) if df < DOWNLOAD_DRIVE_BYTES => (
+            "fail",
+            match lang {
+                Lang::Zh => format!("下载位置 {dl_label} 空间不足，至少需要 {dl_need:.1} GB。还需检查系统盘。"),
+                Lang::En => format!("Download {dl_label} needs {dl_need:.1} GB free. Check the system drive as well."),
+            },
+        ),
+        (None,Some(sf)) if sf < SYSTEM_DRIVE_BYTES => (
+            "fail",
+            match lang {
+                Lang::Zh => format!("系统 {sys_label} 空间不足，至少需要 {sys_need:.1} GB。还需检查下载盘。"),
+                Lang::En => format!("System {sys_label} needs {sys_need:.1} GB free. Check the download drive as well."),
+            },
+        ),
         _ => (
             "warn",
             match lang {
@@ -486,6 +500,7 @@ fn check_admin(lang: Lang) -> EnvItem {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SvcStart {
     /// `Start` 为 0..=3（自动或手动按需启动）
+    #[cfg(any(windows, test))]
     Enabled(u32),
     /// `Start` 为 4（被系统优化工具或策略禁用）
     Disabled,
@@ -691,6 +706,60 @@ mod tests {
         assert_eq!(drive_letter(Path::new(r"C:\Users\demo")), Some('C'));
         assert_eq!(drive_letter(Path::new(r"\\?\d:\Downloads")), Some('D'));
         assert_eq!(drive_letter(Path::new(r"\\server\share\dir")), None);
+    }
+
+    #[test]
+    fn unavailable_drive_information_cannot_mask_a_known_shortfall() {
+        for lang in [Lang::Zh, Lang::En] {
+            let check = |download, system| {
+                evaluate_disk_space_lang("D:", download, Some("C:"), system, lang).0
+            };
+            for (download, system) in [
+                (None, Some(0)),
+                (Some(0), None),
+                (Some(0), Some(0)),
+                (Some(DOWNLOAD_DRIVE_BYTES - 1), Some(SYSTEM_DRIVE_BYTES)),
+                (Some(DOWNLOAD_DRIVE_BYTES), Some(SYSTEM_DRIVE_BYTES - 1)),
+            ] {
+                assert_eq!(check(download, system), "fail");
+            }
+            assert_eq!(check(None, Some(SYSTEM_DRIVE_BYTES)), "warn");
+            assert_eq!(check(Some(DOWNLOAD_DRIVE_BYTES), None), "warn");
+            assert_eq!(
+                check(Some(DOWNLOAD_DRIVE_BYTES), Some(SYSTEM_DRIVE_BYTES)),
+                "ok"
+            );
+            assert_eq!(
+                evaluate_disk_space_lang("C:", None, None, None, lang).0,
+                "warn"
+            );
+            assert_eq!(
+                evaluate_disk_space_lang("C:", Some(REQUIRED_DISK_BYTES), None, None, lang).0,
+                "ok"
+            );
+        }
+    }
+
+    #[test]
+    fn readiness_gives_precedence_to_managed_policy_over_local_repairs() {
+        for lang in [Lang::Zh, Lang::En] {
+            assert_eq!(check_arch(lang, "arm64").status, "ok");
+            assert_eq!(check_arch(lang, "x86").status, "fail");
+            assert_eq!(check_network(lang, "unknown").status, "fail");
+            for (service, gpo, local, expected) in [
+                (SvcStart::Disabled, Some(0), Some(0), "fail"),
+                (SvcStart::Missing, None, Some(1), "fail"),
+                (SvcStart::Disabled, None, Some(0), "warn"),
+                (SvcStart::Disabled, None, Some(1), "warn"),
+                (SvcStart::Enabled(3), None, Some(0), "warn"),
+                (SvcStart::Enabled(3), Some(1), Some(0), "ok"),
+            ] {
+                assert_eq!(
+                    evaluate_appx_readiness(SvcStart::Enabled(3), service, gpo, local, lang).0,
+                    expected
+                );
+            }
+        }
     }
 
     #[test]

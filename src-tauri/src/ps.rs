@@ -84,6 +84,7 @@ pub fn snippet(out: &std::process::Output, n: usize) -> String {
 /// PowerShell 双引号字面路径：转义 ` " $ 及通配符 [ ] * ?，确保按字面路径处理。
 /// （单引号字符串里反引号无转义作用，故用双引号；
 /// Windows 文件名本身不允许出现 * ? "，实际要防的是 [ ]。）
+#[cfg(any(windows, test))]
 pub fn quote_literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
@@ -98,6 +99,7 @@ pub fn quote_literal(s: &str) -> String {
 }
 
 /// PowerShell 单引号字符串：只需把 ' 写成 ''。
+#[cfg(any(windows, test))]
 pub fn quote_single(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
@@ -105,6 +107,7 @@ pub fn quote_single(s: &str) -> String {
 /// 按 Windows 命令行解析规则（CommandLineToArgvW）引用单个参数：
 /// 引号前的反斜杠要加倍再转义引号，结尾的反斜杠也要加倍——
 /// 否则 `"--pkg-dir=D:\"` 里的 `\"` 会被当成转义引号，后续参数全部粘连。
+#[cfg(any(windows, test))]
 pub fn win_quote_arg(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');

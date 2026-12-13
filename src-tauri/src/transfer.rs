@@ -1,11 +1,38 @@
 //! A single download lease and cache policy for the GUI, CLI and scheduled updates.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Manager};
 
 use crate::cmds::push_log;
 use crate::download::{self, DownloadInfo, DownloadState};
 use crate::errors::AppError;
+use crate::maintenance::cache_file_size;
+
+fn prepare_cache(dest: &Path, stale: impl FnOnce() -> bool) -> Result<Option<u64>, AppError> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| {
+            AppError::new(
+                "IO_ERROR",
+                crate::i18n::pick("无法创建下载目录", "Cannot create download folder"),
+                e.to_string(),
+            )
+        })?;
+    }
+    // Neither reuse nor write through pre-existing links or non-file entries.
+    let complete = cache_file_size(dest)?.filter(|&len| len > 0);
+    cache_file_size(&dest.with_extension("etag"))?;
+    if complete.is_some() && !stale() {
+        return Ok(complete);
+    }
+    for path in [
+        dest.with_extension("part"),
+        dest.with_extension("part.etag"),
+        download::segments_meta_path(dest),
+    ] {
+        cache_file_size(&path)?;
+    }
+    Ok(None)
+}
 
 pub struct Transfer {
     app: AppHandle,
@@ -42,21 +69,7 @@ impl Transfer {
         };
         state.cancel.store(false, Ordering::SeqCst);
         state.paused.store(false, Ordering::SeqCst);
-        if let Some(parent) = job.dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                AppError::new(
-                    "IO_ERROR",
-                    crate::i18n::pick("无法创建下载目录", "Cannot create download folder"),
-                    e.to_string(),
-                )
-            })?;
-        }
-        if job.dest.is_file() && !download::is_local_stale(&job.url, &job.dest) {
-            job.cached = std::fs::metadata(&job.dest)
-                .ok()
-                .map(|m| m.len())
-                .filter(|n| *n > 0);
-        }
+        job.cached = prepare_cache(&job.dest, || download::is_local_stale(&job.url, &job.dest))?;
         push_log(
             app,
             &format!("[download] {} cached={:?}", job.dest.display(), job.cached),
@@ -81,5 +94,51 @@ impl Transfer {
             Some(total) => Ok(total),
             None => download::run_download(&self.app, &self.url, &self.dest),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn cache_check_skips_empty_files_and_keeps_older_bytes_while_resuming() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("cache/ChatGPT-x64.msix");
+        let no_probe = || panic!("nothing to compare");
+        assert_eq!(prepare_cache(&dest, no_probe).unwrap(), None);
+        fs::write(&dest, []).unwrap();
+        assert_eq!(prepare_cache(&dest, no_probe).unwrap(), None);
+        fs::write(&dest, b"old").unwrap();
+        fs::write(dest.with_extension("part"), b"new bytes").unwrap();
+        assert_eq!(prepare_cache(&dest, || false).unwrap(), Some(3));
+        assert_eq!(prepare_cache(&dest, || true).unwrap(), None);
+        assert_eq!(fs::read(&dest).unwrap(), b"old");
+        assert_eq!(download::resumed_bytes(&dest), 9);
+    }
+
+    #[test]
+    fn refuses_non_file_checkpoint_before_writing_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("ChatGPT-x64.msix");
+        fs::create_dir(dest.with_extension("part.etag")).unwrap();
+        assert_eq!(prepare_cache(&dest, || false).unwrap_err().code, "BAD_PATH");
+        fs::write(&dest, b"retained").unwrap();
+        assert_eq!(prepare_cache(&dest, || false).unwrap(), Some(8));
+        assert_eq!(prepare_cache(&dest, || true).unwrap_err().code, "BAD_PATH");
+        assert_eq!(fs::read(&dest).unwrap(), b"retained");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_symlink_to_an_external_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("ChatGPT-x64.msix");
+        let external = dir.path().join("external.msix");
+        fs::write(&external, b"user data").unwrap();
+        std::os::unix::fs::symlink(&external, dest.with_extension("part")).unwrap();
+        assert_eq!(prepare_cache(&dest, || false).unwrap_err().code, "BAD_PATH");
+        assert_eq!(fs::read(&external).unwrap(), b"user data");
     }
 }

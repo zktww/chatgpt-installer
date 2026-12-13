@@ -107,48 +107,46 @@ fn bin_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
 /// 便携版可能被用户挪走或删除，所以不能直接用当前路径。
 fn install_self_copy(app: &AppHandle) -> Result<PathBuf, AppError> {
     let dir = bin_dir(app)?;
-    std::fs::create_dir_all(&dir).map_err(|e| {
-        AppError::new(
-            "IO_ERROR",
-            pick("无法创建程序目录", "Unable to create binary directory"),
-            e.to_string(),
-        )
-    })?;
+    let cur = std::env::current_exe().map_err(crate::maintenance::io)?;
+    refresh_copy(&dir, &cur, env!("CARGO_PKG_VERSION"))
+}
+
+fn refresh_copy(dir: &Path, source: &Path, version: &str) -> Result<PathBuf, AppError> {
+    use crate::maintenance::{io, sha256};
+    use std::fs;
+    use std::io::Write;
+
+    fs::create_dir_all(dir).map_err(io)?;
     let target = dir.join("chatgpt-installer.exe");
     let marker = dir.join("version.txt");
-    let cur = std::env::current_exe().map_err(|e| {
-        AppError::new(
-            "IO_ERROR",
-            pick("无法定位当前程序", "Unable to locate current executable"),
-            e.to_string(),
-        )
-    })?;
-    let same_file = std::fs::canonicalize(&cur).ok() == std::fs::canonicalize(&target).ok();
-    let up_to_date = target.exists()
-        && std::fs::read_to_string(&marker).ok().as_deref() == Some(env!("CARGO_PKG_VERSION"));
-    if !same_file && !up_to_date {
-        // Stage on the same volume so failed copies leave the previous executable intact.
-        let replace = || -> std::io::Result<()> {
-            let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
-            std::io::copy(&mut std::fs::File::open(&cur)?, &mut temp)?;
-            temp.as_file().sync_all()?;
-            temp.persist(&target)?;
-            Ok(())
-        };
-        if let Err(e) = replace() {
-            // 正在运行的副本无法覆盖：旧副本仍可用，下次再刷新
-            if !target.exists() {
-                return Err(AppError::new(
-                    "IO_ERROR",
-                    pick("无法复制程序", "Unable to copy installer binary"),
-                    e.to_string(),
-                ));
+    let source = fs::canonicalize(source).map_err(io)?;
+    if fs::canonicalize(&target).is_ok_and(|current| current == source) {
+        return Ok(target);
+    }
+
+    if target.is_file() {
+        let installed = fs::read_to_string(&marker).unwrap_or_default();
+        // Opening an older portable copy must not downgrade a newer task.
+        // A matching marker alone cannot attest to an intact executable.
+        match crate::download::cmp_versions(&installed, version) {
+            Some(std::cmp::Ordering::Greater) => return Ok(target),
+            Some(std::cmp::Ordering::Equal) if sha256(&source)? == sha256(&target)? => {
+                return Ok(target);
             }
-            push_log(app, &format!("[auto] self copy skipped: {e}"));
-        } else {
-            let _ = std::fs::write(&marker, env!("CARGO_PKG_VERSION"));
+            _ => {}
         }
     }
+
+    // Stage both files before touching the working executable. If Windows has
+    // it locked, leave the previous copy and marker intact and report failure.
+    let mut binary = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
+    std::io::copy(&mut fs::File::open(&source).map_err(io)?, &mut binary).map_err(io)?;
+    binary.as_file().sync_all().map_err(io)?;
+    let mut stamp = tempfile::NamedTempFile::new_in(dir).map_err(io)?;
+    stamp.write_all(version.as_bytes()).map_err(io)?;
+    stamp.as_file().sync_all().map_err(io)?;
+    binary.persist(&target).map_err(|e| io(e.error))?;
+    stamp.persist(&marker).map_err(|e| io(e.error))?;
     Ok(target)
 }
 
@@ -378,6 +376,7 @@ pub fn set(app: &AppHandle, mode: &str, days: u8) -> Result<AutoUpdateInfo, AppE
 }
 
 /// 正常（有界面）启动时：已开启自动更新则刷新程序副本、补建被删掉的任务。
+#[cfg(windows)]
 pub fn refresh_on_startup(app: &AppHandle) {
     if crate::cmds::is_cross_account_elevation(app)
         || crate::settings::load_auto_update(app) == "off"
@@ -397,6 +396,57 @@ pub fn refresh_on_startup(app: &AppHandle) {
 
 /* ---------------- 计划任务触发的后台流程 ---------------- */
 
+mod runner;
+
+impl runner::Scheduler for AppHandle {
+    fn check(&self, fresh: bool) -> Result<crate::cmds::UpdateCheck, AppError> {
+        if fresh {
+            if let Some(url) = crate::constants::msix_url_for_arch(crate::sys::native_arch()) {
+                crate::cdn::invalidate(url);
+            }
+        }
+        run_check_update(self)
+    }
+
+    fn interrupted(&self, mode: &str) -> bool {
+        is_ui_shown() || crate::settings::load_auto_update(self) != mode
+    }
+
+    fn sleep_one_second(&self) {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+
+    fn pending(&self) -> bool {
+        // Leave local files and manually selected native downloads to the user.
+        // Packages for another architecture have independent caches.
+        crate::cmds::local_msix_override(self).is_some()
+            || crate::maintenance::pending(self).is_some_and(|job| {
+                crate::constants::msix_filename_for_arch(&job.arch)
+                    == crate::constants::msix_filename_for_arch(crate::sys::native_arch())
+            })
+    }
+
+    fn running(&self) -> Option<bool> {
+        chatgpt_running()
+    }
+
+    fn preflight(&self) -> Result<(), AppError> {
+        crate::install::check_policy()?;
+        if !has_enough_disk_space(&pkg_dir(self)?) {
+            return Err(AppError::new("DISK_SPACE", "Insufficient disk space", ""));
+        }
+        Ok(())
+    }
+
+    fn download(&self) -> Result<(), AppError> {
+        Transfer::prepare(self)?.finish().map(|_| ())
+    }
+
+    fn install(&self, expected: &str) -> Result<crate::deployment::InstallResult, AppError> {
+        crate::deployment::install_scheduled(self, expected)
+    }
+}
+
 /// 计划任务触发：在后台线程中调用，窗口保持隐藏。
 pub fn run(app: &AppHandle) {
     let mode = crate::settings::load_auto_update(app);
@@ -409,118 +459,18 @@ pub fn run(app: &AppHandle) {
         return finish_silently(app, "disabled");
     }
 
-    let record = |status: &str, version: Option<&str>, code: Option<&str>| {
-        crate::maintenance::record(app, "scheduled", status, version, code)
-    };
-    let mut probe = run_check_update(app);
-    // Give transient DNS/proxy failures one fresh probe. Never repeat system changes.
-    if probe
-        .as_ref()
-        .is_ok_and(|c| c.installed && !c.remote_confirmed)
-    {
-        for _ in 0..5 {
-            if is_ui_shown() || crate::settings::load_auto_update(app) != mode {
-                record("deferred", None, Some("INTERRUPTED"));
-                return finish_silently(app, "check cancelled");
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        }
-        if let Some(url) = crate::constants::msix_url_for_arch(crate::sys::native_arch()) {
-            crate::cdn::invalidate(url);
-        }
-        probe = run_check_update(app);
+    let (outcome, version) = runner::execute(app, &mode);
+    let (status, code) = outcome.history();
+    crate::maintenance::record(app, "scheduled", status, version.as_deref(), code);
+    if outcome == runner::Outcome::Installed {
+        notify_updated_toast(app, version.as_deref());
     }
-    let check = match probe {
-        Ok(c) => c,
-        Err(e) => {
-            record("failed", None, Some(&e.code));
-            return finish_silently(app, &format!("check failed: {e}"));
-        }
-    };
-    let version = check.latest_version.as_deref();
-    if !check.installed {
-        record("absent", None, None);
-        return finish_silently(app, "ChatGPT not installed, nothing to do");
-    }
-    if !check.remote_confirmed {
-        record("unknown", None, Some("UNCONFIRMED"));
-        return finish_silently(app, "remote version unconfirmed");
-    }
-    if !check.has_update {
-        record("current", version, None);
-        return finish_silently(app, &format!("up to date: {}", check.note));
-    }
-    push_log(app, &format!("[auto] {}", check.note));
-
-    if mode == "notify" {
-        record("available", version, None);
-        return finish_with_window(app);
-    }
-
-    // auto：后台下载并安装
-    // 判断不了时按"正在运行"处理，宁可提醒也不强关
-    if chatgpt_running().unwrap_or(true) {
-        record("deferred", version, Some("CHATGPT_RUNNING"));
-        push_log(
-            app,
-            "[auto] ChatGPT is running, ask user instead of force closing",
-        );
-        return finish_with_window(app);
-    }
-    if let Ok(dir) = pkg_dir(app) {
-        if !has_enough_disk_space(&dir) {
-            record("deferred", version, Some("DISK_SPACE"));
-            push_log(app, "[auto] not enough disk space");
-            return finish_with_window(app);
-        }
-    }
-
-    // Each architecture owns separate package and checkpoint files. A download
-    // for another PC does not conflict with this user's scheduled native update.
-    if crate::maintenance::pending(app).is_some_and(|job| {
-        crate::constants::msix_filename_for_arch(&job.arch)
-            == crate::constants::msix_filename_for_arch(crate::sys::native_arch())
-    }) {
-        record("deferred", version, Some("PENDING_TASK"));
-        return finish_silently(app, "manual task pending");
-    }
-    if let Err(e) = crate::install::check_policy() {
-        record("failed", version, Some(&e.code));
-        return finish_with_window(app);
-    }
-    // Only retry an interrupted transfer. Never retry deployment or policy failures unattended.
-    let mut result = Transfer::prepare(app).and_then(Transfer::finish);
-    if result.as_ref().is_err_and(|e| e.code == "NETWORK_ERROR") {
-        for _ in 0..30 {
-            if is_ui_shown() || crate::settings::load_auto_update(app) != "auto" {
-                record("deferred", version, Some("INTERRUPTED"));
-                return finish_silently(app, "retry cancelled");
-            }
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        }
-        result = Transfer::prepare(app).and_then(Transfer::finish);
-    }
-    if let Err(e) = result {
-        record("failed", version, Some(&e.code));
-        // 分片保留，下次（或用户手动）可续传
-        return finish_silently(app, &format!("download failed: {e} {}", e.hint));
-    }
-
-    if chatgpt_running().unwrap_or(true) || crate::settings::load_auto_update(app) != "auto" {
-        record("deferred", version, Some("INTERRUPTED"));
-        return finish_with_window(app);
-    }
-    match crate::deployment::install_scoped(app, false, false, crate::deployment::Scope::User) {
-        Ok(actual) => {
-            record("installed", Some(&actual), None);
-            notify_updated_toast(app, Some(&actual));
-            finish_silently(app, "updated successfully")
-        }
-        Err(e) => {
-            record("failed", version, Some(&e.code));
-            push_log(app, &format!("[auto] install failed: {e} {}", e.hint));
-            finish_with_window(app);
-        }
+    let reason = format!("{outcome:?} version={version:?}");
+    if outcome.show_window() {
+        push_log(app, &format!("[auto] {reason}"));
+        finish_with_window(app);
+    } else {
+        finish_silently(app, &reason);
     }
 }
 
@@ -574,6 +524,32 @@ fn notify_updated_toast(app: &AppHandle, latest_ver: Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduled_copy_recovers_same_version_damage_and_never_downgrades() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("bin");
+        let src = temp.path().join("source.exe");
+        std::fs::write(&src, b"first").unwrap();
+        let target = refresh_copy(&dir, &src, "1.2.0").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"first");
+        std::fs::write(&target, b"other").unwrap();
+        refresh_copy(&dir, &src, "1.2.0").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"first");
+        std::fs::write(&src, b"second").unwrap();
+        refresh_copy(&dir, &src, "1.10.0").unwrap();
+        std::fs::write(&src, b"first").unwrap();
+        refresh_copy(&dir, &src, "1.2.0").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"second");
+        assert!(refresh_copy(&dir, &temp.path().join("missing"), "2.0.0").is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"second");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("version.txt")).unwrap(),
+            "1.10.0"
+        );
+        assert_eq!(refresh_copy(&dir, &target, "1.10.0").unwrap(), target);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    }
 
     #[test]
     fn task_xml_escapes_path_and_has_arg() {

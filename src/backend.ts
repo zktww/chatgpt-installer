@@ -24,6 +24,7 @@ export type AppInfo = {
   os?: string;
   registered_version?: string | null;
   skip_check?: boolean;
+  update_rolled_back?: boolean;
   pending?: Pending | null;
   version: string;
   arch: string;

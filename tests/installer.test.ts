@@ -715,3 +715,16 @@ test('feedback summary omits raw errors, local paths and check details, and logs
   assert.equal(await installer.readLog(), 'current');
   assert.equal(await installer.readLog(false), 'history');
 });
+
+test('portable rollback is explained without prompting for the same upgrade again', async () => {
+  const { installer, calls } = createMockHarness({
+    check_self_update: () => ({ enabled: true, current_version: '1.7.3', latest_version: '1.8.0', has_update: true }),
+  }, { update_rolled_back: true });
+  await installer.start();
+  await tick();
+  const state = installer.getSnapshot();
+  assert.equal(state.screen.step, 'welcome');
+  assert.equal(state.notice?.text, t('zh').notices.updateRestored);
+  assert.ok(state.selfUpdateDismissed);
+  assert.ok(!calls.some(c => ['update_installer', 'install_package'].includes(c.name)));
+});

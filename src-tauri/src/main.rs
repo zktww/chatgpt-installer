@@ -185,7 +185,6 @@ fn main() {
                             autoupdate::reveal_initial(&fallback_handle);
                         }
                     });
-                    std::thread::spawn(move || autoupdate::refresh_on_startup(&handle));
                 }
             }
             Ok(())
@@ -213,3 +212,6 @@ fn main() {
 
     app.run(|_app_handle, _event| {});
 }
+
+#[cfg(all(test, windows))]
+mod tests;

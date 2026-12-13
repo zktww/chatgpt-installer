@@ -311,6 +311,7 @@ const zh = {
   },
 
   notices: {
+    updateRestored: '新版安装助手未能启动，已恢复旧版。可以继续使用，稍后再到发布页查看更新。',
     dirSaved: '下载目录已保存',
     autoOffSaved: '已关闭定时检查',
     autoOnSaved: '已保存自动更新设置',
@@ -621,6 +622,7 @@ const en: Messages = {
   },
 
   notices: {
+    updateRestored: 'The new installer failed to start. The previous version was restored. You can keep using it and check Releases later.',
     dirSaved: 'Download folder saved',
     autoOffSaved: 'Scheduled check disabled',
     autoOnSaved: 'Auto-update preference saved',

@@ -409,6 +409,7 @@ pub struct AppInfo {
     pub auto_update_running: bool,
     pub check_self_update: bool,
     pub skip_check: bool,
+    pub update_rolled_back: bool,
     pub keep_msix: bool,
     pub language: String,
     pub effective_lang: &'static str,
@@ -418,7 +419,8 @@ pub struct AppInfo {
 
 #[tauri::command]
 pub fn app_info(app: AppHandle) -> AppInfo {
-    let prefs = crate::settings::preferences(&app);
+    let settings = crate::settings::read_settings(&app);
+    let prefs = crate::settings::preferences_from(&settings);
     let language = prefs.language;
     let effective = resolve_lang(&language);
     set_active_lang(effective);
@@ -432,10 +434,11 @@ pub fn app_info(app: AppHandle) -> AppInfo {
         auto_update_running: crate::autoupdate::is_running(),
         check_self_update: prefs.check_self_update,
         skip_check: std::env::args().any(|v| v == "--no-update-check"),
+        update_rolled_back: std::env::args().any(|v| v == "--update-rolled-back"),
         keep_msix: prefs.keep_msix,
         language,
         effective_lang: effective.as_str(),
-        pending: crate::maintenance::pending(&app),
+        pending: crate::maintenance::pending_in(&app, &settings),
         local_msix: local_msix_override(&app).map(|p| p.to_string_lossy().into_owned()),
     }
 }
@@ -448,6 +451,19 @@ pub fn show_window(app: AppHandle, styled: Option<bool>) {
     }
     if !crate::autoupdate::is_running() {
         crate::autoupdate::reveal_initial(&app);
+        #[cfg(windows)]
+        if styled == Some(true)
+            && app
+                .get_webview_window("main")
+                .is_some_and(|w| w.is_visible().unwrap_or(false))
+        {
+            // Never promote an unconfirmed replacement to the scheduled task.
+            static READY: std::sync::Once = std::sync::Once::new();
+            READY.call_once(move || {
+                crate::self_update::signal_ready();
+                std::thread::spawn(move || crate::autoupdate::refresh_on_startup(&app));
+            });
+        }
     }
 }
 

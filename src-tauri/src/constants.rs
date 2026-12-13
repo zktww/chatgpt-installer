@@ -11,15 +11,19 @@ pub const ARM64_URL: &str = "https://persistent.oaistatic.com/codex-app-prod/Cha
 pub const LICENSE_URL: &str = "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-License.xml";
 
 /// MSIX 包身份（必须与 AppxManifest.xml 内一致）
+#[cfg(any(windows, test))]
 pub const EXPECTED_IDENTITY: &str = "OpenAI.Codex";
 /// 商店签名发布者 CN（Microsoft Marketplace 证书链）
+#[cfg(any(windows, test))]
 pub const EXPECTED_PUBLISHER_CN: &str = "50BDFD77-8903-4850-9FFE-6E8522F64D5B";
 /// 签名证书颁发者必须属于微软（Microsoft Marketplace CA G xxx, O=Microsoft Corporation）
+#[cfg(any(windows, test))]
 pub const EXPECTED_ISSUER_O: &str = "O=Microsoft Corporation";
 /// 包系列名
 #[allow(dead_code)]
 pub const PACKAGE_FAMILY: &str = "OpenAI.Codex_2p2nqsd0c76g0";
 /// 应用用户模型 ID，用于启动已安装的应用
+#[cfg(windows)]
 pub const APP_AUMID: &str = "OpenAI.Codex_2p2nqsd0c76g0!App";
 
 /// 本项目官方网站（国内与全球边缘加速）及版本查询接口
@@ -34,6 +38,7 @@ pub const REPO_RELEASES_LATEST_URL: &str =
 pub const REPO_ISSUES_URL: &str = "https://github.com/zktww/chatgpt-installer/issues";
 
 /// 最低系统版本（Windows 10 2004）
+#[cfg(windows)]
 pub const MIN_BUILD_NUMBER: u32 = 19041;
 /// 下载目录与系统盘在同一分区时的总空间要求（安装包约 0.7~1.1GB + 系统盘展开约 1.65GB + 安全余量）。
 pub const REQUIRED_DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;

@@ -200,46 +200,105 @@ pub fn ensure_appx_services_ready() -> Vec<&'static str> {
     Vec::new()
 }
 
-/// 为当前用户注册应用包（一般不需要管理员权限）。
-/// 返回的错误已经过 from_deploy_output 映射，可直接展示。
-#[cfg(windows)]
-pub fn install_for_user(msix: &Path, force_shutdown: bool, version: &str) -> Result<(), AppError> {
-    let shutdown_option = if force_shutdown {
+/// The scheduled path rechecks registration inside the same PowerShell process
+/// that would perform the update. Never turn an uninstall during download into a reinstall.
+#[cfg(any(windows, test))]
+fn registration_script(
+    msix: &Path,
+    force_shutdown: bool,
+    version: &str,
+    update_only: bool,
+) -> String {
+    let shutdown_option = if force_shutdown && !update_only {
         " -ForceTargetApplicationShutdown"
     } else {
         ""
     };
-    // 路径用通配符安全引用：Add-AppxPackage -Path 会解释 [ ] 为通配符
-    let script = format!(
-        r#"$ErrorActionPreference = 'Stop'
-        Add-AppxPackage -Path {}{shutdown_option}
-        Get-AppxPackage -Name '{EXPECTED_IDENTITY}' | Where-Object {{ $_.PackageFamilyName -eq '{PACKAGE_FAMILY}' }} | ForEach-Object {{ Write-Output $_.Version }}"#,
-        ps::quote_literal(&msix.to_string_lossy())
+    let query = format!(
+        "Get-AppxPackage -Name '{EXPECTED_IDENTITY}' | Where-Object {{ $_.PackageFamilyName -eq '{PACKAGE_FAMILY}' }} | Sort-Object {{ [version]$_.Version }} -Descending | Select-Object -First 1"
     );
-    let out = ps::run(&script)?;
+    let guard = if update_only {
+        format!(
+            r#"$current = {query}
+            if (!$current -or !$current.Version) {{ Write-Output 'REGISTRATION_CHANGED'; exit 0 }}
+            $target = [version]{}
+            if ([version]$current.Version -eq $target) {{ Write-Output 'CURRENT'; exit 0 }}
+            if ([version]$current.Version -gt $target) {{ Write-Output 'NEWER'; exit 0 }}"#,
+            crate::ps::quote_single(version),
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"$ErrorActionPreference = 'Stop'
+        {guard}
+        Add-AppxPackage -Path {}{shutdown_option}
+        $registered = {query}
+        if ($registered) {{ Write-Output $registered.Version }}"#,
+        crate::ps::quote_literal(&msix.to_string_lossy())
+    )
+}
+
+pub(crate) fn registration_changed() -> AppError {
+    AppError::new(
+        "REGISTRATION_CHANGED",
+        pick(
+            "当前账户已不再注册此应用",
+            "The app is no longer registered for this account",
+        ),
+        pick(
+            "已停止自动更新，安装包已保留。",
+            "Automatic update stopped. The package was kept.",
+        ),
+    )
+}
+
+#[cfg(any(windows, test))]
+fn registration_status(reported: &str, version: &str, update_only: bool) -> Result<bool, AppError> {
+    match reported.trim() {
+        "REGISTRATION_CHANGED" if update_only => return Err(registration_changed()),
+        "CURRENT" if update_only => return Ok(true),
+        "NEWER" if update_only => return Err(AppError::from_deploy_output("0x80073D06")),
+        text if crate::verify::valid_package_version(text)
+            && cmp_versions(text, version) == Some(std::cmp::Ordering::Equal) =>
+        {
+            return Ok(false)
+        }
+        _ => {}
+    }
+    Err(AppError::new(
+        "INSTALL_UNCONFIRMED",
+        pick(
+            "无法确认安装后的应用版本",
+            "Could not confirm the installed app version",
+        ),
+        pick(
+            "已保留安装包，请返回首页检查本机版本。",
+            "The package was kept. Check the installed version on the home screen.",
+        ),
+    ))
+}
+
+/// Returns true when the requested version was already registered.
+#[cfg(windows)]
+pub fn install_for_user(
+    msix: &Path,
+    force_shutdown: bool,
+    version: &str,
+    update_only: bool,
+) -> Result<bool, AppError> {
+    let out = ps::run(&registration_script(
+        msix,
+        force_shutdown,
+        version,
+        update_only,
+    ))?;
     if !out.status.success() {
         let text = String::from_utf8_lossy(&out.stderr).to_string()
             + &String::from_utf8_lossy(&out.stdout);
         return Err(AppError::from_deploy_output(&text));
     }
-    let reported = String::from_utf8_lossy(&out.stdout);
-    if !reported
-        .lines()
-        .any(|v| cmp_versions(v, version) == Some(std::cmp::Ordering::Equal))
-    {
-        return Err(AppError::new(
-            "INSTALL_UNCONFIRMED",
-            pick(
-                "无法确认安装后的应用版本",
-                "Could not confirm the installed app version",
-            ),
-            pick(
-                "已保留安装包，请返回首页检查本机版本。",
-                "The package was kept. Check the installed version on the home screen.",
-            ),
-        ));
-    }
-    Ok(())
+    registration_status(&String::from_utf8_lossy(&out.stdout), version, update_only)
 }
 
 /// 严格整机预置（用于跨账号管理员提权安装：必须成功为整机所有用户预置包，否则返回结构化错误）。
@@ -293,7 +352,8 @@ pub fn install_for_user(
     _msix: &Path,
     _force_shutdown: bool,
     _version: &str,
-) -> Result<(), AppError> {
+    _update_only: bool,
+) -> Result<bool, AppError> {
     Err(AppError::new(
         "UNSUPPORTED_OS",
         pick(
@@ -464,8 +524,7 @@ pub(crate) fn parse_chatgpt_package_full_name(full_name: &str) -> Option<String>
         return None;
     }
     let ver = parts[1].trim();
-    cmp_versions(ver, "0.0.0")?;
-    Some(ver.to_string())
+    crate::verify::valid_package_version(ver).then(|| ver.to_string())
 }
 
 #[cfg(any(windows, test))]
@@ -534,8 +593,7 @@ pub fn registered_version_hint() -> Option<String> {
     }
 }
 
-#[cfg(any(windows, test))]
-fn unknown_registration() -> AppError {
+pub(crate) fn unknown_registration() -> AppError {
     AppError::new(
         "REGISTRATION_UNKNOWN",
         pick(
@@ -563,27 +621,114 @@ fn registration_result(success: bool, stdout: &[u8]) -> Result<Option<String>, A
         .ok_or_else(unknown_registration)
 }
 
-#[cfg(windows)]
 pub fn installed_app_version() -> Result<Option<String>, AppError> {
+    installed_version_for_deployment(None)
+}
+
+/// A registry hint alone must not report a successful same-version deployment.
+/// Confirm that case through the AppX API before skipping any work.
+#[cfg(windows)]
+pub(crate) fn installed_version_for_deployment(
+    skip_if_current: Option<&str>,
+) -> Result<Option<String>, AppError> {
     if let Some(found) = installed_version_from_registry() {
-        return Ok(found);
+        if !found
+            .as_deref()
+            .zip(skip_if_current)
+            .is_some_and(|(actual, expected)| {
+                cmp_versions(actual, expected) == Some(std::cmp::Ordering::Equal)
+            })
+        {
+            return Ok(found);
+        }
     }
     let out = ps::run(&format!(r#"
         $ErrorActionPreference = 'Stop'
-        $pkg = Get-AppxPackage -Name '{EXPECTED_IDENTITY}' | Where-Object {{ $_.PackageFamilyName -eq '{PACKAGE_FAMILY}' }} | Sort-Object Version -Descending | Select-Object -First 1
+        $pkg = Get-AppxPackage -Name '{EXPECTED_IDENTITY}' | Where-Object {{ $_.PackageFamilyName -eq '{PACKAGE_FAMILY}' }} | Sort-Object {{ [version]$_.Version }} -Descending | Select-Object -First 1
         if ($pkg) {{ Write-Output $pkg.PackageFullName }} else {{ Write-Output 'ABSENT' }}
     "#)).map_err(|_| unknown_registration())?;
     registration_result(out.status.success(), &out.stdout)
 }
 
 #[cfg(not(windows))]
-pub fn installed_app_version() -> Result<Option<String>, AppError> {
+pub(crate) fn installed_version_for_deployment(
+    _skip_if_current: Option<&str>,
+) -> Result<Option<String>, AppError> {
     Ok(None)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduled_updates_recheck_registration_before_applying_and_never_force_quit() {
+        let file = Path::new(r"D:\My Files\ChatGPT.msix");
+        let scheduled = registration_script(file, true, "2.0.0.0", true);
+        let (before, after) = scheduled.split_once("Add-AppxPackage").unwrap();
+        for expected in ["REGISTRATION_CHANGED", "CURRENT", "NEWER", PACKAGE_FAMILY] {
+            assert!(before.contains(expected));
+        }
+        assert!(after.contains(PACKAGE_FAMILY));
+        assert!(!scheduled.contains("ForceTargetApplicationShutdown"));
+        let manual = registration_script(file, true, "2.0.0.0", false);
+        assert!(manual.contains(" -ForceTargetApplicationShutdown"));
+        assert!(!manual.contains("REGISTRATION_CHANGED"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn scheduled_powershell_guard_only_dispatches_for_an_older_registration() {
+        // Substitute both AppX commands before running the script. No package
+        // is read from or written to the machine under test.
+        let script = registration_script(Path::new("fixture.msix"), false, "2.0.0.0", true)
+            .replace("Get-AppxPackage", "Get-FixturePackage")
+            .replace("Add-AppxPackage", "Add-FixturePackage");
+        assert!(!script.contains("AppxPackage"));
+        for (before, after) in [
+            ("", "REGISTRATION_CHANGED"),
+            ("2.0.0.0", "CURRENT"),
+            ("3.0.0.0", "NEWER"),
+            ("1.0.0.0", "2.0.0.0"),
+        ] {
+            let fixture = format!(
+                r#"$script:Release = '{before}'
+                function Get-FixturePackage([string]$Name) {{
+                    if ($script:Release) {{
+                        [pscustomobject]@{{PackageFamilyName='{PACKAGE_FAMILY}'; Version=$script:Release}}
+                    }}
+                }}
+                function Add-FixturePackage([string]$Path) {{
+                    if ($script:Release -ne '1.0.0.0') {{ throw 'Unexpected deployment' }}
+                    $script:Release = '2.0.0.0'
+                }}
+                {script}"#
+            );
+            let output = ps::run(&fixture).unwrap();
+            assert!(output.status.success(), "{}", ps::snippet(&output, 200));
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), after);
+        }
+    }
+
+    #[test]
+    fn registration_result_requires_an_exact_post_check_or_an_explicit_scheduler_outcome() {
+        let status = |s| registration_status(s, "2.0.0.0", true);
+        assert!(!status("2.0.0.0\r\n").unwrap());
+        assert!(status("CURRENT").unwrap());
+        assert_eq!(status("NEWER").unwrap_err().code, "0x80073D06");
+        assert_eq!(
+            status("REGISTRATION_CHANGED").unwrap_err().code,
+            "REGISTRATION_CHANGED"
+        );
+        for output in ["", "2", "1.0.0.0", "CURRENT", "2.0.0.0\n3.0.0.0"] {
+            assert_eq!(
+                registration_status(output, "2.0.0.0", false)
+                    .unwrap_err()
+                    .code,
+                "INSTALL_UNCONFIRMED"
+            );
+        }
+    }
 
     #[test]
     fn failed_or_empty_registration_probe_never_means_absent() {

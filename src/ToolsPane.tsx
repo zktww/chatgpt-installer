@@ -136,7 +136,7 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose, init
       </>}
       {page === 'upgrade' && <>
         <strong>{state.selfUpdate?.current_version} → {state.selfUpdate?.latest_version}</strong>
-        <p>{tr('仅限普通权限运行的已签名便携版。校验文件哈希、发布证书和版本后将重启助手，在原目录保留旧版备份。若无法验证，请使用发布页。', 'Signed portable builds only. The installer checks the hash, signer and version, restarts and keeps a backup in the original folder. Use Releases if verification is unavailable.')}</p>
+        <p>{tr('仅支持以普通权限运行的已签名便携版。校验文件、证书和版本后重启。新版在界面就绪前退出时，助手会核对备份并尝试恢复旧版。若窗口无响应，请保留原目录下的备份并查看发布页。', 'For signed portable builds running without elevation. After verification and restart, an early exit triggers recovery from the verified backup. If the window stops responding, keep the backup in the original folder and check Releases.')}</p>
         <div className="tool-actions">
           <Button disabled={busy} onClick={() => void installer.openRepoUrl('releases')}>{tr('发布页', 'Releases')}</Button>
           <Button appearance="primary" disabled={busy || !canStart || !state.selfUpdate?.latest_version || state.app?.admin}

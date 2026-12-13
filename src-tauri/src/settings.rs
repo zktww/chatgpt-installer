@@ -3,9 +3,9 @@
 //! 设置文件（settings.json）固定放在默认应用数据目录，
 //! 不跟随自定义目录走，避免“搬家后找不到设置”。
 
-use std::io::Write;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 
@@ -43,38 +43,60 @@ fn settings_file(app: &AppHandle) -> Result<PathBuf, AppError> {
     Ok(default_data_dir(app)?.join("settings.json"))
 }
 
+fn read_file(file: &Path, preserve_invalid: bool) -> io::Result<serde_json::Value> {
+    let bytes = match fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(serde_json::json!({})),
+        Err(e) => return Err(e),
+    };
+    if let Ok(v @ serde_json::Value::Object(_)) = serde_json::from_slice(&bytes) {
+        return Ok(v);
+    }
+    // A normal read never changes the file. Before replacing malformed JSON,
+    // preserve its exact bytes for manual recovery, including invalid UTF-8.
+    if preserve_invalid {
+        let mut backup = tempfile::Builder::new()
+            .prefix("settings-invalid-")
+            .suffix(".bak")
+            .tempfile_in(file.parent().unwrap())?;
+        backup.write_all(&bytes)?;
+        backup.as_file().sync_all()?;
+        backup.keep()?;
+    }
+    Ok(serde_json::json!({}))
+}
+
 /// 读取整个 settings.json；不存在或解析失败返回空对象。
 pub(crate) fn read_settings(app: &AppHandle) -> serde_json::Value {
-    let Ok(file) = settings_file(app) else {
-        return serde_json::json!({});
-    };
-    let Ok(raw) = std::fs::read_to_string(file) else {
-        return serde_json::json!({});
-    };
-    serde_json::from_str::<serde_json::Value>(&raw)
+    settings_file(app)
         .ok()
-        .filter(|v| v.is_object())
+        .and_then(|file| read_file(&file, false).ok())
         .unwrap_or_else(|| serde_json::json!({}))
 }
 
-// Serialize the whole read-modify-write transaction. Readers always see a complete file.
+fn update_file(file: &Path, update: impl FnOnce(&mut serde_json::Value)) -> io::Result<()> {
+    // Lock a stable sibling, not the JSON file replaced by persist(). Each
+    // process opens its own handle, so GUI, CLI and scheduled writes serialize.
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(file.with_extension("lock"))?;
+    lock.lock()?;
+    let mut v = read_file(file, true)?;
+    update(&mut v);
+    let mut temp = tempfile::NamedTempFile::new_in(file.parent().unwrap())?;
+    serde_json::to_writer_pretty(&mut temp, &v)?;
+    temp.as_file().sync_all()?;
+    temp.persist(file)?;
+    Ok(())
+}
+
 pub(crate) fn update_settings(
     app: &AppHandle,
     update: impl FnOnce(&mut serde_json::Value),
 ) -> Result<(), AppError> {
-    static WRITE: Mutex<()> = Mutex::new(());
-    let _lock = WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    let file = settings_file(app)?;
-    let mut v = read_settings(app);
-    update(&mut v);
-    let save = || -> std::io::Result<()> {
-        let mut temp = tempfile::NamedTempFile::new_in(file.parent().unwrap())?;
-        serde_json::to_writer_pretty(&mut temp, &v)?;
-        temp.as_file().sync_all()?;
-        temp.persist(&file)?;
-        Ok(())
-    };
-    save().map_err(|e| {
+    update_file(&settings_file(app)?, update).map_err(|e| {
         AppError::new(
             "IO_ERROR",
             pick("无法保存设置", "Unable to save settings"),
@@ -85,7 +107,10 @@ pub(crate) fn update_settings(
 
 /// 读取用户自定义的下载目录；未设置或目录已不存在时返回 None（调用方回退默认）。
 pub fn load_custom_dir(app: &AppHandle) -> Option<PathBuf> {
-    let v = read_settings(app);
+    custom_dir_from(&read_settings(app))
+}
+
+fn custom_dir_from(v: &serde_json::Value) -> Option<PathBuf> {
     let dir = v.get("pkg_dir")?.as_str()?.trim();
     if dir.is_empty() {
         return None;
@@ -100,6 +125,14 @@ pub fn load_custom_dir(app: &AppHandle) -> Option<PathBuf> {
 
 /// 校验并保存用户自定义下载目录，返回保存的路径。
 pub fn save_custom_dir(app: &AppHandle, raw: &str) -> Result<PathBuf, AppError> {
+    let path = writable_folder(raw)?;
+    update_settings(app, |v| {
+        v["pkg_dir"] = serde_json::json!(path.to_string_lossy())
+    })?;
+    Ok(path)
+}
+
+fn writable_folder(raw: &str) -> Result<PathBuf, AppError> {
     let dir = raw.trim();
     if dir.is_empty() {
         return Err(AppError::new(
@@ -136,9 +169,6 @@ pub fn save_custom_dir(app: &AppHandle, raw: &str) -> Result<PathBuf, AppError> 
                 format!("{}：{}", path.display(), e),
             )
         })?;
-    update_settings(app, |v| {
-        v["pkg_dir"] = serde_json::json!(path.to_string_lossy())
-    })?;
     Ok(path)
 }
 
@@ -149,7 +179,10 @@ pub struct InstallRecord {
 }
 
 pub fn load_install_record(app: &AppHandle) -> Option<InstallRecord> {
-    let v = read_settings(app);
+    install_record_from(&read_settings(app))
+}
+
+fn install_record_from(v: &serde_json::Value) -> Option<InstallRecord> {
     let etag = v
         .get("installed_etag")
         .and_then(|e| e.as_str())
@@ -176,15 +209,22 @@ fn set_record(v: &mut serde_json::Value, etag: Option<&str>, version: &str) {
 
 /// 定时自动更新模式："off" | "notify" | "auto"；未设置或非法值视为 "off"。
 pub fn load_auto_update(app: &AppHandle) -> String {
-    let v = read_settings(app);
+    mode_from(&read_settings(app)).into()
+}
+
+fn mode_from(v: &serde_json::Value) -> &str {
     match v.get("auto_update").and_then(|m| m.as_str()) {
-        Some(m @ ("notify" | "auto")) => m.to_string(),
-        _ => "off".to_string(),
+        Some(m @ ("notify" | "auto")) => m,
+        _ => "off",
     }
 }
 
 pub fn interval(app: &AppHandle) -> u8 {
-    match read_settings(app)["interval"].as_u64() {
+    interval_from(&read_settings(app))
+}
+
+fn interval_from(v: &serde_json::Value) -> u8 {
+    match v["interval"].as_u64() {
         Some(3) => 3,
         Some(7) => 7,
         _ => 1,
@@ -199,10 +239,7 @@ pub fn save_auto_update(app: &AppHandle, mode: &str, days: u8) -> Result<(), App
 
 /// 启动时是否检查安装助手自身的新版本（默认开启）。
 pub fn load_check_self_update(app: &AppHandle) -> bool {
-    let v = read_settings(app);
-    v.get("check_self_update")
-        .and_then(|b| b.as_bool())
-        .unwrap_or(true)
+    preferences_from(&read_settings(app)).check_self_update
 }
 
 pub fn save_check_self_update(app: &AppHandle, enabled: bool) -> Result<(), AppError> {
@@ -211,10 +248,7 @@ pub fn save_check_self_update(app: &AppHandle, enabled: bool) -> Result<(), AppE
 
 /// 安装完成后是否保留已下载的 `.msix` 安装包（默认关闭，清理以节省空间）。
 pub fn load_keep_msix(app: &AppHandle) -> bool {
-    let v = read_settings(app);
-    v.get("keep_msix")
-        .and_then(|b| b.as_bool())
-        .unwrap_or(false)
+    preferences_from(&read_settings(app)).keep_msix
 }
 
 pub fn save_keep_msix(app: &AppHandle, enabled: bool) -> Result<(), AppError> {
@@ -239,10 +273,9 @@ pub struct Preferences {
     pub check_self_update: bool,
 }
 
-pub fn preferences(app: &AppHandle) -> Preferences {
-    let v = read_settings(app);
+pub(crate) fn preferences_from(v: &serde_json::Value) -> Preferences {
     Preferences {
-        language: language_from(&v),
+        language: language_from(v),
         keep_msix: v["keep_msix"].as_bool().unwrap_or(false),
         check_self_update: v["check_self_update"].as_bool().unwrap_or(true),
     }
@@ -267,11 +300,121 @@ pub fn save_language(app: &AppHandle, pref: &str) -> Result<String, AppError> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn settings_writers_serialize_without_losing_other_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        let missing = read_file(&file, false).unwrap();
+        assert_eq!(missing, json!({}));
+        assert!(!file.exists());
+        update_file(&file, |v| *v = json!({"legacy":1,"history":[]})).unwrap();
+        let start = std::sync::Barrier::new(6);
+        std::thread::scope(|scope| {
+            for i in 0..6 {
+                let (file, start) = (&file, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    update_file(file, |v| {
+                        v["history"].as_array_mut().unwrap().push(json!(i));
+                    })
+                    .unwrap();
+                });
+            }
+        });
+        let saved = read_file(&file, false).unwrap();
+        assert_eq!(saved["history"].as_array().unwrap().len(), 6);
+        assert_eq!(saved["legacy"], 1);
+    }
+
+    #[test]
+    fn malformed_settings_are_preserved_exactly_once_on_first_write() {
+        for bytes in [&b"[1,2]"[..], b"{\"auto_update\":\"auto\"", b"\xff\xfe"] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("settings.json");
+            fs::write(&file, bytes).unwrap();
+            assert_eq!(read_file(&file, false).unwrap(), json!({}));
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+            update_file(&file, |v| v["language"] = json!("zh")).unwrap();
+            update_file(&file, |v| v["interval"] = json!(7)).unwrap();
+            let saved = read_file(&file, false).unwrap();
+            assert_eq!(saved, json!({"language":"zh","interval":7}));
+            assert_eq!(mode_from(&saved), "off");
+            let backups: Vec<_> = fs::read_dir(dir.path())
+                .unwrap()
+                .map(|f| f.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|s| s == "bak"))
+                .collect();
+            assert_eq!(backups.len(), 1);
+            assert_eq!(fs::read(&backups[0]).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn settings_io_error_does_not_trigger_an_empty_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        fs::create_dir(&file).unwrap();
+        assert!(update_file(&file, |_| panic!("must not edit unreadable settings")).is_err());
+        assert!(file.is_dir());
+    }
+
+    #[test]
+    fn download_directory_must_be_absolute_writable_and_still_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("local cache");
+        let v = json!({"pkg_dir":path});
+        assert_eq!(custom_dir_from(&v), None);
+        assert_eq!(
+            writable_folder(&format!(" {} ", path.display())).unwrap(),
+            path
+        );
+        assert_eq!(custom_dir_from(&v), Some(path.clone()));
+        assert_eq!(fs::read_dir(&path).unwrap().count(), 0);
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, "not a directory").unwrap();
+        assert_eq!(custom_dir_from(&v), None);
+        for name in ["  ", "relative", path.to_str().unwrap()] {
+            assert_eq!(writable_folder(name).unwrap_err().code, "BAD_DIR");
+        }
+    }
+
+    #[test]
+    fn unexpected_setting_types_never_opt_in_to_unattended_updates() {
+        let bad = json!({"language":3,"auto_update":true,"interval":0,"keep_msix":1});
+        let prefs = preferences_from(&bad);
+        assert_eq!(prefs.language, "auto");
+        assert!(!prefs.keep_msix);
+        assert!(prefs.check_self_update);
+        assert_eq!(mode_from(&bad), "off");
+        assert_eq!(interval_from(&bad), 1);
+        for (mode, interval) in [("notify", 3), ("auto", 7)] {
+            let v = json!({"language":"en","auto_update":mode,"interval":interval,"check_self_update":false,"keep_msix":true});
+            let prefs = preferences_from(&v);
+            assert_eq!(prefs.language, "en");
+            assert!(prefs.keep_msix);
+            assert!(!prefs.check_self_update);
+            assert_eq!(mode_from(&v), mode);
+            assert_eq!(interval_from(&v), interval);
+        }
+    }
+
     #[test]
     fn offline_install_clears_previous_etag_without_losing_preferences() {
         let mut v = serde_json::json!({"keep_msix": true});
+        assert!(install_record_from(&v).is_none());
         super::set_record(&mut v, Some("old"), "1");
+        assert_eq!(
+            install_record_from(&v).unwrap().etag.as_deref(),
+            Some("old")
+        );
         super::set_record(&mut v, None, "2");
+        assert_eq!(
+            install_record_from(&v).unwrap().version.as_deref(),
+            Some("2")
+        );
         assert!(v["installed_etag"].is_null());
         assert_eq!(v["installed_version"], "2");
         assert_eq!(v["keep_msix"], true);

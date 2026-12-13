@@ -277,6 +277,10 @@ export class Installer {
           has_update: false,
         },
       });
+      if (app.update_rolled_back) {
+        this.notify('info', t(app.effective_lang).notices.updateRestored);
+        this.dismissSelfUpdate();
+      }
       void this.refreshDirectory();
       if (resume === 'install' || resume === 'install-force') void this.install(resume === 'install-force');
       else if (resume === 'uninstall' || resume === 'uninstall-data') void this.uninstall(resume === 'uninstall-data');

@@ -37,12 +37,21 @@ impl Metadata {
     }
 }
 
-// One architecture and one package per process. Never retain arbitrary URLs.
+// A slow probe on one architecture must not stall the other or the cache UI.
 type Cache = Mutex<Option<(String, Instant, Metadata)>>;
-static LAST: Cache = Mutex::new(None);
+static X64: Cache = Mutex::new(None);
+static ARM64: Cache = Mutex::new(None);
+
+fn cache_for(url: &str) -> Option<&'static Cache> {
+    match url {
+        crate::constants::X64_URL => Some(&X64),
+        crate::constants::ARM64_URL => Some(&ARM64),
+        _ => None,
+    }
+}
 
 pub fn cached_version(url: &str) -> Option<String> {
-    let cache = LAST.lock().ok()?;
+    let cache = cache_for(url)?.try_lock().ok()?;
     let (key, time, meta) = cache.as_ref()?;
     if key == url && time.elapsed() < TTL {
         meta.version.clone()
@@ -52,14 +61,18 @@ pub fn cached_version(url: &str) -> Option<String> {
 }
 
 pub fn invalidate(url: &str) {
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(cache) = cache_for(url) else { return };
+    let mut last = cache.lock().unwrap_or_else(|e| e.into_inner());
     if last.as_ref().is_some_and(|(key, _, _)| key == url) {
         *last = None;
     }
 }
 
 pub fn probe(url: &str) -> Result<Metadata, AppError> {
-    cached_probe(url, &LAST)
+    match cache_for(url) {
+        Some(cache) => cached_probe(url, cache),
+        None => cached_probe(url, &Cache::default()),
+    }
 }
 
 fn cached_probe(url: &str, cache: &Cache) -> Result<Metadata, AppError> {
@@ -104,6 +117,18 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn cache_inventory_never_blocks_on_an_inflight_head() {
+        use crate::constants::{ARM64_URL, X64_URL};
+        assert!(cache_for("https://example.test/package").is_none());
+        assert!(!std::ptr::eq(
+            cache_for(ARM64_URL).unwrap(),
+            cache_for(X64_URL).unwrap()
+        ));
+        let _pending = ARM64.lock().unwrap();
+        assert!(cached_version(ARM64_URL).is_none());
+    }
 
     #[test]
     fn overlapping_checks_share_one_successful_head_and_expired_entries_refresh() {

@@ -6,16 +6,67 @@ use tauri::AppHandle;
 
 #[cfg(any(windows, test))]
 fn checksum(list: &str) -> Option<String> {
-    let mut rows = list.lines().filter_map(|line| {
-        let (hash, name) = line.split_once("  ")?;
-        if name != "chatgpt-installer.exe" {
+    if list.len() > 8192 {
+        return None;
+    }
+    let mut portable = None;
+    for row in list.lines() {
+        let (hash, name) = row.split_once("  ")?;
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        Some(hash)
-    });
-    let hash = rows.next()?;
-    (rows.next().is_none() && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
-        .then(|| hash.to_ascii_lowercase())
+        if name.trim().eq_ignore_ascii_case("chatgpt-installer.exe") {
+            if name != "chatgpt-installer.exe" || portable.is_some() {
+                return None;
+            }
+            portable = Some(hash.to_ascii_lowercase());
+        }
+    }
+    portable
+}
+
+#[cfg(any(windows, test))]
+fn newer_release(version: &str, current: &str) -> bool {
+    version.split('.').count() == 3
+        && version.split('.').all(|s| {
+            (s == "0" || !s.starts_with('0'))
+                && s.bytes().all(|b| b.is_ascii_digit())
+                && s.parse::<u16>().is_ok()
+        })
+        && crate::download::cmp_versions(version, current).is_some_and(|o| o.is_gt())
+}
+
+#[cfg(any(windows, test))]
+fn ready_event(token: &str) -> Option<Vec<u16>> {
+    (token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| {
+        format!(r"Local\ChatGPT-Installer-{token}")
+            .encode_utf16()
+            .chain(Some(0))
+            .collect()
+    })
+}
+
+/// The updater watches a private, per-launch event, never a path provided by the caller.
+#[cfg(windows)]
+pub(crate) fn signal_ready() {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE},
+    };
+    let Some(name) = std::env::var("CG_INSTALLER_READY")
+        .ok()
+        .and_then(|s| ready_event(&s))
+    else {
+        return;
+    };
+    // SAFETY: the event name is NUL-terminated. We own the handle until CloseHandle.
+    unsafe {
+        let handle = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
+        if !handle.is_null() {
+            SetEvent(handle);
+            CloseHandle(handle);
+        }
+    }
 }
 
 fn blocked() -> AppError {
@@ -28,12 +79,7 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     use std::{io::Read, os::windows::process::CommandExt, process::Command};
     if crate::sys::is_admin()
         || crate::autoupdate::is_running()
-        || !version
-            .split('.')
-            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        || version.split('.').count() != 3
-        || !crate::download::cmp_versions(version, env!("CARGO_PKG_VERSION"))
-            .is_some_and(|o| o.is_gt())
+        || !newer_release(version, env!("CARGO_PKG_VERSION"))
         || cmds::fetch_latest_self_version().as_deref() != Some(version)
     {
         return Err(blocked());
@@ -45,12 +91,18 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     {
         return Err(blocked());
     }
-    let script = include_str!("../windows/portable-update.ps1");
+    let script = concat!(
+        include_str!("../windows/portable-update.ps1"),
+        "\nInvoke-PortableUpdate"
+    );
+    let original = maintenance::sha256(&exe)?;
     let make_command = || {
         let mut cmd = Command::new(ps::powershell_exe());
         cmd.env_remove("PSModulePath")
             .env_remove("CG_UPDATE_APPLY")
             .env_remove("CG_UPDATE_NEW")
+            .env_remove("CG_INSTALLER_READY")
+            .env("CG_UPDATE_ORIGINAL_HASH", &original)
             .env("CG_UPDATE_OLD", &exe)
             .env("CG_UPDATE_VERSION", version)
             .args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -78,7 +130,7 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     };
     let mut list = String::new();
     fetch("SHA256SUMS.txt")?
-        .take(8192)
+        .take(8193)
         .read_to_string(&mut list)
         .map_err(maintenance::io)?;
     let expected = checksum(&list).ok_or_else(blocked)?;
@@ -88,11 +140,15 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
         .map_err(maintenance::io)?;
     let new = dir.path().join("update.exe");
     let mut file = std::fs::File::create_new(&new).map_err(maintenance::io)?;
-    std::io::copy(
-        &mut fetch("chatgpt-installer.exe")?.take(64 * 1024 * 1024),
+    const MAX_SIZE: u64 = 64 * 1024 * 1024;
+    let size = std::io::copy(
+        &mut fetch("chatgpt-installer.exe")?.take(MAX_SIZE + 1),
         &mut file,
     )
     .map_err(maintenance::io)?;
+    if size == 0 || size > MAX_SIZE {
+        return Err(blocked());
+    }
     file.sync_all().map_err(maintenance::io)?;
     drop(file);
     if maintenance::sha256(&new)? != expected {
@@ -144,5 +200,49 @@ mod tests {
         assert!(super::checksum(&format!("{line}{line}")).is_none());
         assert!(super::checksum(&format!("{}-setup.exe", line.trim())).is_none());
         assert!(super::checksum("bad  chatgpt-installer.exe").is_none());
+        assert!(
+            super::checksum(&format!("{line}{}  CHATGPT-INSTALLER.EXE", "b".repeat(64))).is_none()
+        );
+        assert!(super::checksum(&format!("{line}{}  setup.exe", "b".repeat(8192))).is_none());
+        let setup = format!(
+            "{}  chatgpt-installer_1.8.0_x64-setup.exe\r\n",
+            "B".repeat(64)
+        );
+        assert_eq!(
+            super::checksum(&format!("{setup}{line}")),
+            Some("a".repeat(64))
+        );
+    }
+
+    #[test]
+    fn update_is_only_for_newer_canonical_windows_versions() {
+        for version in [
+            "",
+            "1.3",
+            "1.3.4.5",
+            "2..1",
+            "1.2.03",
+            "1.2.3",
+            "1.2.1",
+            "v2.0.0",
+            "1.3.0-rc1",
+            "2.0.65536",
+        ] {
+            assert!(!super::newer_release(version, "1.2.3"), "{version}");
+        }
+        assert!(super::newer_release("1.10.0", "1.2.3"));
+        assert!(super::newer_release("2.0.0", "1.2.3"));
+    }
+
+    #[test]
+    fn ready_notification_is_session_scoped_and_validated() {
+        for token in ["", "123", &"x".repeat(32), &"0".repeat(33)] {
+            assert!(super::ready_event(token).is_none());
+        }
+        let event = super::ready_event(&"a".repeat(32)).unwrap();
+        assert_eq!(
+            String::from_utf16(&event).unwrap(),
+            "Local\\ChatGPT-Installer-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0"
+        );
     }
 }

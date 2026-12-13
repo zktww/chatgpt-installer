@@ -36,7 +36,7 @@ pub fn architecture(raw: Option<&str>) -> Result<&'static str, AppError> {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Pending {
     pub arch: String,
     pub mode: String,
@@ -58,16 +58,28 @@ pub fn remember(app: &AppHandle, arch: &str, mode: &str, phase: &str) {
     }
 }
 pub fn pending(app: &AppHandle) -> Option<Pending> {
-    let job: Pending =
-        serde_json::from_value(settings::read_settings(app)["pending"].clone()).ok()?;
+    pending_in(app, &settings::read_settings(app))
+}
+
+pub(crate) fn pending_in(app: &AppHandle, v: &Value) -> Option<Pending> {
+    if v["pending"].is_null() {
+        return None;
+    }
+    pending_from(v, &cmds::pkg_dir(app).ok()?)
+}
+
+fn pending_from(v: &Value, dir: &Path) -> Option<Pending> {
+    let mut job: Pending = serde_json::from_value(v["pending"].clone()).ok()?;
     let arch = architecture(Some(&job.arch)).ok()?;
-    if job.directory != cmds::pkg_dir(app).ok()?
+    if job.directory != dir
         || !matches!(job.phase.as_str(), "download" | "verify" | "install")
         || !matches!(job.mode.as_str(), "guided" | "quick" | "download")
+        || (job.mode == "download" && job.phase == "install")
         || (job.mode != "download" && arch != architecture(None).ok()?)
     {
         return None;
     }
+    job.arch = arch.into();
     Some(job)
 }
 pub fn clear_pending(app: &AppHandle) -> Result<(), AppError> {
@@ -85,11 +97,27 @@ pub fn record(
     let _ = settings::update_settings(app, |v| append_event(v, entry));
 }
 
+// Skip malformed rows individually. A null entry or an object in place of a
+// version must not prevent the desktop UI from showing the remaining history.
+fn history(v: &Value) -> impl Iterator<Item = &Value> {
+    v["history"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| {
+            entry["source"].is_string()
+                && entry["status"].is_string()
+                && entry["time"].is_u64()
+                && ["code", "version"]
+                    .iter()
+                    .all(|key| entry[key].is_null() || entry[key].is_string())
+        })
+        .take(30)
+}
+
 fn append_event(v: &mut Value, entry: Value) {
     let mut list = vec![entry.clone()];
-    if let Some(prev) = v["history"].as_array() {
-        list.extend(prev.iter().take(29).cloned());
-    }
+    list.extend(history(v).take(29).cloned());
     v["history"] = Value::Array(list);
     if entry["source"] == "scheduled" || entry["source"] == "check" {
         v["last_check"] = entry["time"].clone();
@@ -136,31 +164,32 @@ pub fn overview(app: &AppHandle) -> Result<Value, AppError> {
     let v = settings::read_settings(app);
     Ok(
         json!({"entries":[inventory(&dir,"x64"),inventory(&dir,"arm64")],
-        "directory":dir,"limit":limit(app),"history":v["history"].as_array().cloned().unwrap_or_default(),
-        "last_check":v["last_check"],"last_install":v["last_install"],"pending":pending(app),
+        "directory":dir,"limit":limit_from(&v),"history":history(&v).collect::<Vec<_>>(),
+        "last_check":v["last_check"].as_u64(),"last_install":v["last_install"].as_u64(),"pending":pending_from(&v, &dir),
         "suggestion":crate::diagnostics::recommend(&dir)}),
     )
 }
 
 pub fn limit(app: &AppHandle) -> u64 {
-    settings::read_settings(app)["limit_mib"]
-        .as_u64()
-        .unwrap_or_default()
-        .min(1024)
+    limit_from(&settings::read_settings(app))
 }
 
-fn remove_if_file(path: &Path) -> Result<(), AppError> {
+fn limit_from(v: &Value) -> u64 {
+    v["limit_mib"].as_u64().unwrap_or_default().min(1024)
+}
+
+pub(crate) fn cache_file_size(path: &Path) -> Result<Option<u64>, AppError> {
     match fs::symlink_metadata(path) {
-        Ok(m) if m.is_file() => fs::remove_file(path).map_err(io),
+        Ok(m) if m.is_file() => Ok(Some(m.len())),
         Ok(_) => Err(AppError::new(
             "BAD_PATH",
             pick(
-                "只能清理普通缓存文件",
-                "Only regular cache files may be removed",
+                "只能操作普通缓存文件",
+                "Only regular cache files may be used",
             ),
             "",
         )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(io(e)),
     }
 }
@@ -173,12 +202,26 @@ pub(crate) fn clean(dir: &Path, arch: &str, parts: bool) -> Result<(), AppError>
             download::segments_meta_path(&dest),
         ]
     } else {
-        vec![dest.with_extension("etag"), dest]
+        vec![dest.clone(), dest.with_extension("etag")]
     };
+    // Validate the entire group before removing bytes or their metadata.
+    for p in &paths {
+        cache_file_size(p)?;
+    }
     for p in paths {
-        remove_if_file(&p)?;
+        match fs::remove_file(&p) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io(e)),
+        }
     }
     Ok(())
+}
+
+// A stale complete package and a newer partial download can coexist. Clearing
+// one must not dismiss a task for the other, or a task in another directory.
+fn clears_task(job: &Pending, arch: &str, parts: bool, had_partial: bool) -> bool {
+    job.arch == arch && parts == (job.phase == "download" && had_partial)
 }
 
 pub fn sha256(path: &Path) -> Result<String, AppError> {
@@ -203,18 +246,33 @@ pub fn sha256(path: &Path) -> Result<String, AppError> {
 
 // Stage in a unique directory and publish only after verifying the exported copy.
 pub fn export(app: &AppHandle, arch: &str) -> Result<Value, AppError> {
-    let dir = cmds::pkg_dir(app)?;
+    export_bundle(
+        &cmds::pkg_dir(app)?,
+        arch,
+        verify::verify_for_arch,
+        |path| download::download_license(LICENSE_URL, path),
+    )
+}
+
+fn export_bundle(
+    dir: &Path,
+    arch: &str,
+    verify_copy: impl FnOnce(&Path, &str) -> Result<verify::VerifyInfo, AppError>,
+    get_license: impl FnOnce(&Path) -> Result<(), AppError>,
+) -> Result<Value, AppError> {
     let file =
         msix_filename_for_arch(arch).ok_or_else(|| AppError::new("BAD_ARCH", "x64 / arm64", ""))?;
+    let source = dir.join(file);
+    cache_file_size(&source)?.ok_or_else(|| io(std::io::ErrorKind::NotFound.into()))?;
     let tmp = tempfile::Builder::new()
         .prefix(".offline-")
-        .tempdir_in(&dir)
+        .tempdir_in(dir)
         .map_err(io)?;
     let msix = tmp.path().join(file);
-    fs::copy(dir.join(file), &msix).map_err(io)?;
-    let verified = verify::verify_for_arch(&msix, arch)?;
+    fs::copy(source, &msix).map_err(io)?;
+    let verified = verify_copy(&msix, arch)?;
     let license = tmp.path().join(crate::install::LICENSE_FILE);
-    download::download_license(LICENSE_URL, &license)?;
+    get_license(&license)?;
     let sums = format!(
         "{}  {file}\n{}  {}\n",
         sha256(&msix)?,
@@ -224,10 +282,12 @@ pub fn export(app: &AppHandle, arch: &str) -> Result<Value, AppError> {
     fs::write(tmp.path().join("SHA256SUMS.txt"), sums).map_err(io)?;
     fs::write(tmp.path().join("README.txt"),format!(
         "ChatGPT {} ({arch})\r\n在目标电脑上用安装助手打开 {file}。请将授权文件保留在同一目录。\r\nOpen {file} with the installer on the target PC. Keep the license beside the package. Windows checks license applicability during provisioning.\r\n",verified.version)).map_err(io)?;
+    // Retain the random suffix to avoid collisions during rapid repeat exports.
+    let suffix = tmp.path().file_name().unwrap().to_string_lossy();
     let out = dir.join(format!(
         "ChatGPT-offline-{arch}-{}-{}",
         now(),
-        std::process::id()
+        suffix.trim_start_matches(".offline-")
     ));
     if out.exists() {
         return Err(io(std::io::ErrorKind::AlreadyExists.into()));
@@ -295,9 +355,17 @@ pub async fn tools_action(
                 {
                     return Err(AppError::busy());
                 }
-                clean(&dir, arch, action == "clean-part")?;
-                if pending(&app).is_some_and(|p| p.arch == arch) {
-                    clear_pending(&app)?;
+                let parts = action == "clean-part";
+                let had_partial = regular(&file.with_extension("part"));
+                let task = pending_from(&settings::read_settings(&app), &dir)
+                    .filter(|job| clears_task(job, arch, parts, had_partial));
+                clean(&dir, arch, parts)?;
+                if let Some(job) = task {
+                    settings::update_settings(&app, |v| {
+                        if pending_from(v, &dir).is_some_and(|current| current == job) {
+                            v["pending"] = Value::Null;
+                        }
+                    })?;
                 }
             }
             _ => {
@@ -319,6 +387,147 @@ pub async fn tools_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_discards_only_malformed_entries() {
+        let good = json!({"time":1, "source":"check","status":"current"});
+        let mut v = json!({"history":[null, 123, good, {"time":1,"source":"check","status":"bad","version":[]}]});
+        assert_eq!(history(&v).collect::<Vec<_>>(), vec![&good]);
+        append_event(&mut v, json!({"time":2,"source":"gui","status":"failed"}));
+        assert_eq!(v["history"].as_array().unwrap().len(), 2);
+        assert_eq!(v["history"][1], good);
+    }
+
+    #[test]
+    fn offline_exports_verify_staged_copy_and_publish_only_complete_bundles() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("ChatGPT-arm64.msix");
+        fs::write(&original, b"fixture").unwrap();
+        let verify = |path: &Path, arch: &str| {
+            assert_ne!(path, original);
+            assert_eq!(arch, "arm64");
+            assert_eq!(fs::read(path).unwrap(), b"fixture");
+            Ok(verify::VerifyInfo {
+                signature: "Valid".into(),
+                publisher: "fixture".into(),
+                issuer: "fixture".into(),
+                identity: "test".into(),
+                version: "2".into(),
+                size: 7,
+            })
+        };
+        let reject = export_bundle(
+            dir.path(),
+            "arm64",
+            |_, _| Err(AppError::new("BAD_PACKAGE", "", "")),
+            |_| panic!("license must not be downloaded"),
+        );
+        assert_eq!(reject.unwrap_err().code, "BAD_PACKAGE");
+        let failure = export_bundle(dir.path(), "arm64", verify, |_| {
+            Err(AppError::network("test"))
+        });
+        assert_eq!(failure.unwrap_err().code, "NETWORK_ERROR");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        for _ in 0..2 {
+            let exported = export_bundle(dir.path(), "arm64", verify, |path| {
+                fs::write(path, b"<License>fixture</License>").map_err(io)
+            })
+            .unwrap();
+            let out = Path::new(exported["path"].as_str().unwrap());
+            let manifest = fs::read_to_string(out.join("SHA256SUMS.txt")).unwrap();
+            assert_eq!(manifest.lines().count(), 2);
+            for name in ["ChatGPT-arm64.msix", "ChatGPT-License.xml"] {
+                assert!(
+                    manifest.contains(&format!("{}  {name}\n", sha256(&out.join(name)).unwrap()))
+                );
+            }
+            assert!(out.join("README.txt").is_file());
+        }
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+        assert_eq!(fs::read(original).unwrap(), b"fixture");
+    }
+
+    #[test]
+    fn recovery_validates_mode_arch_and_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = if architecture(None).unwrap() == "x64" {
+            "arm64"
+        } else {
+            "x64"
+        };
+        let alias = if other == "arm64" {
+            "aarch64"
+        } else {
+            "x86_64"
+        };
+        let mut v = json!({"pending":{"time":42,"directory":dir.path(),"mode":"download","arch":alias,"phase":"verify"}});
+        let read = |entry: &Value| pending_from(entry, dir.path());
+        assert_eq!(read(&v).unwrap().arch, other);
+        assert!(pending_from(&v, &dir.path().join("changed")).is_none());
+        v["pending"]["phase"] = json!("install");
+        assert!(read(&v).is_none());
+        v["pending"]["mode"] = json!("guided");
+        assert!(read(&v).is_none());
+        v["pending"]["arch"] = json!(architecture(None).unwrap());
+        assert!(read(&v).is_some());
+        for (key, invalid) in [("arch", "x86"), ("mode", "unknown"), ("phase", "delete")] {
+            let mut bad = v.clone();
+            bad["pending"][key] = json!(invalid);
+            assert!(read(&bad).is_none());
+        }
+        assert!(read(&json!({"pending":null})).is_none());
+    }
+
+    #[test]
+    fn cleanup_keeps_recovery_for_the_other_artifact() {
+        let mut job = Pending {
+            arch: "x64".into(),
+            mode: "guided".into(),
+            phase: "download".into(),
+            directory: PathBuf::new(),
+            time: 0,
+        };
+        assert!(clears_task(&job, "x64", true, true));
+        assert!(!clears_task(&job, "arm64", true, true));
+        assert!(!clears_task(&job, "x64", false, true));
+        assert!(clears_task(&job, "x64", false, false));
+        for phase in ["verify", "install"] {
+            job.phase = phase.into();
+            assert!(!clears_task(&job, "x64", true, true));
+            assert!(clears_task(&job, "x64", false, true));
+        }
+    }
+
+    #[test]
+    fn inventory_distinguishes_reservation_from_reusable_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ChatGPT-arm64.msix");
+        fs::write(&file, b"bad").unwrap();
+        fs::write(file.with_extension("part"), [0; 128]).unwrap();
+        fs::write(download::segments_meta_path(&file), b"invalid").unwrap();
+        let data = inventory(dir.path(), "arm64");
+        assert_eq!(data["partial"], 128);
+        assert_eq!(data["bytes"], 3);
+        assert_eq!(data["saved"], 0);
+        assert!(data["version"].is_null());
+        assert!(data["stale"].is_null());
+        assert_eq!(limit_from(&json!({"limit_mib":2000})), 1024);
+        assert_eq!(limit_from(&json!({"limit_mib":-1})), 0);
+    }
+
+    #[test]
+    fn cleanup_rejects_non_file_metadata_before_removing_a_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ChatGPT-x64.msix");
+        fs::write(&file, b"keep").unwrap();
+        fs::create_dir(file.with_extension("etag")).unwrap();
+        assert_eq!(
+            clean(dir.path(), "x64", false).unwrap_err().code,
+            "BAD_PATH"
+        );
+        assert_eq!(fs::read(&file).unwrap(), b"keep");
+        clean(dir.path(), "arm64", true).unwrap();
+    }
     #[test]
     fn history_keeps_newest_30_and_preserves_last_success() {
         let mut v = json!({"unrelated":true});

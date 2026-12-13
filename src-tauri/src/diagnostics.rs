@@ -1,4 +1,4 @@
-//! Diagnostics never include proxy endpoints, host names, account names or raw PowerShell output.
+//! Diagnostic reports omit proxy endpoints, machine/account names and raw PowerShell output.
 use crate::errors::AppError;
 use crate::i18n::pick;
 use crate::{cmds, download, env_check, install, sys, verify};
@@ -35,24 +35,23 @@ pub fn recommend(_current: &Path) -> Option<String> {
 }
 
 fn proxy_configured() -> bool {
-    if ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"]
-        .iter()
-        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
-    {
-        return true;
-    }
     #[cfg(windows)]
     {
         use winreg::{enums::HKEY_CURRENT_USER, RegKey};
         if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")
         {
-            return k.get_value::<u32, _>("ProxyEnable").unwrap_or(0) != 0
+            let enabled = k.get_value::<u32, _>("ProxyEnable").unwrap_or(0) != 0
                 || k.get_value::<String, _>("AutoConfigURL")
                     .is_ok_and(|v| !v.trim().is_empty());
+            if enabled {
+                return true;
+            }
         }
     }
-    false
+    ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
 }
 
 pub fn report(app: &AppHandle) -> Result<Value, AppError> {
@@ -65,11 +64,54 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
             .is_ok_and(|mut v| v.next().is_some());
         let _ = tx.send((ok, start.elapsed().as_millis()));
     });
-    let mut items = env_check::check_env(app, false, sys::native_arch());
+    // PowerShell can take seconds to cold-start. Overlap it with the CDN probe.
+    let (mut items, ready, registration) = std::thread::scope(|scope| {
+        let components = scope.spawn(|| {
+            crate::ps::run("$ErrorActionPreference='Stop'; Import-Module Microsoft.PowerShell.Security; Get-Command Get-AuthenticodeSignature,Get-AppxPackage,Add-AppxPackage | Out-Null; Write-Output 'READY'")
+                .is_ok_and(|o| o.status.success() && o.stdout.trim_ascii() == b"READY")
+        });
+        let registration = scope.spawn(install::installed_app_version);
+        let items = env_check::check_env(app, false, sys::native_arch());
+        (
+            items,
+            components.join().unwrap_or(false),
+            registration.join().ok().and_then(Result::ok),
+        )
+    });
     let roots = cmds::collect_redaction_roots(app);
     for item in &mut items {
         item.detail = cmds::redact_log_pii(&item.detail, &roots);
     }
+    let remaining = std::time::Duration::from_secs(4).saturating_sub(start.elapsed());
+    let dns_ms = rx
+        .recv_timeout(remaining)
+        .ok()
+        .filter(|(ok, _)| *ok)
+        .map(|(_, ms)| ms);
+    let (_, dest) = download::resolve_target(app)?;
+    let verified = dest.is_file().then(|| verify::verify_package(&dest));
+    let suggestion = recommend(&cmds::pkg_dir(app)?);
+    Ok(assemble(
+        items,
+        dns_ms,
+        proxy_configured(),
+        ready,
+        registration,
+        verified,
+        suggestion,
+    ))
+}
+
+// None means the registration lookup failed. Some(None) is a confirmed absence.
+fn assemble(
+    mut items: Vec<env_check::EnvItem>,
+    dns_ms: Option<u128>,
+    proxy: bool,
+    ready: bool,
+    registration: Option<Option<String>>,
+    verified: Option<Result<verify::VerifyInfo, AppError>>,
+    suggestion: Option<String>,
+) -> Value {
     let network = items
         .iter()
         .find(|v| v.id == "net")
@@ -82,9 +124,8 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
             detail,
         })
     };
-    let remaining = std::time::Duration::from_secs(4).saturating_sub(start.elapsed());
-    match rx.recv_timeout(remaining) {
-        Ok((true, ms)) => add(
+    match dns_ms {
+        Some(ms) => add(
             "dns",
             "DNS",
             "ok",
@@ -101,7 +142,6 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
             .into(),
         ),
     }
-    let proxy = proxy_configured();
     add(
         "proxy",
         pick("系统与环境代理", "System and environment proxy"),
@@ -124,9 +164,6 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
         }
         .into(),
     );
-    let ps=crate::ps::run("$ErrorActionPreference='Stop'; Import-Module Microsoft.PowerShell.Security; Get-Command Get-AuthenticodeSignature,Get-AppxPackage,Add-AppxPackage | Out-Null; Write-Output 'READY'");
-    let ready = ps
-        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "READY");
     add(
         "components",
         "PowerShell / Authenticode",
@@ -144,14 +181,20 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
         }
         .into(),
     );
-    let registration = install::installed_app_version();
     let (status, detail) = match &registration {
-        Ok(Some(version)) => ("ok", version.clone()),
-        Ok(None) => (
+        Some(Some(version)) => ("ok", version.clone()),
+        Some(None) => (
             "ok",
             pick("未检测到已注册版本", "No registration detected").into(),
         ),
-        Err(err) => ("warn", err.message.clone()),
+        None => (
+            "warn",
+            pick(
+                "无法确认当前用户的注册状态",
+                "Could not confirm current registration",
+            )
+            .into(),
+        ),
     };
     add(
         "installed",
@@ -159,10 +202,9 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
         status,
         detail,
     );
-    let version = registration.ok().flatten();
-    let (_, dest) = download::resolve_target(app)?;
-    if dest.is_file() {
-        match verify::verify_package(&dest) {
+    let version = registration.flatten();
+    if let Some(verification) = verified {
+        match verification {
             Ok(v) => add(
                 "cache",
                 pick("缓存验签", "Cache verification"),
@@ -184,10 +226,92 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
             ),
         }
     }
-    let suggestion = recommend(&cmds::pkg_dir(app)?);
     let ok = !items.iter().any(|i| i.status == "fail");
-    Ok(
-        json!({"checks":items,"ok":ok,"installed_version":version,"architecture":sys::native_arch(),
-        "os":env_check::os_summary_line(),"suggestion":suggestion,"installer":env!("CARGO_PKG_VERSION")}),
-    )
+    json!({"checks":items,"ok":ok,"installed_version":version,"architecture":sys::native_arch(),
+        "os":env_check::os_summary_line(),"suggestion":suggestion,"installer":env!("CARGO_PKG_VERSION")})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn network(status: &'static str) -> Vec<env_check::EnvItem> {
+        vec![env_check::EnvItem {
+            id: "net",
+            title: "CDN",
+            status,
+            detail: String::new(),
+        }]
+    }
+
+    fn status<'a>(report: &'a Value, key: &str) -> &'a str {
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == key)
+            .unwrap()["status"]
+            .as_str()
+            .unwrap()
+    }
+
+    #[test]
+    fn offline_cache_and_proxy_warnings_do_not_hide_a_component_failure() {
+        let invalid = AppError::new("BAD_SIGNATURE", "private error", "private path");
+        let v = assemble(
+            network("warn"),
+            None,
+            true,
+            false,
+            None,
+            Some(Err(invalid)),
+            None,
+        );
+        assert_eq!(v["ok"], false);
+        assert_eq!(status(&v, "components"), "fail");
+        for label in ["dns", "cache", "installed", "proxy"] {
+            assert_eq!(status(&v, label), "warn");
+        }
+        assert!(v.to_string().contains("BAD_SIGNATURE"));
+        assert!(!v.to_string().contains("private"));
+    }
+
+    #[test]
+    fn diagnosis_separates_missing_registration_from_failed_lookup_and_verified_cache() {
+        let clean = assemble(network("ok"), Some(4), false, true, Some(None), None, None);
+        assert_eq!(clean["ok"], true);
+        assert_eq!(status(&clean, "installed"), "ok");
+        assert!(clean["installed_version"].is_null());
+        assert!(clean["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| v["id"] != "cache"));
+        let cached = verify::VerifyInfo {
+            identity: "OpenAI.Codex".into(),
+            version: "2.0".into(),
+            size: 100,
+            signature: "Valid".into(),
+            publisher: "omitted".into(),
+            issuer: "omitted".into(),
+        };
+        let v = assemble(
+            network("ok"),
+            Some(1),
+            true,
+            true,
+            Some(Some("1.0".into())),
+            Some(Ok(cached)),
+            Some("D:".into()),
+        );
+        assert_eq!(v["installed_version"], "1.0");
+        assert_eq!(status(&v, "cache"), "ok");
+        assert_eq!(status(&v, "proxy"), "ok");
+        assert_eq!(v["suggestion"], "D:");
+        assert!(!v.to_string().contains("omitted"));
+        assert_eq!(
+            assemble(network("fail"), None, false, true, None, None, None)["ok"],
+            false
+        );
+    }
 }

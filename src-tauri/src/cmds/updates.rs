@@ -49,6 +49,15 @@ pub(crate) fn evaluate_update_check(
     cdn: Option<crate::download::CdnInfo>,
     lang: Lang,
 ) -> UpdateCheck {
+    let cdn = cdn.map(|mut info| {
+        info.version = info.version.filter(|v| {
+            !v.is_empty()
+                && v.split('.').all(|part| {
+                    part.bytes().all(|b| b.is_ascii_digit()) && part.parse::<u64>().is_ok()
+                })
+        });
+        info
+    });
     let Some(ver) = installed_version else {
         let remote_confirmed = cdn.is_some();
         let latest_version = cdn.and_then(|i| i.version);
@@ -76,8 +85,10 @@ pub(crate) fn evaluate_update_check(
     };
 
     let record_ver = record.as_ref().and_then(|r| r.version.as_deref());
-    let version_drifted = record_ver.is_some_and(|rv| rv != ver);
-    let suffix = match (record_ver.filter(|rv| *rv != ver), lang) {
+    let same_install = record_ver
+        .and_then(|rv| cmp_versions(rv, &ver))
+        .is_some_and(|ord| ord.is_eq());
+    let suffix = match (record_ver.filter(|_| !same_install), lang) {
         (Some(rv), Lang::Zh) => {
             format!("（本工具上次安装的是 v{rv}，可能已通过其他渠道更新）")
         }
@@ -115,7 +126,18 @@ pub(crate) fn evaluate_update_check(
                     Lang::En => format!("Update available: v{cdn_ver} (installed v{ver}){suffix}"),
                 },
             ),
-            _ => (
+            std::cmp::Ordering::Less => (
+                false,
+                match lang {
+                    Lang::Zh => {
+                        format!("本机 v{ver} 高于官方下载源 v{cdn_ver}，保留当前版本{suffix}")
+                    }
+                    Lang::En => {
+                        format!("Keeping installed v{ver}, newer than CDN v{cdn_ver}{suffix}")
+                    }
+                },
+            ),
+            std::cmp::Ordering::Equal => (
                 false,
                 match lang {
                     Lang::Zh => format!("本机 v{ver} 已是最新{suffix}"),
@@ -133,11 +155,11 @@ pub(crate) fn evaluate_update_check(
         };
     }
 
-    let stored_etag = if version_drifted {
-        None
-    } else {
-        record.and_then(|r| r.etag)
-    };
+    // A legacy record without a version cannot identify the installed package.
+    let stored_etag = record
+        .filter(|_| same_install)
+        .and_then(|r| r.etag)
+        .filter(|tag| !tag.trim().is_empty());
     let (has_update, remote_confirmed, note) = match (info.etag, stored_etag) {
         (Some(cur), Some(stored)) if cur == stored => (
             false,
@@ -151,8 +173,10 @@ pub(crate) fn evaluate_update_check(
             true,
             true,
             match lang {
-                Lang::Zh => format!("云端安装包有更新（本机 v{ver}）{suffix}"),
-                Lang::En => format!("New package detected on CDN (installed v{ver}){suffix}"),
+                Lang::Zh => format!("官方下载包有变化，版本号未确认（本机 v{ver}）{suffix}"),
+                Lang::En => {
+                    format!("CDN package changed. Version unknown (installed v{ver}){suffix}")
+                }
             },
         ),
         _ => (
@@ -160,10 +184,10 @@ pub(crate) fn evaluate_update_check(
             false,
             match lang {
                 Lang::Zh => {
-                    format!("本机已安装 v{ver}，无法判断是否有新版，可重新安装以确保最新{suffix}")
+                    format!("本机已安装 v{ver}，暂时无法确认新版，请稍后重新检查{suffix}")
                 }
                 Lang::En => format!(
-                    "Installed v{ver}; reinstall anytime to ensure the latest build{suffix}"
+                    "Installed v{ver}. Cannot confirm the latest version. Check again later{suffix}"
                 ),
             },
         ),
@@ -354,4 +378,81 @@ pub fn set_self_update_check(app: AppHandle, enabled: bool) -> Result<(), AppErr
     crate::settings::save_check_self_update(&app, enabled)?;
     push_log(&app, &format!("[settings] check_self_update -> {enabled}"));
     Ok(())
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+    use crate::download::CdnInfo;
+    use crate::settings::InstallRecord;
+
+    #[test]
+    fn version_metadata_wins_over_etags_even_when_the_cdn_lags() {
+        for lang in [Lang::Zh, Lang::En] {
+            for (remote, newer) in [("2.1", false), ("2.8", false), ("2.11", true)] {
+                let check = evaluate_update_check(
+                    Some("2.8.0".into()),
+                    Some(InstallRecord {
+                        version: Some("2.8".into()),
+                        etag: Some("previous".into()),
+                    }),
+                    Some(CdnInfo {
+                        version: Some(remote.into()),
+                        etag: Some("changed".into()),
+                    }),
+                    lang,
+                );
+                assert_eq!(check.has_update, newer);
+                assert!(check.remote_confirmed);
+                assert_eq!(check.latest_version.as_deref(), Some(remote));
+                if remote == "2.1" {
+                    assert!(check.note.contains("v2.1") && check.note.contains("v2.8.0"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn etag_fallback_requires_a_record_tied_to_the_registered_version() {
+        for (recorded, etag, confirmed) in [
+            (None, "same", false),
+            (Some("2.0"), " ", false),
+            (Some("3"), "same", false),
+            (Some("2.0"), "same", true),
+        ] {
+            let check = evaluate_update_check(
+                Some("2.0.0".into()),
+                Some(InstallRecord {
+                    version: recorded.map(String::from),
+                    etag: Some(etag.into()),
+                }),
+                Some(CdnInfo {
+                    version: Some("invalid".into()),
+                    etag: Some("same".into()),
+                }),
+                Lang::En,
+            );
+            assert_eq!(check.remote_confirmed, confirmed);
+            assert!(!check.has_update);
+            assert!(check.latest_version.is_none());
+        }
+    }
+
+    #[test]
+    fn invalid_cdn_version_is_never_advertised_on_first_install() {
+        for version in ["1.2-beta", "+1.2", "2..0", "", "unexpected"] {
+            let check = evaluate_update_check(
+                None,
+                None,
+                Some(CdnInfo {
+                    version: Some(version.into()),
+                    etag: None,
+                }),
+                Lang::En,
+            );
+            assert!(!check.installed);
+            assert!(check.latest_version.is_none());
+            assert!(!check.note.contains("Latest official"));
+        }
+    }
 }

@@ -219,12 +219,7 @@ fn open_log(path: &str) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
-fn execute(
-    app: &AppHandle,
-    mode: CliMode,
-    args: &[String],
-) -> Result<(i32, Value, String), AppError> {
-    let has = |name: &str| args.iter().any(|a| a == name);
+fn validate_arguments(mode: CliMode, args: &[String]) -> Result<Scope, AppError> {
     for a in args {
         let valid = matches!(
             a.as_str(),
@@ -280,6 +275,43 @@ fn execute(
     if scope != Scope::Default && !matches!(mode, CliMode::SilentInstall { .. }) {
         return Err(bad("--scope requires --silent"));
     }
+    if mode == CliMode::DownloadOnly && argument(args, "--local-msix").is_some() {
+        return Err(bad("--download-only does not accept --local-msix"));
+    }
+    Ok(scope)
+}
+
+fn deployment_result(
+    scope: Scope,
+    result: crate::deployment::InstallResult,
+) -> (i32, Value, String) {
+    let label = match scope {
+        Scope::Machine => "machine",
+        Scope::User => "user",
+        Scope::Default => "default",
+    };
+    let version = result.version;
+    let status = if result.already_current {
+        "current"
+    } else if scope == Scope::Machine {
+        "provisioned"
+    } else {
+        "installed"
+    };
+    (
+        0,
+        json!({"status":status,"version":version,"scope":label}),
+        format!("{status} version={version} scope={label}"),
+    )
+}
+
+fn execute(
+    app: &AppHandle,
+    mode: CliMode,
+    args: &[String],
+) -> Result<(i32, Value, String), AppError> {
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let scope = validate_arguments(mode, args)?;
     #[cfg(windows)]
     let _writer = matches!(mode, CliMode::DownloadOnly | CliMode::SilentInstall { .. })
         .then(|| writer_lock(app))
@@ -344,44 +376,34 @@ fn execute(
             if scope == Scope::Machine && !crate::sys::is_admin() {
                 return Err(AppError::need_elevation());
             }
-            let label = match scope {
-                Scope::Machine => "machine",
-                Scope::User => "user",
-                Scope::Default => "default",
-            };
             let local = local_msix_override(app).is_some();
             if !local && scope != Scope::Machine && !has("--no-update-check") {
                 if let Ok(check) = run_check_update(app) {
                     if check.installed && !check.has_update && check.remote_confirmed {
-                        return Ok((
-                            0,
-                            json!({"status":"current","scope":label,"version":check.installed_version}),
-                            "already up to date".into(),
-                        ));
+                        if let Some(version) = check.installed_version {
+                            return Ok(deployment_result(
+                                scope,
+                                crate::deployment::InstallResult {
+                                    version,
+                                    already_current: true,
+                                },
+                            ));
+                        }
                     }
                 }
             }
             crate::install::check_policy()?;
-            if !force_close && chatgpt_running() == Some(true) {
-                return Err(AppError::chatgpt_running());
-            }
             if !local {
+                if !force_close && chatgpt_running() == Some(true) {
+                    return Err(AppError::chatgpt_running());
+                }
                 if !has_enough_disk_space(&pkg_dir(app)?) {
                     return Err(AppError::new("DISK_SPACE", "Insufficient disk space", ""));
                 }
                 Transfer::prepare(app)?.finish()?;
             }
-            let version = crate::deployment::install_scoped(app, force_close, false, scope)?;
-            let status = if scope == Scope::Machine {
-                "provisioned"
-            } else {
-                "installed"
-            };
-            Ok((
-                0,
-                json!({"status":status,"version":version,"scope":label}),
-                format!("{status} version={version} scope={label}"),
-            ))
+            let result = crate::deployment::install_scoped(app, force_close, false, scope)?;
+            Ok(deployment_result(scope, result))
         }
         _ => Err(bad("See --help")),
     }
@@ -445,6 +467,73 @@ pub fn run_headless(app: &AppHandle, mode: CliMode, args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_conflicting_or_ambiguous_options_before_writing() {
+        let validate = |items: &[&str]| {
+            let args = items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            validate_arguments(parse_mode(&args).unwrap(), &args)
+        };
+        for invalid in [
+            vec!["--silent", "--pkg-dir="],
+            vec!["--check", "--scope=user"],
+            vec!["--diagnose", "--unknown"],
+            vec!["--check", "--silent", "--arch=x64"],
+            vec!["--silent", "--arch=arm64"],
+            vec!["--silent", "--scope=user", "--scope=machine"],
+            vec!["--download-only", "--local-msix=a.msix"],
+            vec!["--export-offline", "--local-msix=a.msix"],
+            vec!["--silent", "--log-file=a.log", "--log-file=b.log"],
+        ] {
+            assert_eq!(
+                validate(&invalid).unwrap_err().code,
+                "BAD_ARGS",
+                "{invalid:?}"
+            );
+        }
+        assert_eq!(
+            validate(&[
+                "--silent",
+                "--scope=user",
+                "--local-msix=example=1.msix",
+                "--no-update-check",
+                "--json"
+            ])
+            .unwrap(),
+            Scope::User
+        );
+        assert_eq!(
+            validate(&["--download-only", "--arch=arm64", r"--pkg-dir=D:\Packages"]).unwrap(),
+            Scope::Default
+        );
+    }
+
+    #[test]
+    fn repeat_deployments_return_current_without_claiming_an_install() {
+        for (scope, label, installed) in [
+            (Scope::User, "user", "installed"),
+            (Scope::Machine, "machine", "provisioned"),
+            (Scope::Default, "default", "installed"),
+        ] {
+            for already_current in [false, true] {
+                let (code, data, text) = deployment_result(
+                    scope,
+                    crate::deployment::InstallResult {
+                        version: "2.0".into(),
+                        already_current,
+                    },
+                );
+                let status = if already_current {
+                    "current"
+                } else {
+                    installed
+                };
+                assert_eq!(code, 0);
+                assert_eq!(data, json!({"version":"2.0","scope":label,"status":status}));
+                assert!(text.starts_with(status));
+            }
+        }
+    }
 
     #[test]
     fn logs_never_overwrite_the_package_or_settings() {

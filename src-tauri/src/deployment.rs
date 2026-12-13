@@ -9,7 +9,7 @@ use crate::install::{
     provision_all_users_strict, stop_package_processes, License, LICENSE_FILE,
 };
 use crate::sys::is_admin;
-use crate::verify::{verify_package as run_verify_package, VerifyInfo};
+use crate::verify::verify_package as run_verify_package;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 
@@ -18,29 +18,32 @@ use tauri::{AppHandle, Emitter};
 /// 2. 在线下载包：始终清理临时 `.part`、`.segments.json` ；
 ///    若用户在设置中开启了「安装后保留安装包」（`keep_msix=true`），则保留完整 `.msix` 与 `.etag`。
 fn cleanup_package_files(app: &AppHandle, msix: &Path, is_external_local: bool) {
-    if is_external_local {
-        push_log(app, "[install] external local package left untouched");
-        return;
+    let keep = is_external_local || crate::settings::load_keep_msix(app);
+    for path in cleanup_targets(msix, is_external_local, keep) {
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                push_log(
+                    app,
+                    &format!("[install] could not remove {}: {e}", path.display()),
+                );
+            }
+        }
     }
+}
 
-    for p in [
+fn cleanup_targets(msix: &Path, external: bool, keep: bool) -> Vec<PathBuf> {
+    if external {
+        return Vec::new();
+    }
+    let mut paths = vec![
         msix.with_extension("part"),
         msix.with_extension("part.etag"),
         download::segments_meta_path(msix),
-    ] {
-        let _ = std::fs::remove_file(&p);
+    ];
+    if !keep {
+        paths.extend([msix.to_path_buf(), msix.with_extension("etag")]);
     }
-
-    if crate::settings::load_keep_msix(app) {
-        push_log(
-            app,
-            &format!("[install] kept downloaded package at {}", msix.display()),
-        );
-    } else {
-        let _ = std::fs::remove_file(msix);
-        let _ = std::fs::remove_file(msix.with_extension("etag"));
-        push_log(app, "[install] package files cleaned");
-    }
+    paths
 }
 
 /// 安装成功后记录包 ETag 与版本，供“检查更新”对比云端。
@@ -95,26 +98,40 @@ fn should_offer_sideload_repair(error: &AppError, gpo: Option<u32>, local: Optio
 }
 
 /// Share the same one-retry limit and consent checks for registration and provisioning.
-fn deploy_with_repair(
+fn deploy_with_repair<T>(
     app: &AppHandle,
     allow_repair: bool,
-    deploy: impl Fn() -> Result<(), AppError>,
-) -> Result<(), AppError> {
-    let Err(error) = deploy() else { return Ok(()) };
-    let (_, _, gpo, local) = crate::env_check::inspect_appx_state();
-    if !should_offer_sideload_repair(&error, gpo, local) {
-        return Err(error);
+    deploy: impl FnMut() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    retry_after_repair(deploy, |error| {
+        if error.code != "0x80073CFF" {
+            return Ok(false);
+        }
+        let (_, _, gpo, local) = crate::env_check::inspect_appx_state();
+        if !should_offer_sideload_repair(error, gpo, local) {
+            return Ok(false);
+        }
+        if !is_admin() {
+            return Err(AppError::need_elevation());
+        }
+        confirm_repair(allow_repair)?;
+        enable_sideloading()?;
+        push_log(
+            app,
+            "[install] enabled local sideloading after 0x80073CFF, retrying once",
+        );
+        Ok(true)
+    })
+}
+
+fn retry_after_repair<T>(
+    mut deploy: impl FnMut() -> Result<T, AppError>,
+    repair: impl FnOnce(&AppError) -> Result<bool, AppError>,
+) -> Result<T, AppError> {
+    match deploy() {
+        Err(error) if repair(&error)? => deploy(),
+        result => result,
     }
-    if !is_admin() {
-        return Err(AppError::need_elevation());
-    }
-    confirm_repair(allow_repair)?;
-    enable_sideloading()?;
-    push_log(
-        app,
-        "[install] enabled local sideloading after 0x80073CFF, retrying once",
-    );
-    deploy()
 }
 
 fn register_package(
@@ -123,7 +140,8 @@ fn register_package(
     version: &str,
     force_shutdown: bool,
     allow_repair: bool,
-) -> Result<(), AppError> {
+    update_only: bool,
+) -> Result<bool, AppError> {
     emit_stage(
         app,
         1,
@@ -133,7 +151,7 @@ fn register_package(
         ),
     );
     let result = deploy_with_repair(app, allow_repair, || {
-        install_for_user(msix, force_shutdown, version)
+        install_for_user(msix, force_shutdown, version, update_only)
     });
 
     // 进程可能在检测后启动，捕获 0x80073D02 交由前端弹出确认弹窗
@@ -175,7 +193,7 @@ fn install_cross_account_provisioned(
     is_external_local: bool,
     force_shutdown: bool,
     allow_repair: bool,
-) -> Result<VerifyInfo, AppError> {
+) -> Result<InstallResult, AppError> {
     let prog_data = std::env::var_os("ProgramData")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
@@ -227,33 +245,13 @@ fn install_cross_account_provisioned(
         ),
     );
 
-    let provisioned = |expected: &str| -> Result<bool, AppError> {
-        let out = crate::ps::run(
-            r#"$ErrorActionPreference='Stop'
-            Get-AppxProvisionedPackage -Online | Where-Object { $_.PackageName -like 'OpenAI.Codex_*_2p2nqsd0c76g0' } | ForEach-Object { Write-Output $_.Version }"#,
-        )?;
-        if !out.status.success() {
-            return Err(AppError::new(
-                "PROVISION_CHECK",
-                pick("无法读取整机预置状态", "Cannot query provisioning"),
-                crate::ps::snippet(&out, 200),
-            ));
-        }
-        let versions = String::from_utf8_lossy(&out.stdout);
-        for v in versions.lines() {
-            match download::cmp_versions(v, expected) {
-                Some(std::cmp::Ordering::Equal) => return Ok(true),
-                Some(std::cmp::Ordering::Greater) => {
-                    return Err(AppError::from_deploy_output("0x80073D06"))
-                }
-                _ => {}
-            }
-        }
-        Ok(false)
-    };
     if provisioned(&staged_info.version)? {
-        return Ok(staged_info);
+        return Ok(InstallResult {
+            version: staged_info.version,
+            already_current: true,
+        });
     }
+    require_idle(force_shutdown, false)?;
     let src_license = resolve_provision_license(app, msix, is_external_local)?;
     let staged_license = stage_dir.path().join(LICENSE_FILE);
     std::fs::copy(src_license.path(), &staged_license).map_err(|e| {
@@ -302,7 +300,55 @@ fn install_cross_account_provisioned(
             &staged_info.version,
         ));
     }
-    Ok(staged_info)
+    Ok(InstallResult {
+        version: staged_info.version,
+        already_current: false,
+    })
+}
+
+fn provisioned(expected: &str) -> Result<bool, AppError> {
+    let out = crate::ps::run(
+        r#"$ErrorActionPreference='Stop'
+        $packages = @(Get-AppxProvisionedPackage -Online | Where-Object { $_.PackageName -like 'OpenAI.Codex_*_2p2nqsd0c76g0' })
+        if (!$packages.Count) { Write-Output 'ABSENT' }
+        else { foreach ($pkg in $packages) { Write-Output ([string]$pkg.Version) } }"#,
+    )?;
+    provisioning_state(
+        out.status.success(),
+        &String::from_utf8_lossy(&out.stdout),
+        expected,
+    )
+}
+
+fn provisioning_state(success: bool, output: &str, expected: &str) -> Result<bool, AppError> {
+    let unknown = || {
+        AppError::new(
+            "PROVISION_CHECK",
+            pick("无法读取整机预置状态", "Cannot query provisioning"),
+            pick(
+                "已保留安装包，请检查 Windows 部署组件。",
+                "The package was kept. Check Windows deployment components.",
+            ),
+        )
+    };
+    if !success || output.trim().is_empty() {
+        return Err(unknown());
+    }
+    if output.trim() == "ABSENT" {
+        return Ok(false);
+    }
+    let mut current = false;
+    for version in output.trim().lines() {
+        if !crate::verify::valid_package_version(version) {
+            return Err(unknown());
+        }
+        match download::cmp_versions(version, expected).ok_or_else(unknown)? {
+            std::cmp::Ordering::Equal => current = true,
+            std::cmp::Ordering::Greater => return Err(AppError::from_deploy_output("0x80073D06")),
+            std::cmp::Ordering::Less => {}
+        }
+    }
+    Ok(current)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,17 +358,18 @@ pub enum Scope {
     Machine,
 }
 
-/// 安装主流程（后台线程执行）：
-/// 1. 未确认关闭且检测到 ChatGPT 运行时，立即返回 `CHATGPT_RUNNING` 由前端应用内弹窗确认；
-/// 2. 强制安全校验（签名/发布者/包身份/架构），任何实际安装入口都必须通过；
-/// 3. 已提权：确认后恢复被禁用的部署服务；跨账号提权走整机安全暂存预置，同账号提权走当前用户注册 + 整机预置；
-/// 4. 未提权：先尝试免提权为当前用户安装，失败且疑似权限或服务禁用问题时才要求提权。
+#[derive(Debug)]
+pub struct InstallResult {
+    pub version: String,
+    pub already_current: bool,
+}
+
 pub(crate) fn install_flow(
     app: &AppHandle,
     force_shutdown: bool,
     allow_repair: bool,
 ) -> Result<String, AppError> {
-    install_scoped(app, force_shutdown, allow_repair, Scope::Default)
+    install_scoped(app, force_shutdown, allow_repair, Scope::Default).map(|result| result.version)
 }
 
 pub fn install_scoped(
@@ -330,11 +377,78 @@ pub fn install_scoped(
     force_shutdown: bool,
     allow_repair: bool,
     scope: Scope,
-) -> Result<String, AppError> {
-    if scope == Scope::Machine && !is_admin() {
+) -> Result<InstallResult, AppError> {
+    install(app, force_shutdown, allow_repair, scope, None)
+}
+
+/// The scheduler can update a registered package only. It cannot install a newly
+/// selected local file, repair system settings, force-close an app or provision.
+pub fn install_scheduled(
+    app: &AppHandle,
+    expected_version: &str,
+) -> Result<InstallResult, AppError> {
+    install(app, false, false, Scope::User, Some(expected_version))
+}
+
+fn require_idle(force_shutdown: bool, scheduled: bool) -> Result<(), AppError> {
+    if !force_shutdown && chatgpt_running().unwrap_or(scheduled) {
+        return Err(AppError::chatgpt_running());
+    }
+    Ok(())
+}
+
+fn registration_current(
+    installed: Option<&str>,
+    package: &str,
+    scope: Scope,
+    expected: Option<&str>,
+) -> Result<bool, AppError> {
+    if expected
+        .is_some_and(|v| download::cmp_versions(v, package) != Some(std::cmp::Ordering::Equal))
+    {
+        return Err(AppError::new(
+            "PACKAGE_VERSION_CHANGED",
+            pick(
+                "签名包版本与检查结果不匹配",
+                "Verified package version differs from the update check",
+            ),
+            pick(
+                "已保留安装包，请重新检查更新。",
+                "The package was kept. Check for updates again.",
+            ),
+        ));
+    }
+    let Some(version) = installed else {
+        if expected.is_some() {
+            return Err(crate::install::registration_changed());
+        }
+        return Ok(false);
+    };
+    match download::cmp_versions(version, package) {
+        Some(std::cmp::Ordering::Greater) => Err(AppError::from_deploy_output("0x80073D06")),
+        // Default scope allows an explicitly requested reinstall and may also provision.
+        Some(std::cmp::Ordering::Equal) => Ok(scope == Scope::User),
+        Some(std::cmp::Ordering::Less) => Ok(false),
+        None => Err(crate::install::unknown_registration()),
+    }
+}
+
+fn install(
+    app: &AppHandle,
+    force_shutdown: bool,
+    allow_repair: bool,
+    scope: Scope,
+    expected: Option<&str>,
+) -> Result<InstallResult, AppError> {
+    let admin = is_admin();
+    if scope == Scope::Machine && !admin {
         return Err(AppError::need_elevation());
     }
-    let (msix, is_external_local) = active_msix_target(app)?;
+    let (msix, is_external_local) = if expected.is_some() {
+        (download::resolve_target(app)?.1, false)
+    } else {
+        active_msix_target(app)?
+    };
     let cross_account = is_cross_account_elevation(app);
     if !msix.exists() {
         if cross_account {
@@ -359,11 +473,12 @@ pub fn install_scoped(
             ),
         ));
     }
-    if !force_shutdown && chatgpt_running() == Some(true) {
-        return Err(AppError::chatgpt_running());
-    }
-
     check_policy()?;
+    // Interactive reinstallations can ask for consent before another long
+    // verification or staging pass. Explicit scopes first check for a no-op.
+    if scope == Scope::Default {
+        require_idle(force_shutdown, false)?;
+    }
     if scope == Scope::Machine || (cross_account && scope == Scope::Default) {
         let staged_info = install_cross_account_provisioned(
             app,
@@ -373,6 +488,10 @@ pub fn install_scoped(
             allow_repair,
         )?;
         emit_stage(app, 3, pick("安装完成", "Installation complete"));
+        if staged_info.already_current {
+            push_log(app, "[install] version already provisioned, no changes");
+            return Ok(staged_info);
+        }
         push_log(app, "[install] success (machine provisioned)");
         if scope != Scope::Machine {
             record_install(app, &msix, is_external_local, &staged_info.version);
@@ -380,7 +499,7 @@ pub fn install_scoped(
             crate::maintenance::record(app, "cli", "provisioned", Some(&staged_info.version), None);
         }
         cleanup_package_files(app, &msix, is_external_local);
-        return Ok(staged_info.version);
+        return Ok(staged_info);
     }
 
     let info = run_verify_package(&msix)?;
@@ -392,18 +511,61 @@ pub fn install_scoped(
         ),
     );
 
-    if crate::install::installed_app_version()
-        .ok()
-        .flatten()
-        .is_some_and(|installed| {
-            download::cmp_versions(&installed, &info.version) == Some(std::cmp::Ordering::Greater)
-        })
-    {
-        return Err(AppError::from_deploy_output("0x80073D06"));
+    let installed = crate::install::installed_version_for_deployment(
+        (scope == Scope::User).then_some(info.version.as_str()),
+    )?;
+    if registration_current(installed.as_deref(), &info.version, scope, expected)? {
+        push_log(app, "[install] version already registered, no changes");
+        return Ok(InstallResult {
+            version: info.version,
+            already_current: true,
+        });
     }
-    if is_admin() && scope == Scope::Default {
+    let scheduled = expected.is_some();
+    if scheduled
+        && (crate::settings::load_auto_update(app) != "auto" || crate::autoupdate::is_ui_shown())
+    {
+        return Err(AppError::new(
+            "INTERRUPTED",
+            pick("自动更新已中断", "Automatic update interrupted"),
+            "",
+        ));
+    }
+    require_idle(force_shutdown, scheduled)?;
+    let provision_after = admin && scope == Scope::Default;
+    if provision_after {
         prepare_services(app, allow_repair)?;
-        register_package(app, &msix, &info.version, force_shutdown, allow_repair)?;
+    }
+    let already_current = register_package(
+        app,
+        &msix,
+        &info.version,
+        force_shutdown,
+        provision_after && allow_repair,
+        scheduled,
+    )
+    .map_err(|e| {
+        if !admin
+            && (e.is_elevation_error()
+                || (matches!(e.code.as_str(), "0x80073CF9" | "0x80070422")
+                    && crate::env_check::has_disabled_appx_service()))
+        {
+            push_log(
+                app,
+                &format!("[install] per-user install needs elevation: {e}"),
+            );
+            AppError::need_elevation()
+        } else {
+            e
+        }
+    })?;
+    if already_current {
+        return Ok(InstallResult {
+            version: info.version,
+            already_current,
+        });
+    }
+    if provision_after {
         emit_stage(
             app,
             2,
@@ -427,50 +589,138 @@ pub fn install_scoped(
                 let _ = app.emit("install-warning", w);
             }
         }
-        emit_stage(app, 3, pick("安装完成", "Installation complete"));
-        push_log(app, "[install] success (elevated)");
-        record_install(app, &msix, is_external_local, &info.version);
-        cleanup_package_files(app, &msix, is_external_local);
-        return Ok(info.version);
+    } else {
+        emit_stage_ex(
+            app,
+            2,
+            pick(
+                "当前用户安装，跳过整机预置",
+                "Skipped machine-wide provisioning (per-user install)",
+            ),
+            true,
+        );
     }
-
-    let registered = register_package(app, &msix, &info.version, force_shutdown, false);
-    match registered {
-        Ok(()) => {
-            emit_stage_ex(
-                app,
-                2,
-                pick(
-                    "普通权限下跳过整机预置（不影响使用）",
-                    "Skipped machine-wide provisioning (standard user)",
-                ),
-                true,
-            );
-            emit_stage(app, 3, pick("安装完成", "Installation complete"));
-            push_log(app, "[install] success (per-user, no elevation)");
-            record_install(app, &msix, is_external_local, &info.version);
-            cleanup_package_files(app, &msix, is_external_local);
-            Ok(info.version)
-        }
-        Err(e)
-            if !is_admin()
-                && (e.is_elevation_error()
-                    || (matches!(e.code.as_str(), "0x80073CF9" | "0x80070422")
-                        && crate::env_check::has_disabled_appx_service())) =>
-        {
-            push_log(
-                app,
-                &format!("[install] per-user install needs elevation: {}", e),
-            );
-            Err(AppError::need_elevation())
-        }
-        Err(e) => Err(e),
-    }
+    emit_stage(app, 3, pick("安装完成", "Installation complete"));
+    push_log(app, "[install] success (registered for current user)");
+    record_install(app, &msix, is_external_local, &info.version);
+    cleanup_package_files(app, &msix, is_external_local);
+    Ok(InstallResult {
+        version: info.version,
+        already_current: false,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scheduled_updates_require_the_expected_signed_version_and_an_older_registration() {
+        let current = |installed, package| {
+            registration_current(installed, package, Scope::User, Some("2.0.0.0"))
+        };
+        assert!(!current(Some("1.9.0.0"), "2.0.0.0").unwrap());
+        assert!(current(Some("2.0.0.0"), "2.0.0.0").unwrap());
+        assert_eq!(
+            current(None, "2.0.0.0").unwrap_err().code,
+            "REGISTRATION_CHANGED"
+        );
+        assert_eq!(
+            current(Some("unknown"), "2.0.0.0").unwrap_err().code,
+            "REGISTRATION_UNKNOWN"
+        );
+        assert_eq!(
+            current(Some("3.0.0.0"), "2.0.0.0").unwrap_err().code,
+            "0x80073D06"
+        );
+        for actual in ["1.0.0.0", "3.0.0.0", "unknown"] {
+            assert_eq!(
+                current(Some("1.0.0.0"), actual).unwrap_err().code,
+                "PACKAGE_VERSION_CHANGED"
+            );
+        }
+    }
+
+    #[test]
+    fn explicit_user_deployments_skip_same_version_but_manual_reinstalls_remain_available() {
+        let current = |version, scope| registration_current(version, "2.0.0.0", scope, None);
+        assert!(!current(None, Scope::User).unwrap());
+        assert!(!current(Some("1.0.0.0"), Scope::User).unwrap());
+        assert!(current(Some("2.0.0.0"), Scope::User).unwrap());
+        assert!(!current(Some("2.0.0.0"), Scope::Default).unwrap());
+        assert_eq!(
+            current(Some("3.0.0.0"), Scope::Default).unwrap_err().code,
+            "0x80073D06"
+        );
+    }
+
+    #[test]
+    fn machine_deployment_requires_explicit_absence_or_consistent_versions() {
+        let probe = |ok, text| provisioning_state(ok, text, "2.0.0.0");
+        assert!(!probe(true, "ABSENT\r\n").unwrap());
+        assert!(!probe(true, "1.0.0.0").unwrap());
+        assert!(probe(true, "1.0.0.0\r\n2.0.0.0\r\n").unwrap());
+        for text in ["2.0.0.0\n3.0.0.0", "3.0.0.0\n2.0.0.0"] {
+            assert_eq!(probe(true, text).unwrap_err().code, "0x80073D06");
+        }
+        for (ok, text) in [
+            (false, "ABSENT"),
+            (true, ""),
+            (true, "2"),
+            (true, "2.0.0.0\nunknown"),
+        ] {
+            assert_eq!(probe(ok, text).unwrap_err().code, "PROVISION_CHECK");
+        }
+    }
+
+    #[test]
+    fn repair_retries_once_and_preserves_the_last_real_deployment_failure() {
+        for (allowed, expected_code, attempts) in
+            [(false, "REPAIR_REQUIRED", 1), (true, "SECOND_FAILURE", 2)]
+        {
+            let mut calls = 0;
+            let result: Result<(), AppError> = retry_after_repair(
+                || {
+                    calls += 1;
+                    Err(AppError::new(
+                        if calls == 1 {
+                            "FIRST_FAILURE"
+                        } else {
+                            "SECOND_FAILURE"
+                        },
+                        "",
+                        "",
+                    ))
+                },
+                |error| {
+                    assert_eq!(error.code, "FIRST_FAILURE");
+                    confirm_repair(allowed)?;
+                    Ok(true)
+                },
+            );
+            assert_eq!(calls, attempts);
+            assert_eq!(result.unwrap_err().code, expected_code);
+        }
+        assert!(retry_after_repair(|| Ok(true), |_| panic!("unexpected repair")).unwrap());
+        let failed: Result<(), _> =
+            retry_after_repair(|| Err(AppError::new("UNRELATED", "", "")), |_| Ok(false));
+        assert_eq!(failed.unwrap_err().code, "UNRELATED");
+    }
+
+    #[test]
+    fn package_cleanup_never_touches_user_files_or_unrelated_cache_entries() {
+        let path = Path::new("ChatGPT-x64.msix");
+        for keep in [false, true] {
+            assert!(cleanup_targets(path, true, keep).is_empty());
+            let cleanup = cleanup_targets(path, false, keep);
+            for suffix in ["part", "part.etag", "segments.json"] {
+                assert!(cleanup.contains(&path.with_extension(suffix)));
+            }
+            assert_eq!(cleanup.contains(&path.to_path_buf()), !keep);
+            assert_eq!(cleanup.contains(&path.with_extension("etag")), !keep);
+            assert_eq!(cleanup.len(), if keep { 3 } else { 5 });
+        }
+    }
 
     #[test]
     fn repairs_require_confirmation() {

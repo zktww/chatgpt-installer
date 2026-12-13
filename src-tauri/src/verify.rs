@@ -9,6 +9,7 @@ use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(windows, test))]
 use crate::constants::*;
 use crate::errors::AppError;
 #[cfg(windows)]
@@ -82,124 +83,141 @@ pub fn verify_for_arch(msix_path: &Path, host_arch: &str) -> Result<VerifyInfo, 
                 e.to_string(),
             )
         })?;
-        if size < 10 * 1024 * 1024 {
-            return Err(AppError::new(
-                "BAD_PACKAGE",
-                pick(
-                    "安装包体积异常（可能下载不完整）",
-                    "Abnormal package size (file may be incomplete)",
-                ),
-                pick(
-                    "请检查所选文件或删除安装包后重新下载。",
-                    "Check the selected file or re-download the package.",
-                ),
-            ));
-        }
-
-        // 1. 先读清单（纯本地、毫秒级）：格式/身份/架构不对就不必再启动 PowerShell
-        let manifest = read_manifest(msix_path)?;
-        if manifest.name != EXPECTED_IDENTITY {
-            return Err(AppError::new(
-                "BAD_IDENTITY",
-                match lang {
-                    Lang::Zh => format!("包身份异常（{}）", manifest.name),
-                    Lang::En => format!("Unexpected package identity ({})", manifest.name),
-                },
-                pick(
-                    "该文件不是官方 ChatGPT 桌面版安装包，已中止安装。",
-                    "This file is not the official ChatGPT desktop package. Installation aborted.",
-                ),
-            ));
-        }
-        if !manifest.publisher.is_empty()
-            && !dn_has(&manifest.publisher, &format!("CN={EXPECTED_PUBLISHER_CN}"))
-        {
-            return Err(AppError::new(
-                "BAD_PUBLISHER",
-                pick(
-                    "包清单发布者与官方不一致",
-                    "Manifest publisher does not match OpenAI",
-                ),
-                match lang {
-                    Lang::Zh => {
-                        format!("清单发布者：{}。为安全起见已中止安装。", manifest.publisher)
-                    }
-                    Lang::En => format!(
-                        "Manifest publisher: {}. Installation aborted for safety.",
-                        manifest.publisher
-                    ),
-                },
-            ));
-        }
-        if !arch_matches_host(&manifest.arch, host_arch) {
-            return Err(AppError::new(
-                "BAD_ARCH",
-                match lang {
-                    Lang::Zh => format!("安装包架构与本机不匹配（包为 {}）", manifest.arch),
-                    Lang::En => {
-                        format!(
-                            "Package architecture mismatch (package is {})",
-                            manifest.arch
-                        )
-                    }
-                },
-                pick(
-                    "请选择或重新下载与本机 CPU 架构一致的版本。",
-                    "Please choose or download the package matching your CPU architecture.",
-                ),
-            ));
-        }
-
-        // 2. 一次 PowerShell 调用取签名状态 / 主体 / 颁发者
-        //    （显式加载 Microsoft.PowerShell.Security 并开启 Stop 错误级别，区分组件加载故障与真签名无效）
-        let sig = query_authenticode_signature(msix_path, lang)?;
-
-        // 3. 发布者必须精确等于 OpenAI 的商店发布者标识
-        let subject = sig.subject.unwrap_or_default();
-        if !dn_has(&subject, &format!("CN={}", EXPECTED_PUBLISHER_CN)) {
-            return Err(AppError::new(
-                "BAD_PUBLISHER",
-                pick(
-                    "签名发布者与官方不一致",
-                    "Certificate publisher does not match OpenAI",
-                ),
-                match lang {
-                    Lang::Zh => format!("实际发布者：{subject}。为安全起见已中止安装。"),
-                    Lang::En => {
-                        format!("Actual publisher: {subject}. Installation aborted for safety.")
-                    }
-                },
-            ));
-        }
-
-        // 4. 颁发者必须是微软（Microsoft Marketplace CA）：
-        //    防止其他受信任 CA 给同名 CN 签发的证书混过去
-        let issuer = sig.issuer.unwrap_or_default();
-        if !dn_has(&issuer, EXPECTED_ISSUER_O) {
-            return Err(AppError::new(
-                "BAD_ISSUER",
-                pick(
-                    "签名证书颁发者不是微软",
-                    "Certificate was not issued by Microsoft",
-                ),
-                match lang {
-                    Lang::Zh => format!("实际颁发者：{issuer}。为安全起见已中止安装。"),
-                    Lang::En => {
-                        format!("Actual issuer: {issuer}. Installation aborted for safety.")
-                    }
-                },
-            ));
-        }
-
-        Ok(VerifyInfo {
-            signature: sig.status.trim().to_string(),
-            publisher: EXPECTED_PUBLISHER_CN.to_string(),
-            issuer: issuer_cn(&issuer),
-            identity: manifest.name,
-            version: manifest.version,
+        verify_content(
+            msix_path,
             size,
-        })
+            host_arch,
+            lang,
+            query_authenticode_signature,
+        )
     }
+}
+
+/// The signature provider is the only platform dependency after file metadata
+/// and OS checks. All checks run on every attempted deployment.
+#[cfg(any(windows, test))]
+fn verify_content(
+    msix_path: &Path,
+    size: u64,
+    host_arch: &str,
+    lang: Lang,
+    query_signature: impl FnOnce(&Path, Lang) -> Result<SigInfo, AppError>,
+) -> Result<VerifyInfo, AppError> {
+    if size < 10 * 1024 * 1024 {
+        return Err(AppError::new(
+            "BAD_PACKAGE",
+            pick(
+                "安装包体积异常（可能下载不完整）",
+                "Abnormal package size (file may be incomplete)",
+            ),
+            pick(
+                "请检查所选文件或删除安装包后重新下载。",
+                "Check the selected file or re-download the package.",
+            ),
+        ));
+    }
+
+    // 1. 先读清单（纯本地、毫秒级）：格式/身份/架构不对就不必再启动 PowerShell
+    let manifest = read_manifest(msix_path)?;
+    if manifest.name != EXPECTED_IDENTITY {
+        return Err(AppError::new(
+            "BAD_IDENTITY",
+            match lang {
+                Lang::Zh => format!("包身份异常（{}）", manifest.name),
+                Lang::En => format!("Unexpected package identity ({})", manifest.name),
+            },
+            pick(
+                "该文件不是官方 ChatGPT 桌面版安装包，已中止安装。",
+                "This file is not the official ChatGPT desktop package. Installation aborted.",
+            ),
+        ));
+    }
+    if !dn_has(&manifest.publisher, &format!("CN={EXPECTED_PUBLISHER_CN}")) {
+        return Err(AppError::new(
+            "BAD_PUBLISHER",
+            pick(
+                "包清单发布者与官方不一致",
+                "Manifest publisher does not match OpenAI",
+            ),
+            match lang {
+                Lang::Zh => {
+                    format!("清单发布者：{}。为安全起见已中止安装。", manifest.publisher)
+                }
+                Lang::En => format!(
+                    "Manifest publisher: {}. Installation aborted for safety.",
+                    manifest.publisher
+                ),
+            },
+        ));
+    }
+    if !arch_matches_host(&manifest.arch, host_arch) {
+        return Err(AppError::new(
+            "BAD_ARCH",
+            match lang {
+                Lang::Zh => format!("安装包架构与本机不匹配（包为 {}）", manifest.arch),
+                Lang::En => {
+                    format!(
+                        "Package architecture mismatch (package is {})",
+                        manifest.arch
+                    )
+                }
+            },
+            pick(
+                "请选择或重新下载与本机 CPU 架构一致的版本。",
+                "Please choose or download the package matching your CPU architecture.",
+            ),
+        ));
+    }
+
+    // 2. 一次 PowerShell 调用取签名状态 / 主体 / 颁发者
+    //    （显式加载 Microsoft.PowerShell.Security 并开启 Stop 错误级别，区分组件加载故障与真签名无效）
+    let sig = query_signature(msix_path, lang)?;
+
+    // 3. 发布者必须精确等于 OpenAI 的商店发布者标识
+    let subject = sig.subject.unwrap_or_default();
+    if !dn_has(&subject, &format!("CN={}", EXPECTED_PUBLISHER_CN)) {
+        return Err(AppError::new(
+            "BAD_PUBLISHER",
+            pick(
+                "签名发布者与官方不一致",
+                "Certificate publisher does not match OpenAI",
+            ),
+            match lang {
+                Lang::Zh => format!("实际发布者：{subject}。为安全起见已中止安装。"),
+                Lang::En => {
+                    format!("Actual publisher: {subject}. Installation aborted for safety.")
+                }
+            },
+        ));
+    }
+
+    // 4. 颁发者必须是微软（Microsoft Marketplace CA）：
+    //    防止其他受信任 CA 给同名 CN 签发的证书混过去
+    let issuer = sig.issuer.unwrap_or_default();
+    if !dn_has(&issuer, EXPECTED_ISSUER_O) {
+        return Err(AppError::new(
+            "BAD_ISSUER",
+            pick(
+                "签名证书颁发者不是微软",
+                "Certificate was not issued by Microsoft",
+            ),
+            match lang {
+                Lang::Zh => format!("实际颁发者：{issuer}。为安全起见已中止安装。"),
+                Lang::En => {
+                    format!("Actual issuer: {issuer}. Installation aborted for safety.")
+                }
+            },
+        ));
+    }
+
+    Ok(VerifyInfo {
+        signature: sig.status.trim().to_string(),
+        publisher: EXPECTED_PUBLISHER_CN.to_string(),
+        issuer: issuer_cn(&issuer),
+        identity: manifest.name,
+        version: manifest.version,
+        size,
+    })
 }
 
 /// 取颁发者 DN 里的 CN 部分用于展示（取不到就原样返回）。
@@ -390,6 +408,15 @@ pub(crate) fn read_manifest_identity(path: &Path) -> Result<(String, String), Ap
     Ok((m.name, m.version))
 }
 
+pub(crate) fn valid_package_version(version: &str) -> bool {
+    let mut parts = version.split('.');
+    (0..4).all(|_| {
+        parts
+            .next()
+            .is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok())
+    }) && parts.next().is_none()
+}
+
 fn parse_identity(xml: &str) -> Result<ManifestIdentity, AppError> {
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
@@ -411,15 +438,31 @@ fn parse_identity(xml: &str) -> Result<ManifestIdentity, AppError> {
                     let val = || {
                         attr.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                             .map(|v| v.into_owned())
-                            .unwrap_or_default()
+                            .map_err(|_| {
+                                AppError::new(
+                                    "BAD_MANIFEST",
+                                    pick("清单属性无效", "Invalid manifest attribute"),
+                                    "Identity",
+                                )
+                            })
                     };
                     match attr.key.into_inner() {
-                        "Name" => name = val(),
-                        "Version" => version = val(),
-                        "Publisher" => publisher = val(),
-                        "ProcessorArchitecture" => arch = val(),
+                        "Name" => name = val()?,
+                        "Version" => version = val()?,
+                        "Publisher" => publisher = val()?,
+                        "ProcessorArchitecture" => arch = val()?,
                         _ => {}
                     }
+                }
+                if !valid_package_version(&version) {
+                    return Err(AppError::new(
+                        "BAD_MANIFEST",
+                        pick("清单中的版本号无效", "Invalid package version in manifest"),
+                        pick(
+                            "请检查所选文件或重新下载。",
+                            "Check the selected package or download it again.",
+                        ),
+                    ));
                 }
                 return Ok(ManifestIdentity {
                     name,
@@ -454,6 +497,112 @@ fn parse_identity(xml: &str) -> Result<ManifestIdentity, AppError> {
 mod tests {
     use super::*;
 
+    const PACKAGE_BYTES: u64 = 12 * 1024 * 1024;
+    const IDENTITY: &str = r#"<Package><Identity Name="OpenAI.Codex" Version="26.1.2.0" Publisher="CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B" ProcessorArchitecture="x64"/></Package>"#;
+
+    fn archive(entry: &str, content: &[u8]) -> tempfile::NamedTempFile {
+        use std::io::Write;
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        let mut archive = zip::ZipWriter::new(file.as_file_mut());
+        archive
+            .start_file(entry, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(content).unwrap();
+        archive.finish().unwrap();
+        file
+    }
+
+    #[test]
+    fn reject_invalid_manifest_or_wrong_architecture_before_starting_powershell() {
+        for (xml, code) in [
+            (IDENTITY.replace(EXPECTED_IDENTITY, "Other"), "BAD_IDENTITY"),
+            (IDENTITY.replace(EXPECTED_PUBLISHER_CN, ""), "BAD_PUBLISHER"),
+            (IDENTITY.replace("x64", "arm64"), "BAD_ARCH"),
+            (IDENTITY.replace("26.1.2.0", "26.1"), "BAD_MANIFEST"),
+            (IDENTITY.replace("26.1.2.0", "26.70000.2.0"), "BAD_MANIFEST"),
+            (IDENTITY.replace("26.1.2.0", "26.x.2.0"), "BAD_MANIFEST"),
+            (IDENTITY.replace("x64", "&bogus;"), "BAD_MANIFEST"),
+            ("<Package/>".into(), "BAD_MANIFEST"),
+        ] {
+            let file = archive("AppxManifest.xml", xml.as_bytes());
+            for lang in [Lang::Zh, Lang::En] {
+                let result = verify_content(file.path(), PACKAGE_BYTES, "x64", lang, |_, _| {
+                    panic!("unexpected signature query")
+                });
+                assert_eq!(result.unwrap_err().code, code, "{xml}");
+            }
+        }
+    }
+
+    #[test]
+    fn unreadable_or_truncated_archives_never_reach_signature_queries() {
+        let code = |path: &Path, size| {
+            verify_content(path, size, "x64", Lang::En, |_, _| {
+                panic!("unexpected signature query")
+            })
+            .unwrap_err()
+            .code
+        };
+        let empty = tempfile::NamedTempFile::new().unwrap();
+        assert_eq!(code(empty.path(), 0), "BAD_PACKAGE");
+        assert_eq!(code(empty.path(), PACKAGE_BYTES), "BAD_PACKAGE");
+        let missing = archive("NotManifest.xml", b"");
+        assert_eq!(code(missing.path(), PACKAGE_BYTES), "BAD_PACKAGE");
+        let invalid = archive("AppxManifest.xml", &[0xff]);
+        assert_eq!(code(invalid.path(), PACKAGE_BYTES), "BAD_PACKAGE");
+        let oversized = archive(
+            "AppxManifest.xml",
+            &vec![b' '; MAX_MANIFEST_BYTES as usize + 1],
+        );
+        assert_eq!(code(oversized.path(), PACKAGE_BYTES), "BAD_MANIFEST");
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            code(&dir.path().join("missing.msix"), PACKAGE_BYTES),
+            "IO_ERROR"
+        );
+    }
+
+    #[test]
+    fn matching_manifest_still_requires_valid_signature_subject_and_issuer() {
+        let file = archive("AppxManifest.xml", IDENTITY.as_bytes());
+        let subject = format!("CN={EXPECTED_PUBLISHER_CN}");
+        let issuer = format!("CN=Marketplace CA, {EXPECTED_ISSUER_O}");
+        let verify = |status: &str, subject: &str, issuer: &str, lang| {
+            verify_content(
+                file.path(),
+                PACKAGE_BYTES,
+                "x86_64",
+                lang,
+                |path, locale| {
+                    assert_eq!(path, file.path());
+                    let output = serde_json::json!({ "Status": status, "Subject": subject, "Issuer": issuer });
+                    parse_and_validate_sig_output(true, &output.to_string(), "", locale)
+                },
+            )
+        };
+        for lang in [Lang::Zh, Lang::En] {
+            assert_eq!(
+                verify("HashMismatch", &subject, &issuer, lang)
+                    .unwrap_err()
+                    .code,
+                "BAD_SIGNATURE"
+            );
+            assert_eq!(
+                verify("Valid", "", &issuer, lang).unwrap_err().code,
+                "BAD_PUBLISHER"
+            );
+            assert_eq!(
+                verify("Valid", &subject, "O=Other", lang).unwrap_err().code,
+                "BAD_ISSUER"
+            );
+            let result = verify("Valid", &subject, &issuer, lang).unwrap();
+            assert_eq!(result.issuer, "Marketplace CA");
+            assert_eq!(result.version, "26.1.2.0");
+            assert_eq!(result.publisher, EXPECTED_PUBLISHER_CN);
+            assert_eq!(result.size, PACKAGE_BYTES);
+        }
+    }
+
     #[test]
     fn dn_exact_match() {
         let dn = "CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B, O=Foo";
@@ -478,8 +627,7 @@ mod tests {
 
     #[test]
     fn parses_identity_and_arch() {
-        let xml = r#"<?xml version="1.0"?><Package><Identity Name="OpenAI.Codex" Version="26.1.2.0" Publisher="CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B" ProcessorArchitecture="x64"/></Package>"#;
-        let m = parse_identity(xml).unwrap();
+        let m = parse_identity(IDENTITY).unwrap();
         assert_eq!(m.name, "OpenAI.Codex");
         assert_eq!(m.version, "26.1.2.0");
         assert_eq!(m.publisher, "CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B");
