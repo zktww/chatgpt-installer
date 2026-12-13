@@ -90,6 +90,33 @@ fn prepare_services(app: &AppHandle, allowed: bool) -> Result<(), AppError> {
     Ok(())
 }
 
+fn should_offer_sideload_repair(error: &AppError, gpo: Option<u32>, local: Option<u32>) -> bool {
+    error.code == "0x80073CFF" && crate::env_check::sideloading_disabled_locally(gpo, local)
+}
+
+/// Share the same one-retry limit and consent checks for registration and provisioning.
+fn deploy_with_repair(
+    app: &AppHandle,
+    allow_repair: bool,
+    deploy: impl Fn() -> Result<(), AppError>,
+) -> Result<(), AppError> {
+    let Err(error) = deploy() else { return Ok(()) };
+    let (_, _, gpo, local) = crate::env_check::inspect_appx_state();
+    if !should_offer_sideload_repair(&error, gpo, local) {
+        return Err(error);
+    }
+    if !is_admin() {
+        return Err(AppError::need_elevation());
+    }
+    confirm_repair(allow_repair)?;
+    enable_sideloading()?;
+    push_log(
+        app,
+        "[install] enabled local sideloading after 0x80073CFF, retrying once",
+    );
+    deploy()
+}
+
 fn register_package(
     app: &AppHandle,
     msix: &Path,
@@ -105,30 +132,14 @@ fn register_package(
             "Registering app package for current user…",
         ),
     );
-    let mut result = install_for_user(msix, force_shutdown, version);
-
-    // 若因系统禁用旁加载（0x80073CFD）失败且当前已提权，确认后开启本机旁加载并重试一次
-    if matches!(&result, Err(e) if e.code == "0x80073CFD") && is_admin() {
-        confirm_repair(allow_repair)?;
-        match enable_sideloading() {
-            Ok(()) => {
-                push_log(
-                    app,
-                    "[install] enabled AppModelUnlock AllowAllTrustedApps=1, retrying",
-                );
-                result = install_for_user(msix, force_shutdown, version);
-            }
-            Err(unlock_err) => {
-                push_log(
-                    app,
-                    &format!("[install] enable sideloading failed: {unlock_err}"),
-                );
-            }
-        }
-    }
+    let result = deploy_with_repair(app, allow_repair, || {
+        install_for_user(msix, force_shutdown, version)
+    });
 
     // 进程可能在检测后启动，捕获 0x80073D02 交由前端弹出确认弹窗
-    if matches!(&result, Err(e) if !force_shutdown && e.code == "0x80073D02") {
+    if matches!(&result, Err(e) if !force_shutdown && e.code == "0x80073D02")
+        && chatgpt_running() == Some(true)
+    {
         return Err(AppError::chatgpt_running());
     }
 
@@ -278,17 +289,9 @@ fn install_cross_account_provisioned(
     if force_shutdown {
         stop_package_processes()?;
     }
-    let mut prov = provision_all_users_strict(&staged_msix, &staged_license);
-    if matches!(&prov, Err(e) if e.code == "0x80073CFD") {
-        confirm_repair(allow_repair)?;
-        enable_sideloading()?;
-        push_log(
-            app,
-            "[install] enabled sideloading after 0x80073CFD, retrying provisioning",
-        );
-        prov = provision_all_users_strict(&staged_msix, &staged_license);
-    }
-    prov?;
+    deploy_with_repair(app, allow_repair, || {
+        provision_all_users_strict(&staged_msix, &staged_license)
+    })?;
     if !provisioned(&staged_info.version)? {
         return Err(AppError::new(
             "PROVISION_UNCONFIRMED",
@@ -450,9 +453,10 @@ pub fn install_scoped(
             Ok(info.version)
         }
         Err(e)
-            if e.is_elevation_error()
-                || (matches!(e.code.as_str(), "0x80073CF9" | "0x80070422")
-                    && crate::env_check::has_disabled_appx_service()) =>
+            if !is_admin()
+                && (e.is_elevation_error()
+                    || (matches!(e.code.as_str(), "0x80073CF9" | "0x80070422")
+                        && crate::env_check::has_disabled_appx_service())) =>
         {
             push_log(
                 app,
@@ -472,6 +476,24 @@ mod tests {
     fn repairs_require_confirmation() {
         assert_eq!(confirm_repair(false).unwrap_err().code, "REPAIR_REQUIRED");
         assert!(confirm_repair(true).is_ok());
+    }
+
+    #[test]
+    fn only_confirmed_local_sideload_blocks_are_repairable() {
+        let policy = AppError::from_deploy_output("0x80073CFF");
+        assert!(should_offer_sideload_repair(&policy, None, Some(0)));
+        for (gpo, local) in [
+            (None, None),
+            (None, Some(1)),
+            (Some(0), Some(0)),
+            (Some(1), Some(0)),
+        ] {
+            assert!(!should_offer_sideload_repair(&policy, gpo, local));
+        }
+        for code in ["0x80073CFD", "0x80073D01", "0x80073D02", "0x80070005"] {
+            let error = AppError::from_deploy_output(code);
+            assert!(!should_offer_sideload_repair(&error, None, Some(0)));
+        }
     }
 
     #[test]

@@ -142,11 +142,12 @@ function CloseCountdown({ installer, locale }: { installer: Installer; locale: L
   return seconds > 0 ? <span className="digits">{t(locale).footer.autoClose(seconds)}</span> : null;
 }
 
-function Footer({ state, installer, diagnose }: {
-  state: InstallerState; installer: Installer; diagnose: () => void;
+function Footer({ state, installer, openDialog }: {
+  state: InstallerState; installer: Installer; openDialog: (entry: DialogEntry) => void;
 }) {
   const { screen, app, download, locale, launchStatus } = state;
   const msg = t(locale).footer;
+  const diagnose = () => openDialog('diagnose');
   let status: ReactNode;
   let actions: ReactNode;
   const back = (disabled = false) => (
@@ -261,6 +262,13 @@ function Footer({ state, installer, diagnose }: {
       actions = <Button appearance="primary" className="primary-cta" onClick={() => installer.home()}>{msg.backHome}</Button>;
       break;
     case 'error': {
+      if (screen.source === 'uninstall') {
+        actions = <>
+          <Button appearance="subtle" onClick={() => installer.home()}>{msg.backHome}</Button>
+          {next(msg.reviewUninstall, () => openDialog('uninstall'))}
+        </>;
+        break;
+      }
       const label = { retry: msg.retry, reverify: msg.reverify, redownload: msg.redownload, repick: msg.changeLocal }[screen.recovery];
       actions = <>
         <Button appearance="subtle" disabled={!state.ready} onClick={() => installer.back()}>
@@ -299,7 +307,7 @@ export function App({ installer }: { installer: Installer }) {
     (state.screen.step === 'download' && state.download.status === 'paused') ||
     (state.screen.step === 'verify' && !state.screen.checking)
   );
-  const diagnose = () => setDialog({ entry: 'diagnose', open: true });
+  const openDialog = (entry: DialogEntry) => setDialog({ entry, open: true });
   const needsHelp = state.screen.step === 'error' || (state.screen.step === 'environment'
     && (state.screen.error || state.screen.checks?.some(check => check.status === 'fail')));
   const showSelfUpdate = !!state.selfUpdate?.enabled && state.selfUpdate.has_update &&
@@ -370,7 +378,7 @@ export function App({ installer }: { installer: Installer }) {
                 {msg.updatePillLabel} <strong className="digits">v{state.selfUpdate.latest_version}</strong>
               </span>
               <button type="button" className="update-pill-cta" disabled={!canOpenSettings}
-                onClick={() => setDialog({ entry: 'upgrade', open: true })}>
+                onClick={() => openDialog('upgrade')}>
                 {msg.updatePillCta}
               </button>
               <button type="button" className="update-pill-close" aria-label={msg.updatePillCloseAria}
@@ -387,7 +395,7 @@ export function App({ installer }: { installer: Installer }) {
           </Button>
           <Button {...restoreFocus} appearance="subtle" size="small" className="topbar-btn"
             disabled={!canOpenSettings}
-            onClick={() => setDialog({ entry: 'settings', open: true })}>{msg.settingsBtn}</Button>
+            onClick={() => openDialog('settings')}>{msg.settingsBtn}</Button>
         </div>
       </header>
       <div className="app-layout">
@@ -395,11 +403,11 @@ export function App({ installer }: { installer: Installer }) {
         <main className="workspace">
           <div className="workspace-scroll" ref={scroll}>
             <div className="workspace-content">
-              <ScreenContent state={state} installer={installer} editDirectory={() => setDialog({ entry: 'directory', open: true })} />
+              <ScreenContent state={state} installer={installer} editDirectory={() => openDialog('directory')} />
               {needsHelp && (
                 <div className="support-actions">
-                  {state.ready && <Button size="small" onClick={diagnose}>{msg.settings.titles.diagnose}</Button>}
-                  <Button size="small" onClick={() => setDialog({ entry: 'log', open: true })}>{msg.feedbackPreview.title}</Button>
+                  {state.ready && <Button size="small" onClick={() => openDialog('diagnose')}>{msg.settings.titles.diagnose}</Button>}
+                  <Button size="small" onClick={() => openDialog('log')}>{msg.feedbackPreview.title}</Button>
                 </div>
               )}
               {state.notice && (
@@ -413,7 +421,7 @@ export function App({ installer }: { installer: Installer }) {
               )}
             </div>
           </div>
-          <Footer state={state} installer={installer} diagnose={diagnose} />
+          <Footer state={state} installer={installer} openDialog={openDialog} />
         </main>
       </div>
       {state.draggingFile && (

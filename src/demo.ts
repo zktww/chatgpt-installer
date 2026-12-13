@@ -27,6 +27,7 @@ export function createDemoBackend(): InstallerBackend {
   let installedVersion: string | null = scenario === 'first' ? null
     : scenario === 'current' || scenario === 'offline' ? LATEST_VERSION : '1.2025.301.0';
   let verifyFailure = scenario === 'component' || scenario === 'corrupt';
+  let uninstallNeedsAdmin = scenario === 'uninstall-uac';
   let autoMode: AutoMode = 'off';
   let selfUpdateEnabled = true;
   let simulateRecovery = ['retry', 'fallback', 'restart', 'stall'].includes(scenario ?? '');
@@ -95,18 +96,19 @@ export function createDemoBackend(): InstallerBackend {
             : (en ? `Update available: v${LATEST_VERSION} (installed v${installedVersion})` : `发现新版本 v${LATEST_VERSION}（本机 v${installedVersion}）`),
       };
     },
-    check_env: async ({ downloadOnly }) => {
+    check_env: async ({ downloadOnly, arch = 'x64' }) => {
       await wait(420);
+      const label = arch === 'arm64' ? 'ARM64' : 'x64';
       const checks: EnvironmentCheck[] = effectiveLang === 'en' ? [
         { id: 'os', title: 'Operating System', detail: 'Windows 11 24H2 (Build 26100), supported', status: 'ok' },
-        { id: 'arch', title: 'CPU Architecture', detail: 'x64, matched package ChatGPT-x64.msix', status: 'ok' },
+        { id: 'arch', title: 'CPU Architecture', detail: `${label}, matched package ChatGPT-${arch}.msix`, status: 'ok' },
         { id: 'disk', title: 'Disk Space', detail: downloadOnly ? 'Drive C: 128.4 GB free' : 'Drive C: 128.4 GB free (requires ≥ 4 GB)', status: 'ok' },
         { id: 'appx', title: 'Deployment Services', detail: 'AppXSvc, ClipSVC, and sideloading policy ready', status: 'ok' },
         { id: 'net', title: 'Network', detail: 'Official OpenAI CDN reachable (~86 ms)', status: 'ok' },
         { id: 'admin', title: 'Administrator Privileges', detail: 'Standard user mode; elevation will be requested once during install if needed', status: 'warn' },
       ] : [
         { id: 'os', title: '操作系统', detail: 'Windows 11 24H2（Build 26100），满足要求', status: 'ok' },
-        { id: 'arch', title: 'CPU 架构', detail: 'x64，已自动匹配安装包 ChatGPT-x64.msix', status: 'ok' },
+        { id: 'arch', title: 'CPU 架构', detail: `${label}，已匹配安装包 ChatGPT-${arch}.msix`, status: 'ok' },
         { id: 'disk', title: '磁盘空间', detail: downloadOnly ? 'C: 盘可用 128.4 GB' : 'C: 盘可用 128.4 GB（需要 ≥ 4 GB）', status: 'ok' },
         { id: 'appx', title: '部署服务', detail: 'AppXSvc、ClipSVC 与应用旁加载策略正常', status: 'ok' },
         { id: 'net', title: '网络连通', detail: '官方 CDN 可达，延迟约 86ms', status: 'ok' },
@@ -225,6 +227,10 @@ export function createDemoBackend(): InstallerBackend {
     },
     uninstall_package_cmd: async () => {
       const en = effectiveLang === 'en';
+      if (uninstallNeedsAdmin) {
+        uninstallNeedsAdmin = false;
+        throw { code: 'NEED_ELEVATION', message: 'Administrator permission required', hint: '' };
+      }
       emit('uninstall-progress', { text: en ? 'Removing app package for all users…' : '正在移除 ChatGPT 应用包…' });
       await wait(500);
       installedVersion = null;

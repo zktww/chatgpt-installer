@@ -44,6 +44,23 @@ pub struct AppCtx {
     pub resume_action: Mutex<Option<String>>,
 }
 
+impl AppCtx {
+    /// A folder explicitly chosen after UAC supersedes the startup argument.
+    /// Keep the old override if validation or saving the new folder fails.
+    fn change_pkg_dir(
+        &self,
+        save: impl FnOnce() -> Result<PathBuf, AppError>,
+    ) -> Result<PathBuf, AppError> {
+        let mut inherited = self
+            .pkg_dir_override
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = save()?;
+        *inherited = None;
+        Ok(dir)
+    }
+}
+
 /// 原用户的 LOCALAPPDATA（仅跨用户提权时有值）；无值时调用方回退 $env:LOCALAPPDATA。
 pub(crate) fn data_dir_override(app: &AppHandle) -> Option<PathBuf> {
     let ctx = app.try_state::<AppCtx>()?;
@@ -202,21 +219,7 @@ pub(crate) fn pkg_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
     if let Some(custom) = crate::settings::load_custom_dir(app) {
         return Ok(custom);
     }
-    let dir = app.path().app_local_data_dir().map_err(|e| {
-        AppError::new(
-            "IO_ERROR",
-            pick("无法确定数据目录", "Unable to locate app data directory"),
-            e.to_string(),
-        )
-    })?;
-    std::fs::create_dir_all(&dir).map_err(|e| {
-        AppError::new(
-            "IO_ERROR",
-            pick("无法创建数据目录", "Unable to create app data directory"),
-            e.to_string(),
-        )
-    })?;
-    Ok(dir)
+    crate::settings::default_data_dir(app)
 }
 
 pub(crate) fn ensure_not_downloading(app: &AppHandle) -> Result<(), AppError> {
@@ -241,13 +244,19 @@ pub async fn open_pkg_dir(app: AppHandle) -> Result<(), AppError> {
     blocking(move || crate::sys::open_local_dir(&dir)).await
 }
 
+fn save_pkg_dir(app: &AppHandle, path: &str) -> Result<String, AppError> {
+    ensure_not_downloading(app)?;
+    let dir = app
+        .state::<AppCtx>()
+        .change_pkg_dir(|| crate::settings::save_custom_dir(app, path))?;
+    push_log(app, &format!("[settings] pkg_dir -> {}", dir.display()));
+    Ok(dir.to_string_lossy().into())
+}
+
 /// 设置自定义下载目录（手动输入兜底）：校验绝对路径、可创建、可写后持久化。
 #[tauri::command]
-pub fn set_pkg_dir(app: AppHandle, path: String) -> Result<String, AppError> {
-    ensure_not_downloading(&app)?;
-    let dir = crate::settings::save_custom_dir(&app, &path)?;
-    push_log(&app, &format!("[settings] pkg_dir -> {}", dir.display()));
-    Ok(dir.to_string_lossy().into())
+pub async fn set_pkg_dir(app: AppHandle, path: String) -> Result<String, AppError> {
+    blocking(move || save_pkg_dir(&app, &path)).await
 }
 
 /// 弹出系统文件夹选择器更改下载目录；用户取消返回 None。
@@ -273,9 +282,7 @@ pub async fn pick_pkg_dir(app: AppHandle) -> Result<Option<String>, AppError> {
                 e.to_string(),
             )
         })?;
-        let dir = crate::settings::save_custom_dir(&app, &path.to_string_lossy())?;
-        push_log(&app, &format!("[settings] pkg_dir -> {}", dir.display()));
-        Ok(Some(dir.to_string_lossy().into()))
+        save_pkg_dir(&app, &path.to_string_lossy()).map(Some)
     })
     .await
 }
@@ -845,6 +852,22 @@ mod tests {
     use crate::download::CdnInfo;
     use crate::i18n::Lang;
     use crate::settings::InstallRecord;
+
+    #[test]
+    fn changing_the_folder_after_elevation_releases_only_a_superseded_override() {
+        let ctx = super::AppCtx::default();
+        let original = std::path::PathBuf::from("inherited");
+        *ctx.pkg_dir_override.lock().unwrap() = Some(original.clone());
+        let failure = ctx.change_pkg_dir(|| Err(super::AppError::new("BAD_DIR", "", "")));
+        assert!(failure.is_err());
+        assert_eq!(*ctx.pkg_dir_override.lock().unwrap(), Some(original));
+        let selected = std::path::PathBuf::from("selected");
+        assert_eq!(
+            ctx.change_pkg_dir(|| Ok(selected.clone())).unwrap(),
+            selected
+        );
+        assert!(ctx.pkg_dir_override.lock().unwrap().is_none());
+    }
 
     #[test]
     fn parse_github_release_location() {

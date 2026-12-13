@@ -93,18 +93,17 @@ impl AppError {
     pub fn from_deploy_output_lang(output: &str, lang: Lang) -> Self {
         // 注意：先转大写再匹配，模式串必须也是大写（"0x" 会变成 "0X"）
         let o = output.to_uppercase();
-        if o.contains("0X80073D02") {
+        // Policy and prerequisite failures take precedence over secondary
+        // access errors so that mixed diagnostics never trigger a repair.
+        // https://learn.microsoft.com/windows/win32/appxpkg/troubleshooting
+        if o.contains("0X80073D01") {
             Self::new(
-                "0x80073D02",
+                "0x80073D01",
+                tr(lang, "系统策略阻止了应用部署", "Policy blocked app deployment"),
                 tr(
                     lang,
-                    "ChatGPT 正在运行中，无法覆盖安装",
-                    "ChatGPT is currently running and cannot be updated in place",
-                ),
-                tr(
-                    lang,
-                    "请完全退出程序（含右下角托盘图标）后重试；或在任务管理器中结束 ChatGPT.exe。",
-                    "Quit ChatGPT completely (including its system tray icon) or end ChatGPT.exe in Task Manager, then retry.",
+                    "请将错误码提供给系统管理员，确认当前账户和设备是否允许安装此应用。安装助手不会更改组织策略。",
+                    "Ask your administrator whether this account and device can install the app. Include the error code. Organization policy will be left unchanged.",
                 ),
             )
         } else if o.contains("0X80073CFD") {
@@ -112,13 +111,41 @@ impl AppError {
                 "0x80073CFD",
                 tr(
                     lang,
-                    "系统禁止安装本地应用包（旁加载被禁用）",
-                    "App sideloading is disabled on this system",
+                    "未满足安装包的前置条件",
+                    "An installation prerequisite was not met",
                 ),
                 tr(
                     lang,
-                    "可能受企业组策略限制，请手动前往「设置 → 系统 → 开发者选项」检查，或联系系统管理员开启应用旁加载。",
-                    "This device may be restricted by Group Policy. Check Settings → System → For developers, or ask your IT administrator to enable app sideloading.",
+                    "请在环境检查中核对 Windows 版本和系统组件，并查看 Windows 部署日志中列出的具体要求。",
+                    "Check the Windows version and system components in diagnostics. Review the Windows deployment log for the specific requirement.",
+                ),
+            )
+        } else if o.contains("0X80073D02") {
+            Self::new(
+                "0x80073D02",
+                tr(
+                    lang,
+                    "安装所需的资源正在使用中",
+                    "Resources needed for installation are in use",
+                ),
+                tr(
+                    lang,
+                    "请保存工作并退出占用资源的应用（包括可能仍在托盘中运行的 ChatGPT），然后重试。",
+                    "Save your work and close the affected apps, including ChatGPT if it is still in the system tray, then retry.",
+                ),
+            )
+        } else if o.contains("0X80073CFF") {
+            Self::new(
+                "0x80073CFF",
+                tr(
+                    lang,
+                    "未满足应用旁加载或许可要求",
+                    "App sideloading or licensing requirements were not met",
+                ),
+                tr(
+                    lang,
+                    "请检查设备是否允许安装受信任的应用包，以及许可是否适用。受管理的设备请联系系统管理员。",
+                    "Check whether the device allows trusted app packages and has the required license. For managed devices, contact your administrator.",
                 ),
             )
         } else if o.contains("0X800B0109") {
@@ -127,8 +154,8 @@ impl AppError {
                 tr(lang, "安装包签名不受信任", "Package certificate is not trusted"),
                 tr(
                     lang,
-                    "安装包可能在传输中损坏。请删除安装包后重新下载；若反复出现请更换网络环境。",
-                    "The package may have been corrupted in transit. Discard and re-download it, or check your system root certificates.",
+                    "请核对安装包来源和系统证书链，解决信任问题后重新验签。受管理的设备请联系管理员。",
+                    "Check the package source and the system certificate chain before verifying again. For managed devices, contact your administrator.",
                 ),
             )
         } else if o.contains("0X80073D28") {
@@ -151,8 +178,8 @@ impl AppError {
                 tr(lang, "拒绝访问", "Access denied"),
                 tr(
                     lang,
-                    "可能是权限不足或安全软件拦截。请以管理员身份运行，或暂时关闭拦截后重试。",
-                    "Insufficient permissions or blocked by security software. Run as Administrator or temporarily disable interference and retry.",
+                    "请确认当前账户有权读取安装包，并检查 Windows 安全中心的保护历史记录。受管理的设备请联系管理员。",
+                    "Check read access to the package and review Protection History in Windows Security. For managed devices, contact your administrator.",
                 ),
             )
         } else if o.contains("0X80073CF3") {
@@ -193,13 +220,13 @@ impl AppError {
                 code,
                 tr(
                     lang,
-                    "系统盘可用空间不足，无法展开应用包",
-                    "Not enough free space on system drive to unpack MSIX",
+                    "可用空间不足，无法展开应用包",
+                    "Not enough free space to unpack the MSIX",
                 ),
                 tr(
                     lang,
-                    "即使下载目录改到了其他盘，Windows 安装 MSIX 仍需在 C 盘（WindowsApps）解压约 2 GB 文件。请清理 C 盘空间后重试。",
-                    "Even when downloading to another drive, Windows unpacks ~2 GB into C:\\Program Files\\WindowsApps. Free up space on C: and retry.",
+                    "请检查应用安装盘和系统盘的剩余空间。更换下载目录后，安装盘仍需有足够空间展开 MSIX。",
+                    "Check free space on the installation and system drives. Moving the download still requires space on the installation drive to unpack the MSIX.",
                 ),
             )
         } else if o.contains("0X80073CF9") {
@@ -207,13 +234,13 @@ impl AppError {
                 "0x80073CF9",
                 tr(
                     lang,
-                    "Windows 应用部署服务异常（精简版系统常见）",
-                    "Windows AppX Deployment Service error",
+                    "Windows 无法安装应用包",
+                    "Windows could not install the app package",
                 ),
                 tr(
                     lang,
-                    "请按 Win+R 输入 services.msc，确认 AppX Deployment Service (AppXSvc)、Client License Service (ClipSVC) 与 Windows Update 未被禁用，或重启电脑后重试。",
-                    "Press Win+R → services.msc and ensure AppX Deployment Service (AppXSvc), Client License Service (ClipSVC), and Windows Update are not disabled, or restart Windows.",
+                    "请运行安装诊断，并查看事件查看器中 AppXDeployment-Server 日志的具体错误。",
+                    "Run diagnostics and check the AppXDeployment-Server log in Event Viewer for the underlying error.",
                 ),
             )
         } else if o.contains("0X80070422") {
@@ -221,13 +248,13 @@ impl AppError {
                 "0x80070422",
                 tr(
                     lang,
-                    "系统关键安装服务被禁用",
-                    "Required Windows deployment service is disabled",
+                    "所需的 Windows 服务无法启动",
+                    "A required Windows service could not start",
                 ),
                 tr(
                     lang,
-                    "系统优化工具或精简版镜像禁用了 AppXSvc / ClipSVC / Windows Update 服务。请在 services.msc 中将其启动类型恢复为「手动」后重试。",
-                    "AppXSvc, ClipSVC, or Windows Update was disabled. Set their Startup Type back to Manual in services.msc and retry.",
+                    "请运行安装诊断，检查部署服务是否被禁用。受管理的设备请联系管理员。",
+                    "Run diagnostics to check for disabled deployment services. For managed devices, contact your administrator.",
                 ),
             )
         } else if o.contains("0X80073CF6") {
@@ -280,10 +307,7 @@ impl AppError {
     /// 该错误是否暗示“换管理员身份重试可能成功”。
     /// 注意：已提权仍报此类错误时，应直接返回原始错误，避免提权死循环。
     pub fn is_elevation_error(&self) -> bool {
-        matches!(
-            self.code.as_str(),
-            "0x80073CFD" | "0x80073D28" | "0x80070005"
-        )
+        matches!(self.code.as_str(), "0x80073D28" | "0x80070005")
     }
 }
 
@@ -334,10 +358,30 @@ mod tests {
     }
 
     #[test]
-    fn localizes_deploy_errors_in_english() {
-        let en = AppError::from_deploy_output_lang("error 0x80073CFD", Lang::En);
-        assert_eq!(en.code, "0x80073CFD");
-        assert!(en.message.contains("sideloading"));
+    fn distinguishes_policy_prerequisites_and_licensing_before_suggesting_elevation() {
+        for (output, code, zh, en) in [
+            (
+                "0x80070005 0x80073d01 0x80073cff",
+                "0x80073D01",
+                "策略",
+                "Policy",
+            ),
+            (
+                "0x80073cff 0x80073cfd 0x80070005",
+                "0x80073CFD",
+                "前置条件",
+                "prerequisite",
+            ),
+            ("0x80073cff", "0x80073CFF", "旁加载", "sideloading"),
+            ("0x80073d02", "0x80073D02", "资源", "Resources"),
+        ] {
+            for (lang, message) in [(Lang::Zh, zh), (Lang::En, en)] {
+                let error = AppError::from_deploy_output_lang(output, lang);
+                assert_eq!(error.code, code);
+                assert!(error.message.contains(message));
+                assert!(!error.is_elevation_error());
+            }
+        }
     }
 
     #[test]
@@ -349,7 +393,6 @@ mod tests {
 
     #[test]
     fn elevation_errors() {
-        assert!(AppError::from_deploy_output("0x80073CFD").is_elevation_error());
         assert!(AppError::from_deploy_output("0x80073D28").is_elevation_error());
         assert!(AppError::from_deploy_output("0x80070005").is_elevation_error());
         assert!(!AppError::from_deploy_output("0x80073D02").is_elevation_error());

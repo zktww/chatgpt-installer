@@ -17,7 +17,7 @@ import { ToolsPane } from './ToolsPane';
 import type { ToolPage } from './ToolsPane';
 
 type SettingsPage = ToolPage | 'settings' | 'directory' | 'autoUpdate' | 'uninstall' | 'log';
-export type DialogEntry = Extract<SettingsPage, 'settings' | 'directory' | 'log' | 'upgrade' | 'diagnose'>;
+export type DialogEntry = Extract<SettingsPage, 'settings' | 'directory' | 'log' | 'upgrade' | 'diagnose' | 'uninstall'>;
 
 type EntryProps = {
   entry: DialogEntry; installer: Installer; state: InstallerState; onClose: () => void;

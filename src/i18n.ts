@@ -76,6 +76,7 @@ const zh = {
     backHome: '返回首页',
     changeLocal: '更换本地包…',
     retry: '重试',
+    reviewUninstall: '重新确认卸载…',
   },
 
   welcome: {
@@ -233,6 +234,7 @@ const zh = {
     reverify: '已保留安装包。解决读取或校验问题后，可以直接复查原文件。',
     redownload: '校验未通过，安装已阻止。重新下载会删除此架构的缓存包和分片。',
     repick: '已阻止安装，原文件未改动。请选择其他可信来源的安装包。',
+    reconfirm: '再次卸载前，请重新确认卸载范围。清除本地数据的选项已重置。',
   },
 
   feedbackPreview: {
@@ -297,7 +299,7 @@ const zh = {
       auto: { name: '自动下载并安装', desc: '在后台为当前用户更新。应用运行中或需要管理员权限时会改为提醒。' },
     },
 
-    uninstallPageDesc: '将为本机所有用户移除 ChatGPT 应用包及整机预置。Windows 可能会请求管理员权限。',
+    uninstallPageDesc: '将关闭正在运行的 ChatGPT，并为本机所有用户移除应用包及整机预置。请先保存工作。Windows 可能会请求管理员权限。',
     removeDataLabel: '同时清除登录状态与本地数据（无法恢复）',
 
     savingAria: '正在保存',
@@ -384,6 +386,7 @@ const en: Messages = {
     backHome: 'Back to Home',
     changeLocal: 'Choose .msix…',
     retry: 'Retry',
+    reviewUninstall: 'Review uninstall…',
   },
 
   welcome: {
@@ -541,6 +544,7 @@ const en: Messages = {
     reverify: 'The package is still available. Resolve the issue and verify the same file again.',
     redownload: 'Verification failed. A new download deletes the cached package and partial data for this architecture.',
     repick: 'Installation blocked. Your file was left untouched. Choose another trusted package.',
+    reconfirm: 'Review the uninstall options before trying again. The option to delete local data has been reset.',
   },
 
   feedbackPreview: {
@@ -605,7 +609,7 @@ const en: Messages = {
       auto: { name: 'Download & install automatically', desc: 'Updates silently in background; prompts if ChatGPT is running or admin is needed.' },
     },
 
-    uninstallPageDesc: 'Removes the ChatGPT app package and provisioning for all users on this PC. UAC elevation is required.',
+    uninstallPageDesc: 'Save your work first. This closes ChatGPT and removes the app package and provisioning for all users on this PC. Administrator permission is required.',
     removeDataLabel: 'Also delete local login session and chat cache (irreversible)',
 
     savingAria: 'Saving',

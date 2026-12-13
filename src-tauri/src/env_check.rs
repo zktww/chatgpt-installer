@@ -547,6 +547,12 @@ pub fn has_disabled_appx_service() -> bool {
     appx == SvcStart::Disabled || clip == SvcStart::Disabled
 }
 
+/// Only an explicitly disabled local setting is actionable. A licensing
+/// failure, absent setting or managed policy is not evidence for a repair.
+pub(crate) fn sideloading_disabled_locally(gpo: Option<u32>, local: Option<u32>) -> bool {
+    gpo.is_none() && local == Some(0)
+}
+
 /// 供诊断日志头部输出的脱敏系统版本摘要（不含主机名与用户名）。
 pub fn os_summary_line() -> String {
     #[cfg(windows)]
@@ -624,7 +630,7 @@ pub(crate) fn evaluate_appx_readiness(
             .into(),
         );
     }
-    let sideload_off = gpo_allow.is_none() && unlock_allow == Some(0);
+    let sideload_off = sideloading_disabled_locally(gpo_allow, unlock_allow);
 
     match (!disabled.is_empty(), sideload_off, lang) {
         (true, true, Lang::Zh) => (

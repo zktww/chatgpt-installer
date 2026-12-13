@@ -30,6 +30,7 @@ type Screen =
   | { step: 'complete'; version: string; provisionedOnly: boolean; warnings: string[] }
   | { step: 'uninstall'; text: string; removeData: boolean; elevation: Elevation }
   | { step: 'uninstalled'; removeData: boolean; warnings: string[] }
+  | { step: 'error'; source: 'uninstall'; error: AppError; recovery: 'reconfirm' }
   | { step: 'error'; source: Step; error: AppError; retry: Retry; recovery: Recovery };
 
 export type DownloadState = DownloadProgress & {
@@ -179,7 +180,7 @@ export class Installer {
     if (!ready || app?.auto_update_running || this.state.launchStatus === 'pending') return false;
     if (screen.step === 'welcome') return true;
     if (screen.step === 'verify' && !screen.checking && localPackage !== null) return true;
-    if (screen.step === 'error' && localPackage !== null) return true;
+    if (screen.step === 'error' && screen.source !== 'uninstall' && localPackage !== null) return true;
     return false;
   }
 
@@ -681,6 +682,7 @@ export class Installer {
 
   async uninstall(removeData: boolean) {
     if (this.state.screen.step === 'uninstall') return;
+    this.patch({ launchStatus: 'idle', launchCode: undefined });
     this.show({ step: 'uninstall', text: t(this.state.locale).uninstallScreen.uninstallingText, removeData, elevation: null });
     try {
       const warnings = await this.backend.invoke('uninstall_package_cmd', { removeData });
@@ -693,9 +695,14 @@ export class Installer {
       if (problem.code === 'NEED_ELEVATION' && screen.step === 'uninstall') {
         this.patch({ screen: { ...screen, elevation: 'needed' } });
       } else {
-        this.fail(problem, 'welcome', () => this.uninstall(removeData));
+        this.uninstallFailed(problem);
       }
     }
+  }
+
+  private uninstallFailed(error: AppError) {
+    // A failed attempt must not retain permission to delete local data.
+    this.show({ step: 'error', source: 'uninstall', error, recovery: 'reconfirm' });
   }
 
   cancelElevation() {
@@ -716,14 +723,12 @@ export class Installer {
     const action: ResumeAction = screen.step === 'install'
       ? (screen.forceShutdown ? 'install-force' : 'install')
       : screen.removeData ? 'uninstall-data' : 'uninstall';
-    const retry = screen.step === 'install'
-      ? () => this.install()
-      : () => this.uninstall(screen.removeData);
     this.patch({ screen: { ...screen, elevation: 'requesting' } });
     try {
       await this.backend.invoke('restart_elevated_cmd', { action });
     } catch (error) {
-      this.fail(error, screen.step === 'install' ? 'install' : 'welcome', retry, 'ELEVATION_FAILED');
+      if (screen.step === 'uninstall') this.uninstallFailed(appError(error, 'ELEVATION_FAILED'));
+      else this.fail(error, 'install', () => this.install(), 'ELEVATION_FAILED');
     }
   }
 
@@ -755,7 +760,7 @@ export class Installer {
     this.notify('success', t(this.state.locale).notices.dirSaved);
     const { screen } = this.state;
     if (!external && (screen.step === 'environment' || screen.step === 'download' || screen.step === 'verify' ||
-      (screen.step === 'error' && screen.source !== 'welcome'))) {
+      (screen.step === 'error' && screen.source !== 'welcome' && screen.source !== 'uninstall'))) {
       await this.checkEnvironment(true);
     }
     return true;

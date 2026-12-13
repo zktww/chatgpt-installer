@@ -323,6 +323,7 @@ test('VERIFY_COMPONENT_ERROR retries verification in-place without discarding do
   assert.equal(errScreen.step, 'error');
   if (errScreen.step === 'error') {
     assert.equal(errScreen.error.code, 'VERIFY_COMPONENT_ERROR');
+    assert.equal(errScreen.source, 'verify');
     await errScreen.retry();
   }
 
@@ -388,6 +389,21 @@ test('download-only automatically verifies, keeps the file, and cannot dispatch 
   assert.ok(!calls.some(c => ['install_package', 'discard_package', 'set_keep_msix'].includes(c.name)));
   installer.home();
   assert.equal(installer.getSnapshot().mode, 'guided');
+});
+
+test('cross-architecture downloads check, fetch and verify only the requested ARM64 package', async () => {
+  const { installer, calls } = createMockHarness({
+    start_download: () => ({ url: '', dest: 'ChatGPT-arm64.msix', resumed_from: 16, total: 16, complete: true }),
+  });
+  await installer.start();
+  await installer.begin('download', 'arm64');
+  await tick();
+  await installer.verify();
+  assert.deepEqual(calls.filter(c => ['check_env', 'start_download', 'verify_package', 'install_package'].includes(c.name)), [
+    { name: 'check_env', args: { downloadOnly: true, arch: 'arm64' } },
+    { name: 'start_download', args: { mode: 'download', arch: 'arm64' } },
+    { name: 'verify_package', args: { mode: 'download', arch: 'arm64' } },
+  ]);
 });
 
 test('check failure and returning home during a pending quick check cannot begin a download', async () => {
@@ -468,6 +484,35 @@ test('uninstall failure never shows success and cleanup warnings remain visible'
   }
 });
 
+test('uninstall failure and cancelled UAC discard delete permission and report the correct stage', async () => {
+  for (const elevation of [false, true]) {
+    const { installer, calls } = createMockHarness({
+      launch_app: () => { throw { code: 'LAUNCH_UNCONFIRMED', message: 'failed' }; },
+      uninstall_package_cmd: () => {
+        throw { code: elevation ? 'NEED_ELEVATION' : 'UNINSTALL_FAILED', message: 'failed' };
+      },
+      restart_elevated_cmd: () => { throw { code: 'UAC_CANCELLED', message: 'cancelled' }; },
+    });
+    await installer.start();
+    await installer.launch();
+    await installer.uninstall(true);
+    if (elevation) {
+      await installer.elevate();
+      assert.deepEqual(calls.find(c => c.name === 'restart_elevated_cmd')?.args, { action: 'uninstall-data' });
+    }
+    const state = installer.getSnapshot();
+    const { screen } = state;
+    assert.ok(screen.step === 'error' && screen.source === 'uninstall');
+    assert.equal(screen.recovery, 'reconfirm');
+    assert.ok(!('retry' in screen) && !('removeData' in screen));
+    assert.match(feedbackSummary(state), /步骤 · 卸载 ChatGPT/);
+    assert.equal(screen.error.code, elevation ? 'UAC_CANCELLED' : 'UNINSTALL_FAILED');
+    await installer.changeDirectory('D:\\Other');
+    assert.equal(installer.getSnapshot().screen, screen);
+    assert.equal(calls.filter(c => c.name === 'uninstall_package_cmd').length, 1);
+  }
+});
+
 test('recovering a quick install rechecks and verifies without replaying deployment consent', async () => {
   const { installer, calls, emit } = createMockHarness({}, {
     pending: { mode: 'quick', phase: 'install', time: 12, directory: 'D:\\Cache', arch: 'x64' },
@@ -541,7 +586,8 @@ test('an install retry never replays force-close permission after a failure or c
     if (elevation) await installer.elevate();
     const screen = installer.getSnapshot().screen;
     assert.equal(screen.step, 'error');
-    if (screen.step === 'error') await screen.retry();
+    assert.ok(screen.step === 'error' && screen.source === 'install');
+    await screen.retry();
     const retry = installer.getSnapshot().screen;
     assert.ok(retry.step === 'install' && retry.confirmClose);
     assert.deepEqual(calls.filter(c => c.name === 'install_package').map(c => c.args), [
@@ -565,7 +611,7 @@ test('only rejected downloads offer explicit cache removal, IO errors recheck th
         await installer.verify();
       }
       const screen = installer.getSnapshot().screen;
-      assert.ok(screen.step === 'error');
+      assert.ok(screen.step === 'error' && screen.source === 'verify');
       assert.equal(screen.recovery, code === 'BAD_SIGNATURE' ? local ? 'repick' : 'redownload' : 'reverify');
       assert.equal(calls.some(c => c.name === 'discard_package'), false);
       await screen.retry();

@@ -23,8 +23,10 @@ export function feedbackSummary(state: InstallerState, report?: Diagnostics) {
     os + ' · ' + id(arch),
     label.stage + ' · ' + stage,
   ];
-  if (state.localPackage) lines.push(label.source + ' · ' + msg.verify.localBadge);
-  if (state.mode === 'download') lines.push(msg.footer.downloadOnly + ' · ' + id(state.targetArch ?? arch));
+  if (step !== 'uninstall' && step !== 'uninstalled') {
+    if (state.localPackage) lines.push(label.source + ' · ' + msg.verify.localBadge);
+    if (state.mode === 'download') lines.push(msg.footer.downloadOnly + ' · ' + id(state.targetArch ?? arch));
+  }
   if (code) lines.push(label.code + ' · ' + id(code));
   if (app?.registered_version) lines.push(msg.welcome.localPrefix + ' · v' + id(app.registered_version));
   const checks = report?.checks ?? (screen.step === 'environment' ? screen.checks : null);

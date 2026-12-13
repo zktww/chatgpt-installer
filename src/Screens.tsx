@@ -448,7 +448,7 @@ export function ScreenContent({ state, installer, editDirectory }: {
         </>
       );
     case 'error': {
-      const stepLabel = msg.steps[screen.source];
+      const stepLabel = screen.source === 'uninstall' ? msg.uninstallScreen.title : msg.steps[screen.source];
       return (
         <>
           <Heading icon={<ErrorCircle24Regular />}
