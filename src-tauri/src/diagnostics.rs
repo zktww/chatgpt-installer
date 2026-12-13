@@ -292,8 +292,8 @@ mod tests {
             version: "2.0".into(),
             size: 100,
             signature: "Valid".into(),
-            publisher: "omitted".into(),
-            issuer: "omitted".into(),
+            publisher: "fixture-publisher-31b728".into(),
+            issuer: "fixture-issuer-7c069b".into(),
         };
         let v = assemble(
             network("ok"),
@@ -308,7 +308,9 @@ mod tests {
         assert_eq!(status(&v, "cache"), "ok");
         assert_eq!(status(&v, "proxy"), "ok");
         assert_eq!(v["suggestion"], "D:");
-        assert!(!v.to_string().contains("omitted"));
+        let json = v.to_string();
+        assert!(!json.contains("fixture-publisher-31b728"));
+        assert!(!json.contains("fixture-issuer-7c069b"));
         assert_eq!(
             assemble(network("fail"), None, false, true, None, None, None)["ok"],
             false
