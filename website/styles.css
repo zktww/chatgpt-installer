@@ -886,6 +886,12 @@ details p {
   color: var(--muted);
 }
 
+details a {
+  color: var(--brand-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 details code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12.5px;
@@ -980,6 +986,39 @@ footer {
 .foot-disclaimer {
   font-size: 12.5px;
   color: var(--quiet);
+}
+
+/* Manual copy in webviews where clipboard access is unavailable */
+#manual-copy {
+  margin: auto;
+  width: min(480px, calc(100% - 32px));
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--ink);
+  background: var(--card);
+}
+
+#manual-copy:not([open]) {
+  display: none;
+}
+
+#manual-copy::backdrop {
+  background: rgba(15, 36, 29, 0.45);
+}
+
+#manual-copy textarea {
+  display: block;
+  margin: 14px 0;
+  width: 100%;
+  padding: 10px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.5 ui-monospace, Consolas, monospace;
+  overflow-wrap: anywhere;
 }
 
 /* Toast */

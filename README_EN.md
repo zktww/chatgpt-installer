@@ -180,14 +180,19 @@ chatgpt-installer/
 
 ## Common Error Codes
 
+See [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/appxpkg/troubleshooting) for the full list of Windows deployment errors.
+
 | Code | Meaning | Automatic Handling / Resolution |
 | :--- | :--- | :--- |
-| `0x80073D02` | ChatGPT is currently running | Detected before deployment with an in-app confirmation dialog; click **Close & Install** to close cleanly and upgrade |
-| `0x80073CFD` | App sideloading is disabled | Confirm local repairs or contact your administrator if managed by Group Policy |
+| `0x80073CFD` | An installation prerequisite is missing | Check your Windows version, the package requirements and the AppXDeployment-Server event log |
+| `0x80073CFF` | Sideloading or licensing requirements are unmet | On a managed device, contact your administrator. The installer only changes local sideloading settings if policy permits and you confirm the repair. |
+| `0x80073D01` | Policy blocked installation | Give your administrator the error code and ask them to review deployment policy |
+| `0x80073D02` | Required resources are in use | Save your work, close ChatGPT and any other apps listed in the error, then retry. You can also confirm the installer’s prompt to close ChatGPT. |
 | `0x800B0109` | Untrusted certificate chain | Check the certificate chain and package source. Keep the original until you decide to replace it. |
-| `0x80073D28` | Package requires admin rights | Initial registration of the packaged sandbox service requires UAC; click **Continue** to elevate and resume |
-| `0x80070070` / `0x80073CF4` | Insufficient `C:` drive space | Windows unpacks ~2 GB into `C:\Program Files\WindowsApps` even when downloading to another drive; free up space on `C:` |
-| `0x80073CF9` / `0x80070422` | Deployment service disabled | Open `services.msc` and set `AppXSvc`, `ClipSVC`, and `Windows Update` to **Manual**, then retry |
+| `0x80073D28` | A packaged service requires administrator privileges | Confirm the elevation prompt or ask your administrator to install the package |
+| `0x80070070` / `0x80073CF4` | Insufficient disk space | Check the download and installation drives. Windows still needs space to unpack the MSIX on the installation drive if you move the download. |
+| `0x80073CF9` | Package installation failed | Check the AppXDeployment-Server event log for the underlying cause |
+| `0x80070422` | A required service cannot start | Run Diagnostics to check for disabled deployment services. On a managed device, contact your administrator. |
 | `VERIFY_COMPONENT_ERROR` | Verification component unavailable | Check PowerShell in Diagnostics and reverify the original file |
 | `REGISTRATION_UNKNOWN` | Cannot read registration | Check the Start menu and the deployment components for this user |
 | `LAUNCH_UNCONFIRMED` | Process not confirmed | Try opening ChatGPT from Start and run Diagnostics if needed |

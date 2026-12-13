@@ -132,10 +132,10 @@
           },
           {
             "@type": "Question",
-            "name": "手动安装 .msix 提示 0x80073CFD 或 0x80073D02 报错怎么办？",
+            "name": "安装或更新 MSIX 包时报错，如何处理？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "0x80073CFD 表示系统禁用了应用旁加载策略，安装助手会在征得确认后修复本地设置。若组织策略禁止旁加载，请联系管理员；0x80073D02 表示旧版 ChatGPT 正在后台运行，安装助手会在界面内友好提示一键关闭后无缝继续。"
+              "text": "0x80073CFD 安装前置条件未满足。检查 Windows 版本和安装包要求。 0x80073CFF 旁加载或许可要求未满足。受管设备请联系管理员。只有策略允许且你确认修复时，助手才会修改本机旁加载设置。 0x80073D01 策略阻止了安装。请将错误码提供给管理员。 0x80073D02 安装所需的资源正被占用。先保存工作，退出 ChatGPT 和提示中列出的其他应用后重试。"
             }
           },
           {
@@ -231,7 +231,7 @@
             其他渠道：<a href="/dl/chatgpt-installer-setup.exe">安装向导版 (2.2 MB)</a> · <a data-github-portable href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">GitHub 发布直链</a> · <a href="/dl/SHA256SUMS.txt">SHA-256 校验和</a> · <a href="#cli">PowerShell 一行启动</a>
           </p>
           <p class="alt-dl h5-only">
-            需在 Windows 电脑运行 — <button type="button" data-copy-portable data-copy="https://installer.zktww.cn/dl/chatgpt-installer.exe" data-done="已复制直链" data-toast="已复制 .exe 高速下载直链">复制 .exe 高速直链</button>
+            <a href="/dl/chatgpt-installer.exe">下载 Windows 便携版 .exe</a> · <button type="button" data-copy-portable data-copy="https://installer.zktww.cn/dl/chatgpt-installer.exe" data-done="已复制直链" data-toast="已复制 .exe 下载直链">复制 .exe 直链</button>
           </p>
 
           <div class="meta">
@@ -300,7 +300,7 @@
           <div class="row">
             <div class="bad">
               <b>商店报 0x80072EFD，LTSC 系统甚至没有商店</b>
-              <p>一直卡在“正在开始下载”，双击 .msix 又常因未开启旁加载（0x80073CFD）报错</p>
+              <p>商店一直卡在“正在开始下载”，手动安装 .msix 又看不懂错误码</p>
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
@@ -517,8 +517,12 @@
             <p>完全可以。安装助手不依赖 Microsoft Store 或 <code>App Installer</code>，无需切换系统地区，支持 Windows 10（19041 及以上）、Windows 11 以及无商店的企业版 LTSC。</p>
           </details>
           <details>
-            <summary>遇到 0x80073CFD 或 0x80073D02 安装报错怎么处理？</summary>
-            <p><code>0x80073CFD</code> 代表系统禁用了应用旁加载，确认后可修复本地设置。若组织策略禁止旁加载，请联系管理员；<code>0x80073D02</code> 代表旧版 ChatGPT 正在运行，按弹窗提示点击「关闭并安装」即可自动处理。</p>
+            <summary>安装或更新 MSIX 包时报错，如何处理？</summary>
+            <p><code>0x80073CFD</code> 安装前置条件未满足。检查 Windows 版本和安装包要求。</p>
+            <p><code>0x80073CFF</code> 旁加载或许可要求未满足。受管设备请联系管理员。只有策略允许且你确认修复时，助手才会修改本机旁加载设置。</p>
+            <p><code>0x80073D01</code> 策略阻止了安装。请将错误码提供给管理员。</p>
+            <p><code>0x80073D02</code> 安装所需的资源正被占用。先保存工作，退出 ChatGPT 和提示中列出的其他应用后重试。</p>
+            <p><a href="https://learn.microsoft.com/en-us/windows/win32/appxpkg/troubleshooting" target="_blank" rel="noopener">查看微软应用部署错误码说明</a></p>
           </details>
           <details>
             <summary>首次双击提示“Windows 已保护你的电脑”是怎么回事？</summary>
@@ -567,5 +571,12 @@
       <p class="foot-disclaimer">免责声明：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属、合作或官方背书关系。ChatGPT 名称与图标为 OpenAI 的商标，仅用于标识所安装的官方客户端；安装完成后仍需登录你自己的 OpenAI 账号使用。</p>
     </div>
   </footer>
+  <dialog id="manual-copy" aria-labelledby="copy-label">
+    <form method="dialog">
+      <label id="copy-label" for="copy-text">无法自动复制，请手动复制下方内容。</label>
+      <textarea id="copy-text" readonly spellcheck="false"></textarea>
+      <button class="btn btn-primary">关闭</button>
+    </form>
+  </dialog>
 </body>
 </html>

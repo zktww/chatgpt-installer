@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ChatGPT Desktop Installer for Windows — Install &amp; Update Official ChatGPT Without Microsoft Store</title>
   <meta name="description" content="Independent, open-source Windows utility to download, verify (4-step Authenticode &amp; manifest check), install, and update the official ChatGPT desktop MSIX directly from OpenAI's CDN — no Microsoft Store required. Supports resumable downloads, Windows LTSC, ARM64, and guided 0x80073CFD troubleshooting.">
-  <meta name="keywords" content="ChatGPT Windows installer, install ChatGPT without Microsoft Store, ChatGPT MSIX download, ChatGPT Windows LTSC, 0x80073CFD fix, 0x80072EFD Microsoft Store, official ChatGPT desktop app Windows, OpenAI Windows app updater">
+  <meta name="keywords" content="ChatGPT Windows installer, install ChatGPT without Microsoft Store, ChatGPT MSIX download, ChatGPT Windows LTSC, 0x80073CFD troubleshooting, 0x80072EFD Microsoft Store, official ChatGPT desktop app Windows, OpenAI Windows app updater">
   <meta name="theme-color" content="#0f8f6e">
   <meta name="google-site-verification" content="AsgB1V6sorB264nES8s9DBdKD9AM3kOuSO638bPIyX0">
   <meta name="msvalidate.01" content="69DBD8B0D2C214B388DB931B3F2DF43D">
@@ -103,10 +103,10 @@
           },
           {
             "@type": "Question",
-            "name": "How does it fix MSIX errors 0x80073CFD and 0x80073D02?",
+            "name": "How do I troubleshoot MSIX installation or update errors?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Error 0x80073CFD can indicate disabled sideloading. Confirm local repairs or contact your administrator if managed by Group Policy. Error 0x80073D02 means ChatGPT is currently running; the installer prompts you cleanly to close and update in place."
+              "text": "0x80073CFD An installation prerequisite is missing. Check your Windows version and the package requirements. 0x80073CFF Check sideloading or licensing requirements. On a managed device, contact your administrator. The installer only changes local sideloading settings if policy permits and you confirm the repair. 0x80073D01 Policy blocked installation. Contact your administrator with this code. 0x80073D02 Required resources are in use. Save your work, close ChatGPT and any other apps listed in the error, then retry."
             }
           },
           {
@@ -146,7 +146,7 @@
         <a href="#faq">FAQ</a>
       </nav>
       <div class="nav-cta">
-        <a class="lang-switch" href="/" hreflang="zh-CN" lang="zh-CN" title="切换至简体中文">中文</a>
+        <a class="lang-switch" href="/?lang=zh" hreflang="zh-CN" lang="zh-CN" title="切换至简体中文">中文</a>
         <a class="btn btn-ghost pc-only" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
           GitHub
@@ -194,7 +194,7 @@
             Other channels: <a href="/dl/chatgpt-installer-setup.exe">NSIS Setup Wizard (2.2 MB)</a> · <a data-github-portable href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">Direct GitHub Release</a> · <a href="/dl/SHA256SUMS.txt">SHA-256</a> · <a href="#cli">PowerShell one-liner</a>
           </p>
           <p class="alt-dl h5-only">
-            Requires a Windows 10/11 PC — <button type="button" data-copy-portable data-copy="https://installer.zktww.cn/dl/chatgpt-installer.exe" data-done="Copied .exe URL" data-toast="Copied direct .exe download URL">copy direct .exe URL</button>
+            <a href="/dl/chatgpt-installer.exe">Download portable Windows .exe</a> · <button type="button" data-copy-portable data-copy="https://installer.zktww.cn/dl/chatgpt-installer.exe" data-done="Copied .exe URL" data-toast="Copied direct .exe download URL">Copy .exe URL</button>
           </p>
 
           <div class="meta">
@@ -263,7 +263,7 @@
           <div class="row">
             <div class="bad">
               <b>Store error 0x80072EFD, or Windows LTSC with no Store at all</b>
-              <p>Stuck on "Starting download", while manual .msix double-clicks fail with 0x80073CFD sideload blocks</p>
+              <p>The Store stalls on “Starting download” and manual MSIX installation returns an unfamiliar error code.</p>
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
@@ -480,8 +480,12 @@
             <p>Yes. It has zero dependency on Microsoft Store or <code>App Installer</code>, working out of the box on Windows 10 (build 19041+), Windows 11, and Windows Enterprise LTSC.</p>
           </details>
           <details>
-            <summary>How does it handle errors 0x80073CFD and 0x80073D02?</summary>
-            <p><code>0x80073CFD</code> can indicate disabled sideloading. Confirm local repairs or contact your administrator if managed by Group Policy. <code>0x80073D02</code> means ChatGPT is currently running; an in-app prompt lets you close it cleanly and continue.</p>
+            <summary>How do I troubleshoot MSIX installation or update errors?</summary>
+            <p><code>0x80073CFD</code> An installation prerequisite is missing. Check your Windows version and the package requirements.</p>
+            <p><code>0x80073CFF</code> Check sideloading or licensing requirements. On a managed device, contact your administrator. The installer only changes local sideloading settings if policy permits and you confirm the repair.</p>
+            <p><code>0x80073D01</code> Policy blocked installation. Contact your administrator with this code.</p>
+            <p><code>0x80073D02</code> Required resources are in use. Save your work, close ChatGPT and any other apps listed in the error, then retry.</p>
+            <p><a href="https://learn.microsoft.com/en-us/windows/win32/appxpkg/troubleshooting" target="_blank" rel="noopener">View deployment error codes on Microsoft Learn</a></p>
           </details>
           <details>
             <summary>Why does Windows SmartScreen show up on first launch?</summary>
@@ -524,11 +528,18 @@
           <a href="https://github.com/zktww/chatgpt-installer/issues" target="_blank" rel="noopener">Issues</a>
           <a href="https://linux.do/" target="_blank" rel="noopener">LINUX DO</a>
           <a href="/llms.txt">llms.txt</a>
-          <a href="/" hreflang="zh-CN" lang="zh-CN">简体中文</a>
+          <a href="/?lang=zh" hreflang="zh-CN" lang="zh-CN">简体中文</a>
         </div>
       </div>
       <p class="foot-disclaimer">Disclaimer: Independent open-source project, not affiliated with, endorsed by, or sponsored by OpenAI or Microsoft. ChatGPT is a trademark of OpenAI and is used solely to identify the official client installed by this utility.</p>
     </div>
   </footer>
+  <dialog id="manual-copy" aria-labelledby="copy-label">
+    <form method="dialog">
+      <label id="copy-label" for="copy-text">Automatic copying failed. Copy the text below manually.</label>
+      <textarea id="copy-text" readonly spellcheck="false"></textarea>
+      <button class="btn btn-primary">Close</button>
+    </form>
+  </dialog>
 </body>
 </html>

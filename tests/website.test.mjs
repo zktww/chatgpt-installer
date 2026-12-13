@@ -89,3 +89,24 @@ test('both site translations keep release sync markers without claiming live dat
     assert.match(html, /<p>[^<]*Google Analytics/);
   }
 });
+
+test('both MSIX FAQs distinguish prerequisites, licensing, policy and resources in use', () => {
+  for (const path of ['website/index.html', 'website/en/index.html']) {
+    const html = readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+    const metadata = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+    const faq = metadata['@graph'].find(entry => entry['@type'] === 'FAQPage');
+    const answer = faq.mainEntity.find(entry => entry.acceptedAnswer.text.includes('0x80073CFD'));
+    const visible = html.match(/<details\b[^>]*>[\s\S]*?<\/details>/g)
+      .find(block => block.includes('<code>0x80073CFD</code>'));
+    assert.ok(visible && answer, 'Missing MSIX troubleshooting FAQ in ' + path);
+    assert.ok(visible.includes(answer.name));
+    assert.ok(visible.includes('https://learn.microsoft.com/en-us/windows/win32/appxpkg/troubleshooting'));
+    const advice = new Map([...visible.matchAll(/<code>(0x[0-9A-F]+)<\/code> ([^<]+)<\/p>/g)]
+      .map(([, code, text]) => [code, text]));
+    assert.match(advice.get('0x80073CFD'), /前置条件|prerequisite/i);
+    assert.match(advice.get('0x80073CFF'), /旁加载.*许可|sideloading.*licensing/i);
+    assert.match(advice.get('0x80073D01'), /策略.*管理员|policy.*administrator/i);
+    assert.match(advice.get('0x80073D02'), /资源.*占用|resources.*in use/i);
+    assert.equal(answer.acceptedAnswer.text, [...advice].map(pair => pair.join(' ')).join(' '));
+  }
+});

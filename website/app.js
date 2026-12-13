@@ -40,13 +40,32 @@
     ta.style.position = 'fixed';
     ta.style.top = '0';
     ta.style.opacity = '0';
+    const previous = document.activeElement;
     document.body.appendChild(ta);
-    ta.focus();
-    ta.select();
-    ta.setSelectionRange(0, text.length);
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    if (!ok) throw new Error('copy failed');
+    try {
+      ta.focus({ preventScroll: true });
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      if (!document.execCommand('copy')) throw new Error('copy failed');
+    } finally {
+      ta.remove();
+      previous?.focus({ preventScroll: true });
+    }
+  }
+
+  function showManualCopy(text) {
+    const dialog = document.getElementById('manual-copy');
+    if (typeof dialog?.showModal !== 'function') {
+      window.prompt(document.getElementById('copy-label')?.textContent || 'Copy', text);
+      return;
+    }
+    const field = dialog.querySelector('textarea');
+    field.value = text;
+    field.rows = text.length > 100 ? 7 : 3;
+    dialog.showModal();
+    field.focus();
+    field.select();
+    field.setSelectionRange(0, text.length);
   }
 
   function compareVersion(remoteTag, currentTag) {
@@ -126,10 +145,9 @@
   void syncLatestVersion();
 
   document.addEventListener('click', async (event) => {
-    const langLink = event.target.closest('.lang-switch[href]');
+    const langLink = event.target.closest('a[hreflang]');
     if (langLink) {
-      const targetHref = langLink.getAttribute('href') || '';
-      const nextLang = targetHref.includes('/en') ? 'en' : 'zh';
+      const nextLang = langLink.hreflang === 'en' ? 'en' : 'zh';
       try {
         localStorage.setItem('installer_lang', nextLang);
       } catch {
@@ -197,7 +215,7 @@
         }, 2000);
       }
     } catch {
-      showToast(value);
+      showManualCopy(value);
     }
   });
 })();
