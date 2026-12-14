@@ -63,11 +63,19 @@ try {
 
   await settings('安装诊断');
   await dialog.getByText('无阻塞项', { exact: true }).waitFor();
+  const summaryBar = dialog.locator('.diagnostics-summary');
+  const results = dialog.locator('.diagnostics-content');
+  assert.deepEqual(await summaryBar.locator('.diagnostics-counts span').allTextContents(), ['1 项提醒', '9 项通过']);
+  assert.equal(await results.locator('li').count(), 10);
+  assert.equal(await results.locator('li strong').first().textContent(), '管理员权限');
+  await capture('diagnostics');
   await button('预览反馈内容').click();
   const scope = dialog.locator('select');
   const draft = dialog.locator('textarea');
   await scope.selectOption('report');
-  assert.equal(JSON.parse(await draft.inputValue()).ok, true);
+  const rawReport = JSON.parse(await draft.inputValue());
+  assert.equal(rawReport.ok, true);
+  assert.equal(rawReport.checks[0].id, 'os', 'Visual sorting preserves the original report');
   await button('返回').click();
   await dialog.getByText('无阻塞项', { exact: true }).waitFor();
   await close();
@@ -113,6 +121,56 @@ try {
   const scenario = async (name, lang = 'zh') => {
     await page.goto(url + '/?self_update=0&lang=' + lang + '&scenario=' + name);
   };
+  await scenario('diagnosis-fail', 'en');
+  await button('Settings').click();
+  await dialog.getByRole('button', { name: 'Diagnostics' }).click();
+  await summaryBar.getByText('Action required').waitFor();
+  assert.deepEqual(await summaryBar.locator('.diagnostics-counts span').allTextContents(), ['2 failed', '2 notes', '6 passed']);
+  assert.deepEqual(await results.locator('.diagnostics-issues li').evaluateAll(rows => rows.map(row => row.dataset.status)),
+    ['fail', 'fail', 'warn', 'warn']);
+  await capture('diagnostics-blocked');
+  const disclosure = results.locator('summary');
+  const passedChecks = results.locator('details ul');
+  assert.ok(!await passedChecks.isVisible());
+  await disclosure.focus();
+  await page.keyboard.press('Enter');
+  await passedChecks.waitFor();
+  assert.equal(await passedChecks.locator('li').count(), 6);
+  const layout = await dialog.evaluate(el => {
+    const list = el.querySelector('.diagnostics-content');
+    const footer = el.querySelector('.diagnostics-actions');
+    const original = footer.getBoundingClientRect().top;
+    list.scrollTop = list.scrollHeight;
+    return {
+      listScrolls: list.scrollTop > 0,
+      textFits: list.scrollWidth <= list.clientWidth,
+      fixed: footer.getBoundingClientRect().top === original,
+      bottomSpace: el.getBoundingClientRect().bottom - footer.getBoundingClientRect().bottom,
+    };
+  });
+  assert.ok(layout.listScrolls && layout.textFits && layout.fixed && layout.bottomSpace >= 12, JSON.stringify(layout));
+  await button('Re-check').click();
+  await summaryBar.getByText('Action required').waitFor();
+  assert.equal(await results.evaluate(el => el.scrollTop), 0);
+  await button('Use folder').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await button('Settings').click();
+  await dialog.getByRole('button', { name: 'Diagnostics' }).click();
+  await summaryBar.getByText('1 failed', { exact: true }).waitFor();
+  assert.equal(await button('Use folder').count(), 0);
+
+  await scenario('diagnosis-error');
+  await settings('安装诊断');
+  await dialog.getByText(/无法读取系统信息/).waitFor();
+  assert.ok(await button('预览反馈内容').isDisabled());
+  await button('重新检测').click();
+  await summaryBar.getByText('无阻塞项').waitFor();
+  await close();
+  await scenario('diagnosis-ok');
+  await settings('安装诊断');
+  await summaryBar.getByText('10 项通过').waitFor();
+  assert.equal(await results.locator('.diagnostics-issues').count(), 0);
+  await close();
   const primary = page.locator('.footer-actions .primary-cta');
   await scenario('uninstall-uac');
   await settings('卸载…');
@@ -172,7 +230,7 @@ try {
   await button('关闭').click();
   await button('安装诊断').click();
   await dialog.getByText('无阻塞项', { exact: true }).waitFor();
-  await dialog.getByRole('button', { name: '取消', exact: true }).click();
+  await dialog.getByRole('button', { name: '关闭', exact: true }).click();
   await button('重新校验').click();
   await button('安装').waitFor();
   await scenario('corrupt', 'en');

@@ -237,6 +237,14 @@ const zh = {
     reconfirm: '再次卸载前，请重新确认卸载范围。清除本地数据的选项已重置。',
   },
 
+  diagnostics: {
+    clear: '无阻塞项', blocked: '需要处理', loading: '正在检查安装环境…',
+    unavailable: '未能完成检测', empty: '没有收到检测结果，请重新检测。',
+    passed: (n: number) => `${n} 项通过`, warnings: (n: number) => `${n} 项提醒`, failed: (n: number) => `${n} 项未通过`,
+    passedGroup: (n: number) => `已通过的检查（${n}）`,
+    folder: '可用备用目录', useFolder: '使用此目录', results: '检测结果',
+  },
+
   feedbackPreview: {
     title: '预览反馈内容', scope: '包含的内容', edit: '可编辑，复制前请检查个人信息',
     privacy: '默认只整理问题摘要。日志可能包含文件名或路径，仅在本机预览，不会自动发送。',
@@ -546,6 +554,14 @@ const en: Messages = {
     redownload: 'Verification failed. A new download deletes the cached package and partial data for this architecture.',
     repick: 'Installation blocked. Your file was left untouched. Choose another trusted package.',
     reconfirm: 'Review the uninstall options before trying again. The option to delete local data has been reset.',
+  },
+
+  diagnostics: {
+    clear: 'No blockers', blocked: 'Action required', loading: 'Checking installation requirements…',
+    unavailable: 'Check incomplete', empty: 'No results received. Run diagnostics again.',
+    passed: (n: number) => `${n} passed`, warnings: (n: number) => n === 1 ? '1 note' : `${n} notes`, failed: (n: number) => `${n} failed`,
+    passedGroup: (n: number) => `Passed checks (${n})`,
+    folder: 'Suggested folder', useFolder: 'Use folder', results: 'Check results',
   },
 
   feedbackPreview: {

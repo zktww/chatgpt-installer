@@ -1,0 +1,137 @@
+/* Reserve the surface padding and window margins before sizing the scroll area. */
+.settings-surface.fui-DialogSurface:has(.diagnostics-body) {
+  width: min(676px, 100vw - 40px);
+  max-width: none;
+  padding: 20px 24px;
+}
+
+.diagnostics-body.fui-DialogBody {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 12px;
+  max-height: calc(100dvh - 84px);
+}
+
+.diagnostics-body .fui-DialogTitle { align-self: center; }
+.diagnostics-body .fui-DialogTitle__action .fui-Button { min-height: 30px; }
+
+.diagnostics-summary {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  color: var(--brand-ink);
+  background: var(--brand-tint);
+}
+
+.diagnostics-summary[data-tone="danger"] {
+  color: var(--danger-ink);
+  background: var(--danger-tint);
+}
+
+.diagnostics-summary[data-tone="checking"] { background: var(--workspace-bg); }
+.diagnostics-summary strong { font-size: 15px; font-weight: 650; }
+.diagnostics-counts { margin-inline-start: auto; font-size: 13px; color: var(--muted); }
+.diagnostics-counts span + span::before { content: '·'; margin-inline: 9px; }
+
+.diagnostics-body .diagnostics-content {
+  grid-row: 3;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+  line-height: 1.48;
+  overflow-wrap: anywhere;
+}
+
+.diagnostics-content .fui-Skeleton { display: grid; gap: 22px; padding: 12px; }
+.diagnostics-content .fui-SkeletonItem:nth-child(even) { width: 82%; }
+.diagnostics-content > [role="alert"] { padding: 12px 4px; }
+
+.diagnostics-list { padding: 0; list-style: none; }
+.diagnostics-list li {
+  display: grid;
+  grid-template-columns: 20px 182px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  padding: 6px 12px;
+}
+
+.diagnostics-list:not(.diagnostics-issues) li + li { border-top: 1px solid var(--surface-border); }
+.diagnostics-issues li {
+  grid-template-columns: 20px minmax(0, 1fr);
+  row-gap: 2px;
+  border-radius: 8px;
+  padding-block: 8px;
+  margin-bottom: 6px;
+}
+
+.diagnostics-issues p { grid-column: 2; text-wrap: balance; }
+.diagnostics-list [data-status="warn"] { background: color-mix(in srgb, var(--warning-tint) 64%, transparent); }
+.diagnostics-list [data-status="fail"] { background: color-mix(in srgb, var(--danger-tint) 54%, transparent); }
+.diagnostics-list [data-status="warn"] .diagnostics-icon { color: var(--warning-ink); }
+.diagnostics-list [data-status="fail"] .diagnostics-icon { color: var(--danger-ink); }
+.diagnostics-icon { display: inline-flex; color: var(--green-ink); }
+.diagnostics-list strong { font-weight: 600; }
+.diagnostics-list p { color: var(--muted); }
+
+.diagnostics-passed summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 7px;
+}
+
+.diagnostics-passed summary:hover { background: var(--workspace-bg); }
+.diagnostics-passed summary:focus-visible { outline: 2px solid var(--colorStrokeFocus2); outline-offset: -2px; }
+.diagnostics-passed[open] summary svg { transform: rotate(180deg); }
+
+.diagnostics-folder {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.diagnostics-body .diagnostics-actions {
+  grid-row: 4;
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  justify-content: space-between;
+  flex-direction: row;
+  padding-top: 14px;
+  border-top: 1px solid var(--surface-border);
+}
+
+@media (max-height: 575px) {
+  .settings-surface.fui-DialogSurface:has(.diagnostics-body) { padding-block: 16px; }
+  .diagnostics-body.fui-DialogBody { gap: 8px; max-height: calc(100dvh - 64px); }
+  .diagnostics-summary { min-height: 44px; padding-block: 8px; }
+  .diagnostics-list li { padding-block: 5px; }
+  .diagnostics-issues li { margin-bottom: 4px; }
+  .diagnostics-body .diagnostics-actions { padding-top: 10px; }
+}
+
+@media (max-width: 620px) {
+  .settings-surface.fui-DialogSurface:has(.diagnostics-body) { padding-inline: 16px; }
+  .diagnostics-list li { grid-template-columns: 20px minmax(0, 1fr); padding-block: 9px; }
+  .diagnostics-list p { grid-column: 2; margin-top: 2px; }
+  .diagnostics-summary { flex-wrap: wrap; gap: 6px; }
+  .diagnostics-counts { flex-basis: 100%; padding-inline-start: 30px; }
+}
+
+@media (forced-colors: active) {
+  .diagnostics-summary, .diagnostics-list li { border: 1px solid CanvasText; }
+}

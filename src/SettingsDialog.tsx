@@ -7,6 +7,7 @@ import {
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState } from 'react';
 import { appError } from './backend';
+import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { FeedbackPreview } from './FeedbackPreview';
 import type { AutoMode, Diagnostics } from './backend';
 import { t } from './i18n';
@@ -16,7 +17,7 @@ import type { Installer, InstallerState } from './installer';
 import { ToolsPane } from './ToolsPane';
 import type { ToolPage } from './ToolsPane';
 
-type SettingsPage = ToolPage | 'settings' | 'directory' | 'autoUpdate' | 'uninstall' | 'log';
+type SettingsPage = ToolPage | 'diagnose' | 'settings' | 'directory' | 'autoUpdate' | 'uninstall' | 'log';
 export type DialogEntry = Extract<SettingsPage, 'settings' | 'directory' | 'log' | 'upgrade' | 'diagnose' | 'uninstall'>;
 
 type EntryProps = {
@@ -171,6 +172,13 @@ function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: Entry
       onBack={lastReport ? () => navigate('diagnose') : onClose} />;
   }
 
+  if (page === 'diagnose') {
+    return <DiagnosticsPanel {...{ installer, state, busy, setBusy, titleRef }}
+      initialReport={lastReport}
+      onPreview={report => { setLastReport(report); navigate('log'); }}
+      onBack={back} backLabel={entry === 'settings' ? s.back : msg.footer.close} onClose={onClose} />;
+  }
+
   const modeOptions: { value: AutoMode; name: string; desc: string }[] = [
     { value: 'off', ...s.modes.off },
     { value: 'notify', ...s.modes.notify },
@@ -271,9 +279,8 @@ function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: Entry
             </div>
           </div>
         )}
-        {(page === 'diagnose' || page === 'history' || page === 'cache' || page === 'upgrade') && (
-          <ToolsPane {...{ page, installer, state, busy, setBusy, onClose }} initialReport={lastReport}
-            onPreview={report => { setLastReport(report); navigate('log'); }} />
+        {(page === 'history' || page === 'cache' || page === 'upgrade') && (
+          <ToolsPane {...{ page, installer, state, busy, setBusy, onClose }} />
         )}
         {page === 'directory' && (
           <>

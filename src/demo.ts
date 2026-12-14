@@ -27,6 +27,7 @@ export function createDemoBackend(): InstallerBackend {
   let installedVersion: string | null = scenario === 'first' ? null
     : scenario === 'current' || scenario === 'offline' ? LATEST_VERSION : '1.2025.301.0';
   let verifyFailure = scenario === 'component' || scenario === 'corrupt';
+  let diagnosisError = scenario === 'diagnosis-error';
   let uninstallNeedsAdmin = scenario === 'uninstall-uac';
   let autoMode: AutoMode = 'off';
   let selfUpdateEnabled = true;
@@ -48,10 +49,60 @@ export function createDemoBackend(): InstallerBackend {
         partial: saved[arch] < PACKAGE_SIZE ? saved[arch] : 0, saved: saved[arch],
       })) };
   }
+  async function diagnose() {
+    const checks = await handlers.check_env({ downloadOnly: false });
+    const tr = (zh: string, en: string) => effectiveLang === 'zh' ? zh : en;
+    if (diagnosisError) {
+      diagnosisError = false;
+      throw {
+        code: 'DIAGNOSIS_FAILED',
+        message: tr('无法读取系统信息', 'Could not read system information'),
+        hint: tr('请稍后重新检测。', 'Try running diagnostics again in a moment.'),
+      };
+    }
+    const blocked = scenario === 'diagnosis-fail';
+    const lowSpace = blocked && !directory.toLowerCase().startsWith('d:');
+    for (const check of checks) {
+      if (check.id === 'admin' && scenario === 'diagnosis-ok') {
+        check.status = 'ok';
+        check.detail = tr('当前已具备管理员权限', 'Running with administrator privileges');
+      }
+      if (check.id === 'disk' && blocked) {
+        check.status = lowSpace ? 'fail' : 'ok';
+        check.detail = lowSpace
+          ? tr('C: 盘可用 3.2 GB（需要 ≥ 4 GB）', 'Drive C: 3.2 GB free (requires ≥ 4 GB)')
+          : tr('下载盘 D: 可用 128.4 GB，系统盘 C: 可用 3.2 GB', 'Download drive D: 128.4 GB free. System drive C: 3.2 GB free.');
+      }
+      if (check.id === 'net' && blocked) {
+        check.status = 'fail';
+        check.detail = tr(
+          '无法连接官方 CDN。请检查网络和代理设置，确认可以访问 persistent.oaistatic.com 后重新检测。',
+          'Could not connect to the official CDN. Check your network and proxy settings, then make sure your device can reach persistent.oaistatic.com before running diagnostics again.',
+        );
+      }
+    }
+    checks.push(
+      { id: 'dns', title: 'DNS', detail: 'persistent.oaistatic.com · 4 ms', status: 'ok' },
+      { id: 'proxy', title: tr('系统与环境代理', 'System and environment proxy'),
+        detail: blocked
+          ? tr('检测到代理配置，请确认代理可用并允许访问官方 CDN。', 'Check the configured proxy and its access to the official CDN.')
+          : tr('未发现显式代理配置。', 'No explicit proxy configuration detected.'),
+        status: blocked ? 'warn' : 'ok' },
+      { id: 'components', title: 'PowerShell / Authenticode',
+        detail: tr('签名与应用部署组件可用', 'Signature and deployment commands available'), status: 'ok' },
+      { id: 'installed', title: tr('当前用户注册版本', 'Current user registration'),
+        detail: installedVersion ?? tr('未检测到已注册版本', 'No registration detected'), status: 'ok' },
+    );
+    return {
+      ok: !checks.some(check => check.status === 'fail'), checks,
+      suggestion: lowSpace ? overview().suggestion : null,
+      os: 'Windows 11 24H2 (Build 26100)', architecture: 'x64', installer: import.meta.env.PACKAGE_VERSION,
+    };
+  }
   const handlers: CommandHandlers = {
     update_installer: () => { throw new Error(effectiveLang === 'zh' ? '演示模式无法升级' : 'Updates disabled in demo mode'); },
     tools_action: async ({ action, arch = 'x64', value }) => {
-      if (action === 'diagnose') return { ok: true, checks: await handlers.check_env({ downloadOnly: false }), suggestion: overview().suggestion, os: 'Windows 11', architecture: 'x64', installer: import.meta.env.PACKAGE_VERSION };
+      if (action === 'diagnose') return diagnose();
       if (action === 'limit') limit = value ?? 0;
       if (action === 'dismiss') pending = null;
       if (action === 'clean-file' || action === 'clean-part') saved[arch] = 0;

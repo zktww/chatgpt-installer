@@ -1,21 +1,19 @@
 import { Badge, Button, MessageBar, MessageBarBody, Select, Spinner } from '@fluentui/react-components';
 import { useEffect, useState } from 'react';
 import { appError } from './backend';
-import type { Architecture, Diagnostics, Overview, ToolRequest } from './backend';
+import type { Architecture, Overview, ToolRequest } from './backend';
 import type { Installer, InstallerState } from './installer';
 import { t } from './i18n';
 import './tools.css';
 
-export type ToolPage = 'cache' | 'diagnose' | 'history' | 'upgrade';
+export type ToolPage = 'cache' | 'history' | 'upgrade';
 type Props = {
   page: ToolPage; installer: Installer; state: InstallerState; busy: boolean;
   setBusy: (busy: boolean) => void; onClose: () => void;
-  initialReport?: Diagnostics; onPreview: (report: Diagnostics) => void;
 };
 
-export function ToolsPane({ page, installer, state, busy, setBusy, onClose, initialReport, onPreview }: Props) {
+export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Props) {
   const [data, setData] = useState<Overview>();
-  const [report, setReport] = useState<Diagnostics | undefined>(initialReport);
   const [message, setMessage] = useState<{ text: string; intent: 'success' | 'error' }>();
   const [confirm, setConfirm] = useState<ToolRequest>();
   const zh = state.locale === 'zh';
@@ -40,13 +38,11 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose, init
   const request = (action: ToolRequest) => run(async () => {
     const result = await installer.tools(action);
     if ('entries' in result) setData(result);
-    else if ('checks' in result) setReport(result);
     else if ('path' in result) success(tr('离线套件已导出至 ', 'Offline bundle saved to ') + result.path);
-    else success(tr('验签通过', 'Verified') + ' · ' + result.identity + ' v' + result.version);
+    else if ('identity' in result) success(tr('验签通过', 'Verified') + ' · ' + result.identity + ' v' + result.version);
   });
   useEffect(() => {
-    if (page === 'diagnose' && initialReport) return;
-    if (page !== 'upgrade') void request({ action: page === 'diagnose' ? 'diagnose' : 'overview' });
+    if (page !== 'upgrade') void request({ action: 'overview' });
   }, [page]);
 
   function start(arch: Architecture, cachedPath?: string) {
@@ -55,7 +51,7 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose, init
     else void installer.begin('download', arch, true);
   }
 
-  const suggestion = report?.suggestion ?? data?.suggestion;
+  const suggestion = data?.suggestion;
   const labels: Record<string, string> = {
     unknown: tr('版本未确认', 'Unconfirmed'), absent: tr('未安装', 'Not installed'),
     current: tr('已是最新', 'Current'), available: tr('有可用更新', 'Update available'),
@@ -67,19 +63,6 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose, init
     <div className="tool-pane">
       {busy && <Spinner size="tiny" label={tr('正在处理…', 'Working…')} />}
       {message && <MessageBar intent={message.intent} layout="multiline"><MessageBarBody>{message.text}</MessageBarBody></MessageBar>}
-      {page === 'diagnose' && report && <>
-        <div className="tool-actions">
-          <Badge color={report.ok ? 'success' : 'warning'}>{report.ok ? tr('无阻塞项', 'No blockers') : tr('需要处理', 'Action required')}</Badge>
-          <Button size="small" disabled={busy} onClick={() => void request({ action: 'diagnose' })}>{t(state.locale).footer.recheck}</Button>
-          <Button size="small" disabled={busy} onClick={() => onPreview(report)}>{t(state.locale).feedbackPreview.title}</Button>
-        </div>
-        {report.checks.map(item => <div className="tool-line" key={item.id}>
-          <div><strong>{item.title}</strong><p>{item.detail}</p></div>
-          <Badge color={item.status === 'fail' ? 'danger' : item.status === 'warn' ? 'warning' : 'success'}>
-            {t(state.locale).checkStatus[item.status]}
-          </Badge>
-        </div>)}
-      </>}
       {page === 'cache' && data && <>
         <div className="tool-line">
           <div><strong>{tr('缓存占用', 'Cache usage')} · {mb(data.entries.reduce((n, e) => n + e.bytes + e.partial, 0))}</strong>
