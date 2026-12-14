@@ -7,12 +7,12 @@
 - Website (EN): https://installer.zktww.cn/en/
 - GitHub Repository: https://github.com/zktww/chatgpt-installer
 - Latest Releases: https://github.com/zktww/chatgpt-installer/releases/latest
-- Direct Portable Download (Edge-accelerated 6.0 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer.exe
-- Direct NSIS Setup Download (2.2 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer-setup.exe
+- Direct Portable Download (Edge-accelerated 6.9 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer.exe
+- Direct NSIS Setup Download (2.4 MB `.exe`): https://installer.zktww.cn/dl/chatgpt-installer-setup.exe
 - Installer release SHA-256 checksums: https://installer.zktww.cn/dl/SHA256SUMS.txt
 - GitHub Release Portable Download: https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe
 - WinGet Package ID: `zktww.ChatGPTInstaller`
-- Current Version: v1.7.3
+- Current Version: v1.8.0
 - Supported OS: Windows 10 (Build 19041 / 2004+) & Windows 11, including Windows Enterprise LTSC / systems without Microsoft Store
 - ChatGPT packages: x64 & ARM64 (auto-detected via Win32 `IsWow64Process2`)
 - UI Languages: Native English & Simplified Chinese (auto-detected from Windows UI language, switchable in-app)
@@ -33,7 +33,7 @@
 
 ## 快速安装方式 (Quick Start)
 
-- 便携单文件版（推荐）：下载 `chatgpt-installer.exe`（约 6.0 MB）双击运行，免安装即开即用
+- 便携单文件版（推荐）：下载 `chatgpt-installer.exe`（约 6.9 MB）双击运行，免安装即开即用
 - PowerShell 下载与校验命令见 https://installer.zktww.cn/#cli 。命令会将便携版助手与同一版本的 SHA256SUMS.txt 比对，匹配后启动。来源不明或摘要不符请勿运行。
 - WinGet 命令：`winget install zktww.ChatGPTInstaller`
 - 无头命令行模式（脚本与企业运维）：`--download-only` 仅下载并校验，`--check --json` 输出结构化结果。`chatgpt-installer.exe --check`（退出码 `0`=已确认最新，`10`=有更新或未安装，`1`=离线或失败）、`chatgpt-installer.exe --install --silent`（可选 `--force-close`、`--local-msix=<PATH>`、`--pkg-dir=<DIR>`）
