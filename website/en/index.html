@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ChatGPT Desktop Installer for Windows — Install &amp; Update Official ChatGPT Without Microsoft Store</title>
-  <meta name="description" content="Independent, open-source Windows utility to download, verify (4-step Authenticode &amp; manifest check), install, and update the official ChatGPT desktop MSIX directly from OpenAI's CDN — no Microsoft Store required. Supports resumable downloads, Windows LTSC, ARM64, and guided 0x80073CFD troubleshooting.">
+  <meta name="description" content="Install or update ChatGPT on Windows without Microsoft Store. Download the official MSIX from OpenAI, verify it locally, resume downloads or save it for later.">
   <meta name="keywords" content="ChatGPT Windows installer, install ChatGPT without Microsoft Store, ChatGPT MSIX download, ChatGPT Windows LTSC, 0x80073CFD troubleshooting, 0x80072EFD Microsoft Store, official ChatGPT desktop app Windows, OpenAI Windows app updater">
   <meta name="theme-color" content="#0f8f6e">
   <meta name="google-site-verification" content="AsgB1V6sorB264nES8s9DBdKD9AM3kOuSO638bPIyX0">
@@ -40,14 +40,14 @@
   <meta property="og:url" content="https://installer.zktww.cn/en/">
   <meta property="og:title" content="ChatGPT Desktop Installer — Official ChatGPT on Windows Without Microsoft Store">
   <meta property="og:description" content="Direct download from OpenAI's CDN with 4-layer local signature verification, resumable 700MB+ MSIX transfers, Windows LTSC &amp; ARM64 support. MIT open-source, 6.9 MB portable .exe.">
-  <meta property="og:image" content="https://installer.zktww.cn/assets/og-card.png">
+  <meta property="og:image" content="https://installer.zktww.cn/assets/og-card-en.png?v=1.8.0">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="ChatGPT Desktop Installer — Official ChatGPT on Windows Without Microsoft Store">
   <meta name="twitter:description" content="Direct OpenAI CDN download · 4-step Authenticode verification · Resumable MSIX · Windows 10/11 &amp; LTSC">
-  <meta name="twitter:image" content="https://installer.zktww.cn/assets/og-card.png">
+  <meta name="twitter:image" content="https://installer.zktww.cn/assets/og-card-en.png?v=1.8.0">
 
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
@@ -68,7 +68,7 @@
         "url": "https://installer.zktww.cn/en/",
         "downloadUrl": "https://installer.zktww.cn/dl/chatgpt-installer.exe",
         "releaseNotes": "https://github.com/zktww/chatgpt-installer/releases/latest",
-        "screenshot": "https://installer.zktww.cn/assets/screenshot-home-en.png",
+        "screenshot": "https://installer.zktww.cn/assets/screenshot-home-en.png?v=1.8.0",
         "image": "https://installer.zktww.cn/assets/icon.png",
         "description": "Independent open-source Windows utility that downloads the official ChatGPT desktop MSIX directly from OpenAI's CDN, verifies Authenticode signatures locally, and installs or updates it without Microsoft Store.",
         "offers": {
@@ -87,7 +87,7 @@
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "Is this an official OpenAI tool? Is it safe?",
+            "name": "Is this an official OpenAI tool? Does it collect data?",
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics to measure visits, download clicks, copy actions and language switches."
@@ -95,10 +95,10 @@
           },
           {
             "@type": "Question",
-            "name": "Does it work on Windows LTSC or systems without Microsoft Store?",
+            "name": "Does it work on Windows LTSC or without Microsoft Store?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. It does not require Microsoft Store or App Installer, and works on Windows 10 (build 19041+), Windows 11, and Windows Enterprise LTSC."
+              "text": "The helper runs without Microsoft Store on Windows 10 (build 19041+) or Windows 11. LTSC and managed PCs need working app deployment components and a policy that permits installation. Check Settings → Diagnostics first."
             }
           },
           {
@@ -111,7 +111,7 @@
           },
           {
             "@type": "Question",
-            "name": "Will updating erase my ChatGPT sign-in session or local chat history?",
+            "name": "Will updating sign me out or erase local chat history?",
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "The installer uses Windows Add-AppxPackage for in-place updates and does not clear app data. You may need to sign in again."
@@ -119,10 +119,18 @@
           },
           {
             "@type": "Question",
-            "name": "Why does Windows SmartScreen appear on first launch?",
+            "name": "What should I do if Windows SmartScreen appears on first launch?",
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I download ChatGPT now and install it later?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Choose Download only on the home screen. Once verification finishes, select Open folder to find the .msix. When you’re ready, drop it back onto the helper to check its signature and architecture again."
             }
           }
         ]
@@ -167,7 +175,7 @@
             <span class="h5-only">Release notes</span>
           </a>
           <h1>Install Official <em>ChatGPT</em><br>Without Microsoft Store</h1>
-          <p class="lead">Download the independent Windows installer (~7 MB). It fetches ChatGPT from OpenAI (typically 700 MB or more) and checks the package on your PC before installing. You can also drop in a local .msix file.</p>
+          <p class="lead">Download the open-source Windows helper (~7 MB). Choose Install Now or Download only. The helper gets ChatGPT from OpenAI (typically 700 MB or more) and verifies the package on your PC. You can also drop in a local .msix file.</p>
 
           <div class="official-live" role="status" aria-atomic="true">
             <span class="live-dot" aria-hidden="true" hidden></span>
@@ -211,8 +219,8 @@
             <div class="ctl" aria-hidden="true"><span>—</span><span>☐</span><span>✕</span></div>
           </div>
           <picture>
-            <source srcset="/assets/screenshot-home-en.webp" type="image/webp">
-            <img src="/assets/screenshot-home-en.png" width="1880" height="1240" fetchpriority="high" alt="ChatGPT Desktop Installer v1.6 Windows Fluent UI interface">
+            <source srcset="/assets/screenshot-home-en.webp?v=1.8.0" type="image/webp">
+            <img src="/assets/screenshot-home-en.png?v=1.8.0" width="1880" height="1240" fetchpriority="high" alt="ChatGPT Installer home screen with version status, Step by step, Local .msix, Download only and Install Now options">
           </picture>
         </div>
       </div>
@@ -243,8 +251,8 @@
       <div class="wrap">
         <div class="head center">
           <div class="kicker">Why It Exists</div>
-          <h2>Installing Official ChatGPT on Windows Shouldn't Hurt</h2>
-          <p class="sub">Built to solve Microsoft Store region blocks, LTSC missing components, dropped 700 MB+ browser downloads, and untrusted repackaged installers.</p>
+          <h2>Installing ChatGPT on Windows</h2>
+          <p class="sub">See how the helper handles unavailable Store downloads, interrupted transfers and unverified packages.</p>
         </div>
 
         <div class="compare">
@@ -255,7 +263,7 @@
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
-              <b>Direct from OpenAI's CDN, always up to date</b>
+              <b>Download ChatGPT directly from OpenAI</b>
               <p>Compares the installed version with the source and offers in-place updates</p>
             </div>
           </div>
@@ -274,25 +282,25 @@
 
           <div class="row">
             <div class="bad">
-              <b>700 MB+ MSIX downloads restart from zero when interrupted</b>
-              <p>Large official bundles (~1.6 GB extracted) fail easily in browsers and eat up C: drive space</p>
+              <b>Your connection drops halfway through a download</b>
+              <p>A typical package exceeds 700 MB. Starting over can use a lot of data.</p>
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
-              <b>adaptive parallel Range resume + offline cache toggle</b>
-              <p>Resume from checkpoints, choose your cache drive, or download the verified .msix without installing</p>
+              <b>Resume interrupted downloads</b>
+              <p>See when the next retry starts and how much data can be reused. After reopening the helper, choose Resume task. If the package changed, the helper explains why it needs to restart.</p>
             </div>
           </div>
 
           <div class="row">
             <div class="bad">
-              <b>Third-party "offline mirrors" are impossible to trust</b>
-              <p>Repackaged archives found on file-sharing sites risk tampering and credential theft</p>
+              <b>Unsure where an offline package came from?</b>
+              <p>Files shared online may have been repackaged or modified.</p>
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
-              <b>Enforced 4-step local Authenticode &amp; manifest check</b>
-              <p>Verifies Microsoft's CA chain and OpenAI's exact publisher certificate locally before touching your system</p>
+              <b>Four local checks before installation</b>
+              <p>The helper checks the signature, publisher, certificate issuer and package manifest. A mismatch stops installation.</p>
             </div>
           </div>
         </div>
@@ -314,7 +322,7 @@
               <tr>
                 <th scope="row">Install ChatGPT once</th>
                 <td class="col-me">Portable installer</td>
-                <td>Run the .exe and follow the prompts to install ChatGPT.</td>
+                <td>Run the .exe and choose Install Now. If a newer version is available, choose Update Now.</td>
               </tr>
               <tr>
                 <th scope="row">Keep the installer in Start</th>
@@ -329,7 +337,7 @@
               <tr>
                 <th scope="row">Resolve an error</th>
                 <td class="col-me"><a href="#faq">FAQ</a></td>
-                <td>Check the error code. Ask your administrator about organizational restrictions.</td>
+                <td>Open Settings → Diagnostics. If policy blocks installation, give your administrator the error code.</td>
               </tr>
             </tbody>
           </table>
@@ -341,39 +349,39 @@
       <div class="wrap">
         <div class="head center">
           <div class="kicker">Features</div>
-          <h2>Built for Reliability, Sized Like a Feather</h2>
-          <p class="sub">Crafted with Rust, Tauri v2, and Fluent UI v9 for a native Windows 11 feel in a 6.9 MB footprint.</p>
+          <h2>Manage downloads and updates</h2>
+          <p class="sub">Choose when to install, where to save packages and how often to check for updates.</p>
         </div>
         <div class="grid3">
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5.5 14.5a3.5 3.5 0 0 1-.4-7A5 5 0 0 1 14.8 7a3.5 3.5 0 0 1 .2 7.5"/><path d="M10 9v7m0 0-2.5-2.5M10 16l2.5-2.5" stroke-linecap="round"/></svg></span>
-            <h3>Zero-Proxy Official Source</h3>
-            <p>Connects straight to OpenAI's official distribution bucket without middleman servers or binary modifications.</p>
+            <h3>Download now, install later</h3>
+            <p>Choose Download only to save the verified .msix from OpenAI without installing it. You can change the download folder in Settings first.</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.6 2.5 6.6 6 8 3.5-1.4 6-4.4 6-8V5l-6-2.5Z"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round"/></svg></span>
-            <h3>4-Step Guard &amp; Local .msix Drop</h3>
-            <p>Online downloads or drag-and-dropped local <code>.msix</code> packages undergo full Authenticode, OpenAI Publisher CN, Microsoft CA, and AppxManifest verification.</p>
+            <h3>Verify a local package</h3>
+            <p>Drop a local .msix onto the helper. It checks the signature, publisher, certificate issuer and package manifest, just as it does for online downloads.</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
-            <h3>Optional Scheduled Updates</h3>
-            <p>Off by default. Choose daily update reminders or background updates that never force-kill an active ChatGPT window.</p>
+            <h3>Schedule ChatGPT updates</h3>
+            <p>Off by default. Check every 1, 3 or 7 days for reminders or automatic updates. Scheduled updates never force ChatGPT to close.</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="2"/><path d="M7 17h6" stroke-linecap="round"/></svg></span>
-            <h3>True ARM64 Detection</h3>
-            <p>Queries Win32 <code>IsWow64Process2</code> so Surface and Snapdragon X Elite PCs always get the native ARM64 MSIX.</p>
+            <h3>Prepare a package for another PC</h3>
+            <p>The helper detects your PC’s architecture. Under Settings → Packages &amp; Cache, download an x64 or ARM64 package and export an offline bundle while connected.</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M10 3v4M10 13v4M3 10h4M13 10h4"/><circle cx="10" cy="10" r="2.5"/></svg></span>
-            <h3>Least-Privilege &amp; Cross-Account UAC</h3>
-            <p>Runs without UAC by default; seamlessly passes cached MSIX paths across enterprise admin accounts when elevation is needed.</p>
+            <h3>Diagnostics and feedback</h3>
+            <p>Diagnostics lists failed checks and notes first. Run Re-check after a fix. Use Preview feedback to edit the summary. Logs are optional and nothing is sent automatically.</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg></span>
-            <h3>Clean Uninstaller</h3>
-            <p>Uninstall removes ChatGPT for all users and clears machine provisioning. You can also remove the current user's ChatGPT data.</p>
+            <h3>Review uninstall options</h3>
+            <p>Uninstalling removes ChatGPT for all users and clears machine provisioning. Deleting your local app data is off by default. Retrying requires confirmation.</p>
           </div>
         </div>
       </div>
@@ -383,25 +391,25 @@
       <div class="wrap">
         <div class="head">
           <div class="kicker">How It Works</div>
-          <h2>Four Clear Steps, Start to Launch</h2>
-          <p class="sub">Guided wizard with actionable diagnostics for every Windows MSIX error code.</p>
+          <h2>What happens when you choose Install Now?</h2>
+          <p class="sub">The helper asks before closing ChatGPT, requesting administrator access or repairing system settings. Choose Step by step to review each stage.</p>
         </div>
         <div class="steps">
           <div class="step">
             <b>Environment Check</b>
-            <p>Checks Windows build, physical CPU architecture, free disk space, and CDN reachability</p>
+            <p>Check Windows, CPU architecture, disk space, deployment services and network access.</p>
           </div>
           <div class="step">
             <b>Resumable Download</b>
-            <p>Streams from OpenAI's CDN with live speed, ETA, pause/resume, and custom cache folder</p>
+            <p>Download from OpenAI. See the speed and time remaining, or pause the transfer.</p>
           </div>
           <div class="step">
             <b>Local Verification</b>
-            <p>Verifies Authenticode signature, OpenAI publisher ID, Microsoft CA, and AppxManifest</p>
+            <p>Verify the signature, publisher, certificate issuer and package manifest on this PC.</p>
           </div>
           <div class="step">
             <b>Install &amp; Launch</b>
-            <p>Registers or upgrades the MSIX package in place and launches ChatGPT right away</p>
+            <p>Check registration for the current account after installation. Open ChatGPT when it’s ready.</p>
           </div>
         </div>
       </div>
@@ -410,9 +418,9 @@
     <section class="block" id="security">
       <div class="wrap sec">
         <div>
-          <div class="kicker">Cryptographic Trust</div>
-          <h2>Every Package Is Verified<br>Before It Touches Windows</h2>
-          <p class="sub">OpenAI updates its desktop MSIX frequently on the same CDN endpoint, making static checksums brittle. Instead, trust is anchored to cryptographic code signatures — all four checks run locally on your machine, and any mismatch aborts installation immediately.</p>
+          <div class="kicker">Package verification</div>
+          <h2>Verify ChatGPT before installation</h2>
+          <p class="sub">The helper runs these four checks on every downloaded or local .msix. If any check fails, installation stops. To verify the helper .exe itself, use SHA256SUMS.txt from the same release.</p>
         </div>
         <div class="checks">
           <div class="check">
@@ -427,12 +435,12 @@
           </div>
           <div class="check">
             <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
-            <span><b>Issued by Microsoft Root CA</b><small>Issuer contains O=Microsoft Corporation</small></span>
+            <span><b>Microsoft certificate issuer</b><small>Issuer contains O=Microsoft Corporation</small></span>
             <span class="badge">Required</span>
           </div>
           <div class="check">
             <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
-            <span><b>Matching Internal AppxManifest</b><small>OpenAI.Codex · x64 / arm64 match</small></span>
+            <span><b>Package identity and architecture</b><small>OpenAI.Codex · x64 / arm64 match</small></span>
             <span class="badge">Required</span>
           </div>
         </div>
@@ -459,7 +467,7 @@
           </div>
         </div>
         <p class="cmd-note">
-          Note: The official WinGet manifest is currently queued for review (<a href="https://winget.zktww.cn/p/zktww.ChatGPTInstaller" target="_blank" rel="noopener">track zktww.ChatGPTInstaller package status</a>). Use the portable download or PowerShell command above in the meantime.
+          Check the <a href="https://winget.zktww.cn/p/zktww.ChatGPTInstaller" target="_blank" rel="noopener">WinGet package status</a>. If the version you need is unavailable, use the portable download. For multiple PCs, see the <a href="https://github.com/zktww/chatgpt-installer/blob/main/docs/enterprise-deployment.md#english-deployment-notes" target="_blank" rel="noopener">offline deployment guide</a>.
         </p>
       </div>
     </section>
@@ -477,7 +485,7 @@
           </details>
           <details open>
             <summary>Does it work on Windows LTSC or without Microsoft Store?</summary>
-            <p>Yes. It has zero dependency on Microsoft Store or <code>App Installer</code>, working out of the box on Windows 10 (build 19041+), Windows 11, and Windows Enterprise LTSC.</p>
+            <p>The helper runs without Microsoft Store on Windows 10 (build 19041+) or Windows 11. LTSC and managed PCs need working app deployment components and a policy that permits installation. Check Settings → Diagnostics first.</p>
           </details>
           <details>
             <summary>How do I troubleshoot MSIX installation or update errors?</summary>
@@ -488,7 +496,7 @@
             <p><a href="https://learn.microsoft.com/en-us/windows/win32/appxpkg/troubleshooting" target="_blank" rel="noopener">View deployment error codes on Microsoft Learn</a></p>
           </details>
           <details>
-            <summary>Why does Windows SmartScreen show up on first launch?</summary>
+            <summary>What should I do if Windows SmartScreen appears on first launch?</summary>
             <p>If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation.</p>
           </details>
           <details>
@@ -496,8 +504,8 @@
             <p>The installer uses Windows Add-AppxPackage for in-place updates and does not clear app data. You may need to sign in again.</p>
           </details>
           <details>
-            <summary>Why install the official MSIX instead of an unpacked portable ChatGPT?</summary>
-            <p>The official ChatGPT Windows app relies on MSIX package identity for global hotkeys (<code>Alt+Space</code>), companion integrations, and clean upgrades. Registering the authentic MSIX ensures full stability.</p>
+            <summary>Can I download ChatGPT now and install it later?</summary>
+            <p>Choose Download only on the home screen. Once verification finishes, select Open folder to find the .msix. When you’re ready, drop it back onto the helper to check its signature and architecture again.</p>
           </details>
         </div>
       </div>
@@ -506,7 +514,7 @@
     <div class="band-wrap">
       <div class="band">
         <div>
-          <h2>Get Official ChatGPT on Windows in Minutes</h2>
+          <h2>Download the ChatGPT Installer for Windows</h2>
           <p>6.9 MB single-file portable · Direct OpenAI CDN · 4-step signature check</p>
         </div>
         <div class="band-actions">

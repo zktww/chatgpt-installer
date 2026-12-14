@@ -6,21 +6,20 @@ An independent, open-source Windows installer. It downloads ChatGPT from OpenAI,
 
 [简体中文](README.md) · **English** · [Official Website](https://installer.zktww.cn/en/) · [Direct Portable Download (.exe)](https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [Quick Start](#quick-start) · [Common Error Codes](#common-error-codes) · [Issues](../../issues)
 
-![ChatGPT Desktop Installer Screenshot](website/assets/screenshot-home-en.png)
+**[What's new in v1.8.0](docs/release-notes-v1.8.0.md#english)** · Install now, save a verified package for later, or resume an interrupted download. [Diagnostics](#recovery-and-maintenance) lists blockers first. For multiple PCs, see the [offline deployment guide](docs/enterprise-deployment.md).
+
+![The home screen offers Step by step, Local .msix, Download only and Install Now](website/assets/screenshot-home-en.png)
+
+*Screenshots use demo data. The lower left shows the installer version. The middle panel shows the ChatGPT desktop app version.*
 
 ---
 
 ## Quick Start
 
-This guide covers the current source tree. Check the [release notes](../../releases) for available features in your build.
-
-1. Choose a way to get the installer.
-   - **WinGet** ([track package status](https://winget.zktww.cn/p/zktww.ChatGPTInstaller)):
-     ```powershell
-     winget install zktww.ChatGPTInstaller
-     ```
-   - **Portable `.exe` (Recommended)**: Download `chatgpt-installer.exe` from [GitHub Releases](../../releases) or the [Official Website](https://installer.zktww.cn/en/) and run directly — zero installation required.
-   - **NSIS Setup Wizard**: Download `chatgpt-installer_x.x.x_x64-setup.exe` from [GitHub Releases](../../releases) (creates Start Menu shortcuts).
+1. Choose one way to get the installer. We recommend the portable version for first-time use.
+   - **[Download the portable installer](https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe)** (about 6.9 MB). Run `chatgpt-installer.exe` directly.
+   - **[Download the setup wizard](https://installer.zktww.cn/dl/chatgpt-installer-setup.exe)** (about 2.4 MB). Install the helper to open it from the Start menu.
+   - **WinGet** users can run `winget install zktww.ChatGPTInstaller`. [Check the package version and review status](https://winget.zktww.cn/p/zktww.ChatGPTInstaller).
    - **Download, verify the release checksum and launch from PowerShell**
      ```powershell
      $v=(Invoke-RestMethod 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest').tag_name; if($v -notmatch '^v\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b="https://github.com/zktww/chatgpt-installer/releases/download/$v"; $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL "$b/chatgpt-installer.exe" -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL "$b/SHA256SUMS.txt"; if($LASTEXITCODE -eq 0 -and $s -contains "$((Get-FileHash $f).Hash)  chatgpt-installer.exe"){Start-Process $f}else{throw 'SHA-256 verification failed'}
@@ -32,7 +31,9 @@ This guide covers the current source tree. Check the [release notes](../../relea
    - **Open ChatGPT** is the primary action for an installed copy without a confirmed update, including when the update server is unreachable.
    - **Resume task** repeats checks. Resuming an installation requires fresh confirmation.
 
-> **Before the first launch** Only the helper is portable. Windows still registers ChatGPT, and you sign in with your own account. If SmartScreen appears, check the source and compare the file hash against `SHA256SUMS.txt` in the same [GitHub release](../../releases). Stop if the source is unknown or the checksum differs.
+> **Before you run the helper**, check the download source and compare the EXE hash against `SHA256SUMS.txt` in the matching [GitHub release](https://github.com/zktww/chatgpt-installer/releases). Stop if the source is unknown or the hash differs. Only the helper is portable. Windows still registers ChatGPT, and you sign in with your own account.
+>
+> **To upgrade the helper**, close the portable app and replace its EXE, or run the new setup wizard. You can keep ChatGPT installed. Both v1.8.0 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
 
 ---
 
@@ -73,6 +74,15 @@ Configure under **Settings → ChatGPT Auto-Update**:
 ---
 
 ## Recovery and maintenance
+
+Open **Settings → Diagnostics** to see failed checks first, followed by notes. Expand the passed checks for details. Select **Re-check** after a fix or **Preview feedback** to review what you want to share.
+
+<details>
+<summary>See an example with low disk space and a network failure</summary>
+
+![Demo diagnostics showing two failed checks, two notes, six passed checks and the feedback preview button](docs/diagnostics-en.png)
+
+</details>
 
 - Resume an interrupted online task from Home. Installation requires fresh verification and confirmation. Dismissing the task keeps the files. Select external local files again after restarting.
 - **Settings → Diagnostics** checks DNS, proxy configuration, CDN access, deployment and signing tools, current registration and the native cache. Switch to a suggested drive and recheck if needed.
@@ -141,7 +151,8 @@ chatgpt-installer/
 │   ├── App.tsx               # App shell, step navigation, drag-drop overlay & footer
 │   ├── Screens.tsx           # Welcome, check, download, verify, install & result views
 │   ├── FeedbackPreview.tsx   # Editable summaries and opt-in log previews
-│   ├── ToolsPane.tsx         # Cache, diagnostics, history and self-update
+│   ├── DiagnosticsPanel.tsx  # Prioritized installation checks and re-checks
+│   ├── ToolsPane.tsx         # Cache, history and self-update
 │   ├── SettingsDialog.tsx    # Cache folder, package retention, auto-update, language & logs
 │   ├── i18n.ts               # Bilingual dictionary (English & Simplified Chinese)
 │   ├── installer.ts          # State machine & async IPC orchestration
@@ -150,7 +161,8 @@ chatgpt-installer/
 └── src-tauri/
     ├── src/
     │   ├── main.rs           # Tauri entry, UAC argument passthrough & single-instance lock
-    │   ├── cmds.rs           # IPC commands, local MSIX handling & dual-source update check
+    │   ├── cmds.rs           # IPC commands and local MSIX handling
+    │   ├── cmds/             # Diagnostic logs and update checks
     │   ├── i18n.rs           # Windows UI locale detection & backend bilingual helpers
     │   ├── constants.rs      # OpenAI official CDN endpoints & certificate constants
     │   ├── env_check.rs      # OS build, physical CPU arch, dual-drive space & CDN check

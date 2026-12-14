@@ -6,18 +6,20 @@
 
 **简体中文** · [English](README_EN.md) · [官方网站](https://installer.zktww.cn) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
-![应用截图](docs/screenshot-home.png)
+**[v1.8.0 更新说明](docs/release-notes-v1.8.0.md)** · 首页可一键安装或仅下载，网络中断后可继续任务。安装遇阻时，[安装诊断](#任务恢复诊断和缓存)会把需要处理的问题排在前面。多台电脑可参考[离线部署指南](docs/enterprise-deployment.md)。
+
+![安装助手首页，提供分步安装、安装本地包、仅下载和一键安装](website/assets/screenshot-home.png)
+
+*截图使用演示数据。左下角是助手版本，页面中间是 ChatGPT 桌面应用的版本。*
 
 ---
 
 ## 快速开始（普通用户）
 
-本页介绍当前源码中的功能。已发布版本请以[发布说明](../../releases)和实际界面为准。
-
-1. 选择一种方式获取助手。
-   - **winget**（[查看包状态与审核进度](https://winget.zktww.cn/p/zktww.ChatGPTInstaller)）：`winget install zktww.ChatGPTInstaller`
-   - **便携版（推荐）**：[官网高速直连下载](https://installer.zktww.cn/dl/chatgpt-installer.exe) 或前往 [GitHub Releases](../../releases) 下载 `chatgpt-installer.exe`，双击即用，无需安装
-   - **安装版**：[官网高速直连下载](https://installer.zktww.cn/dl/chatgpt-installer-setup.exe) 或前往 [GitHub Releases](../../releases) 下载 `chatgpt-installer_x.x.x_x64-setup.exe`（会创建开始菜单快捷方式）
+1. 选一种方式获取助手。首次使用推荐便携版。
+   - **[下载便携版](https://installer.zktww.cn/dl/chatgpt-installer.exe)**（约 6.9 MB）。双击 `chatgpt-installer.exe` 即可运行。
+   - **[下载安装向导版](https://installer.zktww.cn/dl/chatgpt-installer-setup.exe)**（约 2.4 MB）。安装后可以从开始菜单打开助手。
+   - **WinGet** 输入 `winget install zktww.ChatGPTInstaller`。[查看包版本与审核进度](https://winget.zktww.cn/p/zktww.ChatGPTInstaller)。
    - **PowerShell 下载并核对同版本 SHA-256 后启动**
      ```powershell
      $v=(Invoke-RestMethod 'https://installer.zktww.cn/api/latest?installer=1').version; if($v -notmatch '^\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b='https://installer.zktww.cn/dl'; $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL "$b/chatgpt-installer.exe?version=$v" -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL "$b/SHA256SUMS.txt?version=$v"; if($LASTEXITCODE -eq 0 -and $s -contains "$((Get-FileHash $f).Hash)  chatgpt-installer.exe"){Start-Process $f}else{throw 'SHA-256 verification failed'}
@@ -29,7 +31,9 @@
    - **打开 ChatGPT** 在已安装且没有明确更新时优先显示。即使远端查版失败，也可以尝试打开本机应用。
    - **继续任务** 会复查上次任务。若中断的是安装，会再次等待你确认。
 
-> **第一次运行** 便携版只表示助手自身免安装。ChatGPT 仍需注册到 Windows，安装后要使用自己的账号登录。遇到 SmartScreen 提示时，请先核对下载来源和 [GitHub Releases](../../releases) 同一版本的 `SHA256SUMS.txt`。来源不明或摘要不符请勿运行。
+> **运行前** 请核对下载来源，对照[同一版本发布页](https://github.com/zktww/chatgpt-installer/releases)的 `SHA256SUMS.txt` 校验 EXE。来源不明或摘要不符请勿运行。便携版只表示助手自身免安装，ChatGPT 仍需注册到 Windows 并登录你的账号。
+>
+> **从旧版升级助手** 时，退出便携版后替换 EXE，或直接运行新版安装向导。无需卸载 ChatGPT。v1.8.0 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
 
 ---
 
@@ -72,6 +76,15 @@
 ---
 
 ## 任务恢复、诊断和缓存
+
+在「设置 → 安装诊断」中先看未通过项，再看提醒。通过项可以展开查看。解决问题后点「重新检测」，需要求助时点「预览反馈内容」。
+
+<details>
+<summary>查看诊断示例（磁盘空间不足、网络连接失败）</summary>
+
+![演示数据：两项未通过、两项提醒、六项通过，底部可预览反馈](docs/diagnostics-zh.png)
+
+</details>
 
 - **意外退出后**，首页可继续上次在线任务。继续安装会重新检查、验签并等待确认。忽略任务只清除任务记录。外部本地包请重新选择。
 - **设置 → 安装诊断** 会检查 DNS、代理配置、官方 CDN、系统部署和验签组件、当前用户版本与缓存。磁盘空间不足时，可选择推荐的其他本地磁盘并重新检测。
@@ -149,7 +162,8 @@ chatgpt-installer/
 │   ├── App.tsx               # 应用布局、步骤导航、拖放蒙层与操作栏
 │   ├── Screens.tsx           # 安装、校验、下载与结果页面
 │   ├── FeedbackPreview.tsx   # 反馈摘要、日志选择与复制前编辑
-│   ├── ToolsPane.tsx         # 缓存、安装诊断、更新历史和助手升级
+│   ├── DiagnosticsPanel.tsx  # 安装诊断、问题排序和重新检测
+│   ├── ToolsPane.tsx         # 缓存、更新历史和助手升级
 │   ├── SettingsDialog.tsx    # 下载目录、保留离线包、自动更新、语言与诊断日志
 │   ├── i18n.ts               # 前端中/英双语词典与语言检测
 │   ├── installer.ts          # 安装向导状态与异步流程
@@ -158,7 +172,8 @@ chatgpt-installer/
 └── src-tauri/
     ├── src/
     │   ├── main.rs           # Tauri 入口、跨账号提权参数透传、单实例锁
-    │   ├── cmds.rs           # 前端 IPC 命令、本地包管理与双源版本检查
+    │   ├── cmds.rs           # 前端 IPC 命令与本地包管理
+    │   ├── cmds/             # 诊断日志和更新检查
     │   ├── i18n.rs           # 后端系统界面语言识别与双语辅助
     │   ├── constants.rs      # OpenAI 官方 CDN 地址与签名证书常量
     │   ├── env_check.rs      # 系统版本、原生架构、双盘空间与网络检测

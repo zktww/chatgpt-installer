@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "sync-version": "node scripts/sync-version.mjs",
+    "docs:screenshots": "npm run build && node scripts/docs-screenshots.mjs",
     "test:gui": "node tests/gui.mjs",
     "test:coverage": "node --experimental-test-coverage --import ./scripts/ts-loader.mjs --test tests/installer.test.ts tests/website.test.mjs tests/publish-release.test.mjs",
     "coverage:rust": "node scripts/rust-coverage.mjs"

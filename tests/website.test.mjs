@@ -90,6 +90,34 @@ test('both site translations keep release sync markers without claiming live dat
   }
 });
 
+test('README links and website images match the release and language', () => {
+  const bytes = path => readFileSync(new URL('../' + path, import.meta.url));
+  const { version } = JSON.parse(bytes('package.json'));
+  const notes = `docs/release-notes-v${version}.md`;
+  assert.ok(bytes(notes).length > 0);
+  for (const lang of ['zh', 'en']) {
+    const zh = lang === 'zh';
+    const suffix = zh ? '' : '-en';
+    const readme = bytes(zh ? 'README.md' : 'README_EN.md').toString();
+    const html = bytes(zh ? 'website/index.html' : 'website/en/index.html').toString();
+    const home = `screenshot-home${suffix}`;
+    const card = `og-card${suffix}.png`;
+    const diag = `docs/diagnostics-${lang}.png`;
+    assert.ok(readme.includes(`/badge/release-v${version}-`));
+    assert.ok(readme.includes(`](${notes}${zh ? '' : '#english'})`), 'Review the release summary in both READMEs');
+    assert.ok(readme.includes(`](website/assets/${home}.png)`));
+    assert.ok(readme.includes(`](${diag})`) && bytes(diag).length > 0);
+    for (const file of [home + '.png', home + '.webp', card]) {
+      assert.ok(bytes('website/assets/' + file).length > 0);
+      assert.ok(html.includes(`/assets/${file}?v=${version}"`), 'Refresh ' + file + ' with npm run docs:screenshots');
+    }
+    for (const meta of ['og:image', 'twitter:image']) {
+      assert.ok(html.includes(`"${meta}" content="https://installer.zktww.cn/assets/${card}?v=${version}"`));
+    }
+  }
+  assert.deepEqual(bytes('docs/screenshot-home.png'), bytes('website/assets/screenshot-home.png'));
+});
+
 test('both MSIX FAQs distinguish prerequisites, licensing, policy and resources in use', () => {
   for (const path of ['website/index.html', 'website/en/index.html']) {
     const html = readFileSync(new URL('../' + path, import.meta.url), 'utf8');

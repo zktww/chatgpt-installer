@@ -76,6 +76,10 @@ If updating release version metadata across `package.json`, `Cargo.toml`, `tauri
 node scripts/sync-version.mjs <x.y.z>
 ```
 
+Update the bilingual release notes and both README summaries, including download sizes and signing status. Run `npm run docs:screenshots` with Chrome installed. It builds the frontend, checks the displayed installer version, and captures the home screen and diagnostics using local demo data. It also renders the two social previews and updates the website image URLs to refresh cached copies. No Windows package is downloaded or installed.
+
+Review both languages, then run `npm test` and `npm run test:gui`. Include the generated images from `docs/` and `website/assets/` with the HTML and Markdown updates.
+
 ## License
 
 By contributing to this repository, you agree that your contributions will be licensed under the [MIT License](LICENSE).

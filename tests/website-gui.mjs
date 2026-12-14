@@ -51,6 +51,13 @@ export async function checkWebsite(browser) {
       const known = !!payload?.official;
       const expected = known ? 'v' + official.version : lang === 'zh' ? '版本暂无法确认' : 'Unavailable';
       await page.locator('[data-official-ver]').filter({ hasText: expected }).waitFor();
+      const home = page.locator('.hero picture img');
+      const image = await home.evaluate(async img => {
+        await img.decode();
+        return [new URL(img.currentSrc).pathname, img.naturalWidth, img.naturalHeight];
+      });
+      assert.deepEqual(image, [`/assets/screenshot-home${lang === 'zh' ? '' : '-en'}.webp`, 1880, 1240]);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       assert.equal(await page.locator('.live-dot').isVisible(), known);
       const meta = page.locator('[data-official-meta]');
       assert.equal(await meta.isVisible(), known);

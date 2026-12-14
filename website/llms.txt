@@ -1,7 +1,7 @@
 # ChatGPT 桌面版安装助手 (ChatGPT Desktop Installer for Windows)
 
-> 独立开源的 Windows 小工具（MIT License），直连 OpenAI 官方分发源下载、在本地完成四重数字签名校验，并一键安装或更新官方 ChatGPT Windows 桌面客户端（MSIX），全程不依赖 Microsoft Store。
-> An independent open-source Windows utility (MIT License) that downloads the official ChatGPT Windows desktop MSIX directly from OpenAI's CDN, performs a 4-step local Authenticode & manifest verification, and installs or updates ChatGPT without requiring Microsoft Store.
+> 独立开源的 Windows 安装助手（MIT License）。从 OpenAI 下载官方 ChatGPT 桌面版 MSIX，在本机校验后安装或更新，无需微软商店。支持仅下载、断点续传、安装诊断和离线部署。
+> An independent, open-source Windows helper (MIT). Install or update ChatGPT directly from OpenAI without Microsoft Store, save a verified MSIX for later, resume downloads, run diagnostics or export offline bundles.
 
 - Website (ZH): https://installer.zktww.cn/
 - Website (EN): https://installer.zktww.cn/en/
@@ -13,30 +13,32 @@
 - GitHub Release Portable Download: https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe
 - WinGet Package ID: `zktww.ChatGPTInstaller`
 - Current Version: v1.8.0
-- Supported OS: Windows 10 (Build 19041 / 2004+) & Windows 11, including Windows Enterprise LTSC / systems without Microsoft Store
+- Supported OS: Windows 10 (build 19041+) or Windows 11. LTSC and managed PCs need working app deployment components and a policy that permits installation.
 - ChatGPT packages: x64 & ARM64 (auto-detected via Win32 `IsWow64Process2`)
 - UI Languages: Native English & Simplified Chinese (auto-detected from Windows UI language, switchable in-app)
 
 ## 解决的核心问题 (Problems Solved)
 
-1. **无需微软商店，绕过商店锁区与滞后**：Windows 默认中国区无法在 Microsoft Store 获取 ChatGPT，或出现 `0x80072EFD`、一直卡在“正在开始下载”；Windows LTSC 甚至无应用商店。本工具直连 OpenAI 官方 CDN (`persistent.oaistatic.com/codex-app-prod/`) 拉取最新原包。
-2. **自适应分段并发加速 + 断点续传与防串包**：官方 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix` 体积约 700 MB–1 GB+（展开约 1.65 GB）。支持自适应分段并发 Range 下载加速、25 秒断流自动重连、暂停与重启软件后精确续传，并通过 `ETag` / `If-Range` 防止跨版本分片错拼；支持自定义缓存目录与安装后保留离线 `.msix` 包。
-3. **安装前本地四重安全验签（支持直接拖入本地 `.msix` 离线验签安装）**：
+1. **无需微软商店**。选择「一键安装」或「一键更新」，助手从 OpenAI 官方 CDN (`persistent.oaistatic.com/codex-app-prod/`) 获取与本机匹配的原版安装包。选择「分步安装」可逐步查看检测和校验结果。
+2. **断点续传**。断线时显示重试倒计时和可复用的下载进度。重新打开助手后可选「继续任务」。如果源包已变化，需要重新下载。恢复安装会再次验签并等待确认。
+3. **安装前在本机校验 MSIX**。直接拖入本地包也会执行以下四项检查。
    - `Get-AuthenticodeSignature` 数字签名状态必须为 `Valid`
-   - 签名证书发布者 `Subject` 精确匹配 OpenAI 官方 ID (`CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B`)
-   - 证书颁发者 `Issuer` 必须归属 `O=Microsoft Corporation` 代码签名根链
-   - 解析包内 `AppxManifest.xml`，核对 `OpenAI.Codex` 包身份、发布者与本机物理 CPU 架构一致
-4. **安装诊断与原位更新**：
-   - 仅在策略允许且用户确认修复后修改本机旁加载设置，不改写组织策略。企业标准账号跨账户 UAC 提权时可复用原安装包
-   - 安装或覆盖更新时自动检测运行中的 ChatGPT 并优雅弹窗确认，使用 `Add-AppxPackage` 原位更新，不主动清理应用数据。更新后可能需要重新登录
-   - 支持可选每日自动更新检查（仅提醒 / 后台静默更新）及一键干净卸载
+   - 签名证书发布者 `Subject` 中的 CN 匹配 OpenAI 发布者标识 (`CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B`)
+   - 签名证书颁发者 `Issuer` 中的组织名匹配 `O=Microsoft Corporation`
+   - 解析 `AppxManifest.xml`，核对 `OpenAI.Codex` 包身份、发布者与目标架构
+4. **设置 → 安装诊断**。优先展示未通过项和提醒，处理后可重新检测。「预览反馈内容」默认仅包含问题摘要，可选日志，复制前可编辑，助手不会自动发送。
+5. **安装与更新**。关闭 ChatGPT、请求管理员权限或修复系统设置前会等待确认。遇到组织策略限制请联系管理员。原位更新不主动清理应用数据，更新后可能需要重新登录。
+6. **定时更新 ChatGPT**。默认关闭。可选每 1、3 或 7 天检查一次，仅提醒或自动安装已确认的新版本。
+7. **仅下载与离线部署**。首页「仅下载」会保存已验签的 MSIX，不执行安装。「设置 → 安装包与缓存」可为其他电脑准备 x64 或 ARM64 包。导出离线套件时会联网获取授权文件。
 
 ## 快速安装方式 (Quick Start)
 
 - 便携单文件版（推荐）：下载 `chatgpt-installer.exe`（约 6.9 MB）双击运行，免安装即开即用
 - PowerShell 下载与校验命令见 https://installer.zktww.cn/#cli 。命令会将便携版助手与同一版本的 SHA256SUMS.txt 比对，匹配后启动。来源不明或摘要不符请勿运行。
 - WinGet 命令：`winget install zktww.ChatGPTInstaller`
-- 无头命令行模式（脚本与企业运维）：`--download-only` 仅下载并校验，`--check --json` 输出结构化结果。`chatgpt-installer.exe --check`（退出码 `0`=已确认最新，`10`=有更新或未安装，`1`=离线或失败）、`chatgpt-installer.exe --install --silent`（可选 `--force-close`、`--local-msix=<PATH>`、`--pkg-dir=<DIR>`）
+- 命令行支持 `--diagnose --json` 诊断、`--download-only` 仅下载并校验、`--export-offline` 导出离线套件及 `--install --silent` 静默安装。用 `--scope=user` 为当前用户注册，或由管理员使用 `--scope=machine` 整机预置。
+- [企业部署指南 / Offline deployment guide](https://github.com/zktww/chatgpt-installer/blob/main/docs/enterprise-deployment.md)
+- `chatgpt-installer.exe --check` 退出码为 `0`（确认已是最新版）、`10`（有更新或尚未安装）或 `1`（离线或失败）。
 
 ## 常见错误码处理 (Windows MSIX Error Codes)
 

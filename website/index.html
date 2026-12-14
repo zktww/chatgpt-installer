@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ChatGPT 桌面版安装助手 — 不用微软商店，一键直装与更新官方 Windows 版 ChatGPT</title>
-  <meta name="description" content="独立开源的 Windows 安装助手，无需微软商店即可下载和更新官方 ChatGPT 桌面版。助手从 OpenAI 获取原版 MSIX，在本机验签，支持断点续传、拖入本地包及中英双语界面。">
+  <meta name="description" content="用开源助手一键安装或更新 Windows 版 ChatGPT，无需微软商店。直连 OpenAI 下载官方 MSIX，在本机验签。支持仅下载、断点续传、安装诊断和离线部署。">
   <meta name="keywords" content="ChatGPT 桌面版安装, ChatGPT Windows 下载, 不用微软商店安装 ChatGPT, ChatGPT MSIX 离线安装, Windows LTSC 安装 ChatGPT, 0x80073CFD, 0x80072EFD, ChatGPT 更新工具, OpenAI 桌面客户端">
   <meta name="theme-color" content="#0f8f6e">
   <meta name="google-site-verification" content="AsgB1V6sorB264nES8s9DBdKD9AM3kOuSO638bPIyX0">
@@ -69,14 +69,14 @@
   <meta property="og:url" content="https://installer.zktww.cn/">
   <meta property="og:title" content="ChatGPT 桌面版安装助手 — 不用微软商店，直装官方 Windows 版 ChatGPT">
   <meta property="og:description" content="直连 OpenAI 官方源下载，安装前本机四重数字签名核验。支持大包断点续传、原位更新与 LTSC 系统，MIT 开源免费，6.9 MB 单文件即开即用。">
-  <meta property="og:image" content="https://installer.zktww.cn/assets/og-card.png">
+  <meta property="og:image" content="https://installer.zktww.cn/assets/og-card.png?v=1.8.0">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="ChatGPT 桌面版安装助手 — 不用微软商店，直装官方 Windows 版 ChatGPT">
   <meta name="twitter:description" content="直连 OpenAI 官方源下载 · 本地四重签名校验 · 断点续传 · 支持 Windows 10/11 与 LTSC">
-  <meta name="twitter:image" content="https://installer.zktww.cn/assets/og-card.png">
+  <meta name="twitter:image" content="https://installer.zktww.cn/assets/og-card.png?v=1.8.0">
 
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
@@ -97,7 +97,7 @@
         "url": "https://installer.zktww.cn/",
         "downloadUrl": "https://installer.zktww.cn/dl/chatgpt-installer.exe",
         "releaseNotes": "https://github.com/zktww/chatgpt-installer/releases/latest",
-        "screenshot": "https://installer.zktww.cn/assets/screenshot-home.png",
+        "screenshot": "https://installer.zktww.cn/assets/screenshot-home.png?v=1.8.0",
         "image": "https://installer.zktww.cn/assets/icon.png",
         "description": "独立开源的 Windows 安装助手，直接从 OpenAI 获取官方 ChatGPT 桌面版 MSIX，安装前在本机验签。",
         "offers": {
@@ -116,7 +116,7 @@
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "这是 OpenAI 官方出品的工具吗？安全吗？",
+            "name": "这是 OpenAI 官方出品的工具吗？会收集数据吗？",
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 统计访问、下载点击、复制操作及语言切换。"
@@ -124,10 +124,10 @@
           },
           {
             "@type": "Question",
-            "name": "没有微软商店、商店锁区或 Windows LTSC 系统能安装吗？",
+            "name": "没有微软商店或使用 Windows LTSC，能安装吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "完全可以。安装助手全程不依赖 Microsoft Store，也无需手动修改系统国家/地区，适用于 Windows 10（19041 及以上）、Windows 11 以及无商店的 LTSC / 企业精简版系统。"
+              "text": "安装助手无需 Microsoft Store。系统需为 Windows 10（内部版本 19041 或更高）或 Windows 11。LTSC 或受管设备还需具备应用部署组件，且组织策略允许安装。可先打开「设置 → 安装诊断」检查。"
             }
           },
           {
@@ -140,7 +140,7 @@
           },
           {
             "@type": "Question",
-            "name": "更新版本会丢失已登录的账号和聊天记录吗？",
+            "name": "覆盖更新会丢失已登录的账号和本地聊天记录吗？",
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "助手使用 Windows 的 Add-AppxPackage 执行原位更新，不主动清理应用数据。更新后可能需要重新登录。"
@@ -148,7 +148,7 @@
           },
           {
             "@type": "Question",
-            "name": "首次运行提示“Windows 已保护你的电脑”(SmartScreen) 怎么办？",
+            "name": "首次双击提示“Windows 已保护你的电脑”怎么办？",
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "遇到 SmartScreen 提示时，先核对助手的下载来源，并与项目 GitHub Releases 中同一版本的 SHA256SUMS.txt 比对文件摘要。来源不明或摘要不符时，请勿运行。助手安装 ChatGPT 前会另行核验微软商店应用包的数字签名。"
@@ -156,10 +156,10 @@
           },
           {
             "@type": "Question",
-            "name": "和网盘里的离线包、免安装包有什么区别？",
+            "name": "可以只下载安装包，稍后再安装吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "网盘搬运包版本容易滞后且难以直观确认是否被二次打包篡改；安装助手直连 OpenAI 官方源拉取最新版，并在本机逐项校验数字签名、OpenAI 发布者 ID、微软证书颁发链与包内清单。"
+              "text": "在首页选择「仅下载」。验签通过后点击「打开下载目录」，即可找到 .msix 文件。要安装时把它拖回助手，助手会再次校验签名和本机架构。"
             }
           }
         ]
@@ -204,7 +204,7 @@
             <span class="h5-only">查看发布记录</span>
           </a>
           <h1>不用微软商店，<br>直装<em>官方 ChatGPT</em></h1>
-          <p class="lead">先下载约 7 MB 的开源助手。运行后，它会从 OpenAI 下载适合本机的 ChatGPT 安装包（通常约 700 MB 或更大），在本机验签后安装。已有 .msix 文件可直接拖入。</p>
+          <p class="lead">下载约 7 MB 的开源助手，打开后选择「一键安装」或「仅下载」。助手会从 OpenAI 获取适合本机的 ChatGPT 安装包（通常约 700 MB 或更大），在本机验签。已有 .msix 文件可直接拖入。</p>
 
           <div class="official-live" role="status" aria-atomic="true">
             <span class="live-dot" aria-hidden="true" hidden></span>
@@ -248,8 +248,8 @@
             <div class="ctl" aria-hidden="true"><span>—</span><span>☐</span><span>✕</span></div>
           </div>
           <picture>
-            <source srcset="/assets/screenshot-home.webp" type="image/webp">
-            <img src="/assets/screenshot-home.png" width="1880" height="1240" fetchpriority="high" alt="ChatGPT 桌面版安装助手 v1.6 欢迎与版本状态界面">
+            <source srcset="/assets/screenshot-home.webp?v=1.8.0" type="image/webp">
+            <img src="/assets/screenshot-home.png?v=1.8.0" width="1880" height="1240" fetchpriority="high" alt="ChatGPT 安装助手首页，显示版本状态和「分步安装」「安装本地包」「仅下载」「一键安装」选项">
           </picture>
         </div>
       </div>
@@ -311,13 +311,13 @@
 
           <div class="row">
             <div class="bad">
-              <b>700 MB+ 官方安装包，浏览器一断就得重来</b>
-              <p>客户端体积庞大（解压后约 1.6 GB），网络抖动或占用 C 盘空间让人头疼</p>
+              <b>安装包下载到一半断网了</b>
+              <p>安装包通常超过 700 MB，重新下载可能耗费不少流量。</p>
             </div>
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
-              <b>自适应分段并发加速 + 断点续传 + 自定义缓存盘</b>
-              <p>暂停、断网、关闭软件都能精确续传，支持将缓存改到非系统盘或保留离线 .msix 安装包</p>
+              <b>从上次的进度继续</b>
+              <p>重连时可查看倒计时和可复用的进度。重新打开助手后可选「继续任务」。如果安装包已变化，助手会说明为何需要重新下载。</p>
             </div>
           </div>
 
@@ -329,7 +329,7 @@
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
               <b>零中转拉取原包，安装前强制四重本地验签</b>
-              <p>在你的电脑上核验微软与 OpenAI 数字签名及包内清单，任一项不符立即拦截</p>
+              <p>在本机核验数字签名、发布者、证书颁发者和包内清单，任一项不符就停止安装。</p>
             </div>
           </div>
         </div>
@@ -351,7 +351,7 @@
               <tr>
                 <th scope="row">只想装好 ChatGPT</th>
                 <td class="col-me">便携版助手</td>
-                <td>直接运行 .exe，按提示下载安装 ChatGPT。</td>
+                <td>双击 .exe，选择「一键安装」。检测到新版时可选「一键更新」。</td>
               </tr>
               <tr>
                 <th scope="row">想在开始菜单保留助手</th>
@@ -366,7 +366,7 @@
               <tr>
                 <th scope="row">安装或验签失败</th>
                 <td class="col-me"><a href="#faq">常见问题</a></td>
-                <td>先记录错误码。遇到组织策略限制，请联系管理员。</td>
+                <td>打开「设置 → 安装诊断」。遇到组织策略限制，请将错误码提供给管理员。</td>
               </tr>
             </tbody>
           </table>
@@ -379,38 +379,38 @@
         <div class="head center">
           <div class="kicker">核心功能</div>
           <h2>装得稳，也管得省心</h2>
-          <p class="sub">采用 Rust + Tauri v2 + Fluent UI 构建，保持 Windows 11 原生观感的同时仅占 6.9 MB。</p>
+          <p class="sub">选择何时安装、在哪里保存安装包，以及是否定期检查更新。</p>
         </div>
         <div class="grid3">
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M5.5 14.5a3.5 3.5 0 0 1-.4-7A5 5 0 0 1 14.8 7a3.5 3.5 0 0 1 .2 7.5"/><path d="M10 9v7m0 0-2.5-2.5M10 16l2.5-2.5" stroke-linecap="round"/></svg></span>
-            <h3>零中转直连官方源</h3>
-            <p>仅连接 OpenAI 官方分发地址拉取原版 MSIX，不经过任何第三方服务器，不做任何解包或修改。</p>
+            <h3>仅下载，稍后再安装</h3>
+            <p>选择「仅下载」，助手从 OpenAI 获取原版 .msix，验签后保留文件，不执行安装。可提前在「设置」中更改下载目录。</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.6 2.5 6.6 6 8 3.5-1.4 6-4.4 6-8V5l-6-2.5Z"/><path d="m7.5 10 1.8 1.8L13 8" stroke-linecap="round"/></svg></span>
             <h3>四重验签与本地包拖入</h3>
-            <p>在线下载或直接拖入本地 .msix 离线包，均强制核对数字签名、OpenAI 发布者 ID、微软证书链与架构清单。</p>
+            <p>拖入本地 .msix 即可。助手会像检查在线下载的包一样，核对签名、发布者、证书颁发者和包内清单。</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5"/></svg></span>
             <h3>可选定时自动更新</h3>
-            <p>默认关闭，可按需开启每日检查提醒或后台静默升级；检测到 ChatGPT 正在运行时绝不强行关闭。</p>
+            <p>默认关闭。可每 1、3 或 7 天检查一次，选择仅提醒或自动安装新版。计划任务不会强行关闭 ChatGPT。</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="14" height="10" rx="2"/><path d="M7 17h6" stroke-linecap="round"/></svg></span>
-            <h3>原生识别 x64 与 ARM64</h3>
-            <p>通过原生 Win32 API 识别物理 CPU 架构，Surface / 骁龙 X Elite 设备自动匹配原生 ARM64 客户端。</p>
+            <h3>为另一台电脑准备安装包</h3>
+            <p>助手会自动匹配本机架构。在「设置 → 安装包与缓存」中也可下载 x64 或 ARM64 包，联网导出离线套件。</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M10 3v4M10 13v4M3 10h4M13 10h4"/><circle cx="10" cy="10" r="2.5"/></svg></span>
-            <h3>最小权限与跨账号接力</h3>
-            <p>默认普通用户权限免 UAC 安装；仅在策略受限时请求提权，企业标准账号借用管理员提权也无需重复下载。</p>
+            <h3>安装诊断与反馈预览</h3>
+            <p>「安装诊断」优先显示未通过项和提醒，处理后可重新检测。「预览反馈内容」可编辑摘要，日志需另选，助手不会自动发送。</p>
           </div>
           <div class="card">
             <span class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6"/></svg></span>
             <h3>卸载与数据清理</h3>
-            <p>卸载会移除本机所有用户的 ChatGPT 应用及整机预置。可另选清理当前账户的 ChatGPT 数据。</p>
+            <p>卸载涉及所有用户的 ChatGPT 应用和整机预置。清理当前用户本地数据默认关闭，重试卸载时需要再次确认。</p>
           </div>
         </div>
       </div>
@@ -420,25 +420,25 @@
       <div class="wrap">
         <div class="head">
           <div class="kicker">使用步骤</div>
-          <h2>四步完成，全程透明可视</h2>
-          <p class="sub">打开单文件向导即可按步骤自动推进，遇到异常直接给出中文排障操作。</p>
+          <h2>点击「一键安装」后会发生什么？</h2>
+          <p class="sub">助手会自动完成以下步骤。需要关闭 ChatGPT、请求管理员权限或修复系统设置时，会先请你确认。想逐步查看结果，可选「分步安装」。</p>
         </div>
         <div class="steps">
           <div class="step">
             <b>环境检测</b>
-            <p>毫秒级检查 Windows 版本、物理 CPU 架构、可用磁盘空间与官方源连通性</p>
+            <p>检查 Windows 版本、CPU 架构、磁盘空间、部署服务和网络连接。</p>
           </div>
           <div class="step">
             <b>断点下载</b>
-            <p>直连官方 CDN 下载安装包，实时显示速率与剩余时间，支持随时暂停与改盘符</p>
+            <p>从 OpenAI 下载官方安装包，可查看速度、剩余时间或暂停下载。</p>
           </div>
           <div class="step">
             <b>安全校验</b>
-            <p>在本机离线核对数字签名、发布者证书、微软根链与 AppxManifest 包清单</p>
+            <p>在本机核对签名、发布者、证书颁发者和包内清单。</p>
           </div>
           <div class="step">
             <b>安装启动</b>
-            <p>完成 MSIX 注册或原位更新，点击即可直接启动官方 ChatGPT 桌面版</p>
+            <p>安装后复查当前账号的注册状态，确认就绪后可打开 ChatGPT。</p>
           </div>
         </div>
       </div>
@@ -448,8 +448,8 @@
       <div class="wrap sec">
         <div>
           <div class="kicker">安全校验机制</div>
-          <h2>每一个安装包，<br>都先在本机验明正身</h2>
-          <p class="sub">OpenAI 会频繁在固定分发地址更新客户端，写死哈希值既容易失效也无法防范配置投毒。安装助手以密码学数字签名作为唯一信任锚点——四项核验全部在你自己电脑上执行，任一不通过立即阻断安装。</p>
+          <h2>安装前，在本机核验<br>ChatGPT 安装包</h2>
+          <p class="sub">无论在线下载还是拖入本地 .msix，助手都会执行这四项检查。任何一项未通过，助手都会停止安装。要核对助手本身的 .exe，请使用同一版本的 SHA256SUMS.txt。</p>
         </div>
         <div class="checks">
           <div class="check">
@@ -464,12 +464,12 @@
           </div>
           <div class="check">
             <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
-            <span><b>证书链由微软官方颁发</b><small>Issuer contains O=Microsoft Corporation</small></span>
+            <span><b>签名证书颁发者为微软</b><small>Issuer contains O=Microsoft Corporation</small></span>
             <span class="badge">强制核验</span>
           </div>
           <div class="check">
             <span class="ico"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m5 10.5 3.2 3L15 6.5"/></svg></span>
-            <span><b>内部包清单与本机架构一致</b><small>AppxManifest: OpenAI.Codex · x64 / arm64</small></span>
+            <span><b>包身份与目标架构匹配</b><small>AppxManifest · OpenAI.Codex · x64 / arm64</small></span>
             <span class="badge">强制核验</span>
           </div>
         </div>
@@ -496,7 +496,7 @@
           </div>
         </div>
         <p class="cmd-note">
-          注：WinGet 官方源包正在排队合入中（可查看 <a href="https://winget.zktww.cn/p/zktww.ChatGPTInstaller" target="_blank" rel="noopener">zktww.ChatGPTInstaller 包状态与实时队列进度</a>），现阶段推荐直接下载便携版或运行上方 PowerShell 命令。
+          请先查看 <a href="https://winget.zktww.cn/p/zktww.ChatGPTInstaller" target="_blank" rel="noopener">WinGet 包状态</a>。如找不到所需版本，可直接下载便携版。多台电脑部署请参阅<a href="https://github.com/zktww/chatgpt-installer/blob/main/docs/enterprise-deployment.md" target="_blank" rel="noopener">离线套件导出与企业部署指南</a>。
         </p>
       </div>
     </section>
@@ -513,8 +513,8 @@
             <p>安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 统计访问、下载点击、复制操作及语言切换。</p>
           </details>
           <details open>
-            <summary>没有微软商店、商店锁区或 Windows LTSC 系统能用吗？</summary>
-            <p>完全可以。安装助手不依赖 Microsoft Store 或 <code>App Installer</code>，无需切换系统地区，支持 Windows 10（19041 及以上）、Windows 11 以及无商店的企业版 LTSC。</p>
+            <summary>没有微软商店或使用 Windows LTSC，能安装吗？</summary>
+            <p>安装助手无需 Microsoft Store。系统需为 Windows 10（内部版本 19041 或更高）或 Windows 11。LTSC 或受管设备还需具备应用部署组件，且组织策略允许安装。可先打开「设置 → 安装诊断」检查。</p>
           </details>
           <details>
             <summary>安装或更新 MSIX 包时报错，如何处理？</summary>
@@ -525,7 +525,7 @@
             <p><a href="https://learn.microsoft.com/en-us/windows/win32/appxpkg/troubleshooting" target="_blank" rel="noopener">查看微软应用部署错误码说明</a></p>
           </details>
           <details>
-            <summary>首次双击提示“Windows 已保护你的电脑”是怎么回事？</summary>
+            <summary>首次双击提示“Windows 已保护你的电脑”怎么办？</summary>
             <p>遇到 SmartScreen 提示时，先核对助手的下载来源，并与项目 GitHub Releases 中同一版本的 SHA256SUMS.txt 比对文件摘要。来源不明或摘要不符时，请勿运行。助手安装 ChatGPT 前会另行核验微软商店应用包的数字签名。</p>
           </details>
           <details>
@@ -533,8 +533,8 @@
             <p>助手使用 Windows 的 Add-AppxPackage 执行原位更新，不主动清理应用数据。更新后可能需要重新登录。</p>
           </details>
           <details>
-            <summary>为什么安装的是官方 MSIX 包，而不是解包后的“免安装绿色版”？</summary>
-            <p>官方 Windows 版 ChatGPT 针对 MSIX 包身份设计，强行解包剥离包身份会导致全局快捷键（<code>Alt+Space</code>）、工作区配套能力及自动升级异常。原生注册 MSIX 才能获得完整稳定的官方体验。</p>
+            <summary>可以只下载安装包，稍后再安装吗？</summary>
+            <p>在首页选择「仅下载」。验签通过后点击「打开下载目录」，即可找到 .msix 文件。要安装时把它拖回助手，助手会再次校验签名和本机架构。</p>
           </details>
         </div>
       </div>
@@ -543,7 +543,7 @@
     <div class="band-wrap">
       <div class="band">
         <div>
-          <h2>几分钟装好官方原版 ChatGPT</h2>
+          <h2>下载 Windows 版 ChatGPT 安装助手</h2>
           <p>6.9 MB 单文件免安装 · 直连官方源 · 本地四重签名核验</p>
         </div>
         <div class="band-actions">
