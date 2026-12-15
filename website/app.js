@@ -5,6 +5,9 @@
     if (typeof window.gtag === 'function') {
       window.gtag('event', eventName, params);
     }
+    if (typeof window.va === 'function') {
+      window.va('event', params ? { name: eventName, data: params } : { name: eventName });
+    }
   }
 
   function showToast(message) {

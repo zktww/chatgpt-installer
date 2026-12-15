@@ -53,5 +53,5 @@ Windows 部署错误码说明见 [Microsoft Learn](https://learn.microsoft.com/e
 
 ## 隐私与免责声明 (Privacy & Disclaimer)
 
-- 桌面助手无遥测。ChatGPT 原包从 OpenAI 下载并在本机验签。助手自身查版使用 installer.zktww.cn 和 GitHub Releases，可在设置中关闭。网站使用 Google Analytics 统计访问、下载点击、复制操作及语言切换。
+- 桌面助手无遥测。ChatGPT 原包从 OpenAI 下载并在本机验签。助手自身查版使用 installer.zktww.cn 和 GitHub Releases，可在设置中关闭。网站使用 Google Analytics 与 Vercel Web Analytics 统计访问、下载点击、复制操作及语言切换。
 - 独立开源项目，基于 MIT 协议发布，与 OpenAI 及 Microsoft 无任何隶属或官方背书关系。ChatGPT 为 OpenAI 的商标。

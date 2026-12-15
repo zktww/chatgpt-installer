@@ -85,8 +85,11 @@ test('both site translations keep release sync markers without claiming live dat
     assert.deepEqual(labels.map(m => m[1]), ['v' + version, 'v' + version]);
     assert.doesNotMatch(html, /data-official-ver>v\d/);
     assert.match(html, /class="live-dot"[^>]* hidden>/);
+    assert.match(html, /src="\/_vercel\/insights\/script\.js"/);
+    assert.match(html, /window\.va\s*=/);
     assert.match(faq.mainEntity[0].acceptedAnswer.text, /Google Analytics/);
-    assert.match(html, /<p>[^<]*Google Analytics/);
+    assert.match(faq.mainEntity[0].acceptedAnswer.text, /Vercel Web Analytics/);
+    assert.match(html, /<p>[^<]*Google Analytics[^<]*Vercel Web Analytics/);
   }
 });
 

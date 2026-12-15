@@ -218,7 +218,7 @@ See [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/appxpkg/tr
 ## Privacy Policy & Disclaimer
 
 - **Desktop installer** The app has no telemetry. Installation history and diagnostic logs stay local. Review paths and environment details before sharing logs in public.
-- **Project website** Google Analytics measures visits, download clicks, copy actions and language switches. Download clicks do not measure successful installations.
+- **Project website** Google Analytics and Vercel Web Analytics measure visits, download clicks, copy actions and language switches. Download clicks do not measure successful installations.
 - **Transparent Network Requests**: Connects directly to OpenAI's official CDN (`https://persistent.oaistatic.com/codex-app-prod/` for `ChatGPT-x64.msix`, `ChatGPT-arm64.msix`, and `ChatGPT-License.xml` for provisioning or offline export) for startup checks, diagnostics, downloads, offline export and any enabled scheduled checks. On startup, it checks the public release version endpoint (`https://installer.zktww.cn/api/latest?installer=1` with fallback to GitHub Releases `HEAD`) for new versions of the installer itself, which can be disabled anytime under **Settings → Installer Update Alerts**. User-initiated installer upgrades fetch versioned assets and checksums from GitHub Releases.
 - **Non-Affiliation**: This is an independent open-source project and is not affiliated with, endorsed by, or sponsored by OpenAI or Microsoft. Using ChatGPT after installation requires signing in with your own OpenAI account.
 

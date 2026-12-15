@@ -229,7 +229,7 @@ Windows 部署错误码的完整说明见 [Microsoft Learn](https://learn.micros
 ## 隐私与安全声明 (Privacy Policy)
 
 - **桌面助手**不含统计埋点，不上传安装历史和诊断日志。将日志贴到公开问题前请检查路径及环境信息。
-- **项目网站**使用 Google Analytics 统计访问、下载点击、复制操作及语言切换。下载点击数不能代表安装成功数。
+- **项目网站**使用 Google Analytics 与 Vercel Web Analytics 统计访问、下载点击、复制操作及语言切换。下载点击数不能代表安装成功数。
 - **网络请求完全透明**：程序在启动查版、环境诊断、下载或导出离线套件时，直接连接 OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置或导出时按需获取 `ChatGPT-License.xml`）；开启「ChatGPT 自动更新」后，计划任务按所选间隔查版。此外，窗口启动时会请求本项目官网公开版本接口（`https://installer.zktww.cn/api/latest?installer=1`，失败时回退 GitHub Releases `HEAD`）以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。主动升级助手时会从 GitHub Releases 获取指定版本的文件和校验清单。
 - **非官方声明**：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属关系；安装完成后使用 ChatGPT 仍需登录你自己的 OpenAI 账号。
 
