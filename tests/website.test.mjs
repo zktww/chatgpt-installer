@@ -47,6 +47,28 @@ test('reject malformed versions before requesting a download', async t => {
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test('missing upstream release version returns 404 without logging runtime error while 5xx falls back cleanly', async t => {
+  const errLog = t.mock.method(console, 'error', () => {});
+  let upstreamStatus = 404;
+  t.mock.method(globalThis, 'fetch', async () => new Response('Not Found', { status: upstreamStatus }));
+
+  const notFound = await download(request('/api/download?kind=portable&version=9.9.9'));
+  assert.equal(notFound.status, 404);
+  assert.equal(await notFound.text(), 'Release asset not found');
+  assert.equal(errLog.mock.callCount(), 0);
+
+  const headNotFound = await HEAD(request('/api/download?kind=portable&version=9.9.9', { method: 'HEAD' }));
+  assert.equal(headNotFound.status, 404);
+  assert.equal(await headNotFound.text(), '');
+  assert.equal(errLog.mock.callCount(), 0);
+
+  upstreamStatus = 502;
+  const fallback = await download(request('/api/download?kind=portable&version=1.8.0'));
+  assert.equal(fallback.status, 302);
+  assert.equal(fallback.headers.get('location'), 'https://github.com/zktww/chatgpt-installer/releases/download/v1.8.0/chatgpt-installer.exe');
+  assert.equal(errLog.mock.callCount(), 1);
+});
+
 test('the x64 source can report its own metadata without an installer release', async t => {
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     if (!url.endsWith('/ChatGPT-x64.msix')) throw new Error('GitHub unavailable');

@@ -61,6 +61,24 @@ async function handle(request) {
       signal: request.signal,
     });
 
+    if (upstream.status === 404) {
+      return new Response(request.method === 'HEAD' ? null : 'Release asset not found', {
+        status: 404,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=60, s-maxage=60',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+
+    if (upstream.status === 416) {
+      const rangeHeaders = new Headers({ 'X-Content-Type-Options': 'nosniff' });
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) rangeHeaders.set('Content-Range', contentRange);
+      return new Response(null, { status: 416, headers: rangeHeaders });
+    }
+
     if (!upstream.ok && upstream.status !== 206) {
       console.error(`[download] upstream status=${upstream.status} url=${upstreamUrl}`);
       return Response.redirect(upstreamUrl, 302);
