@@ -10,7 +10,7 @@ import type {
 } from '../src/backend.ts';
 import { t } from '../src/i18n.ts';
 import { feedbackSummary } from '../src/feedback.ts';
-import { environmentPassed, homeAction, Installer } from '../src/installer.ts';
+import { environmentPassed, homeAction, Installer, needsVersionReview } from '../src/installer.ts';
 
 function createMockHarness(overrides: Partial<CommandHandlers> = {}, app: Partial<AppInfo> = {}) {
   const events = new EventTarget();
@@ -361,6 +361,117 @@ test('Tauri CSP preserves runtime style-src unsafe-inline for Fluent UI CSS-in-J
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+test('a pending pause wins over completion and duplicate native events in every mode', async () => {
+  await Promise.all((['quick', 'guided', 'download'] as const).map(async mode => {
+    const { installer, calls, emit } = createMockHarness({ pause_download: () => {} });
+    await installer.start();
+    await installer.begin(mode);
+    if (mode === 'guided') installer.enterDownload();
+    await tick();
+    await installer.pauseDownload();
+    assert.equal(installer.getSnapshot().download.status, 'pausing');
+    emit('download-done', { total: 100 });
+    emit('download-paused', {});
+    emit('download-done', { total: 100 });
+    await new Promise(resolve => setTimeout(resolve, 550));
+    const state = installer.getSnapshot();
+    assert.equal(state.screen.step, 'download');
+    assert.equal(state.download.status, 'complete');
+    assert.equal(state.download.completedWhilePausing, true);
+    assert.equal(state.mode, mode === 'download' ? 'download' : 'guided');
+    assert.ok(!calls.some(c => c.name === 'verify_package' || c.name === 'install_package'));
+    await installer.verify();
+    assert.equal(installer.getSnapshot().screen.step, 'verify');
+    assert.equal(calls.filter(c => c.name === 'verify_package').length, 1);
+    assert.ok(!calls.some(c => c.name === 'install_package'));
+    await installer.install();
+    assert.equal(calls.filter(c => c.name === 'install_package').length, mode === 'download' ? 0 : 1);
+  }));
+});
+
+test('a completion received after pause acknowledgement does not start verification', async () => {
+  const { installer, calls, emit } = createMockHarness();
+  await installer.start();
+  await installer.begin('quick');
+  await tick();
+  await installer.pauseDownload();
+  emit('download-done', { total: 100 });
+  assert.equal(installer.getSnapshot().download.status, 'paused');
+  await installer.verify();
+  assert.ok(!calls.some(c => c.name === 'verify_package' || c.name === 'install_package'));
+});
+
+test('quick updates require an actual newer version and the expected verified manifest', async () => {
+  const installed = '26.9.23.0';
+  for (const [latest, file, offer, install] of [
+    [null, installed, false, false],
+    [installed, installed, false, false],
+    ['26.8.99.0', '26.8.99.0', false, false],
+    ['26.10.0.x', '26.10.0.x', false, false],
+    ['26.65536.0.0', installed, false, false],
+    ['26.10.0.0', installed, true, false],
+    ['26.10.0.0', '26.8.99.0', true, false],
+    ['26.10.0.0', '26.11.0.0', true, false],
+    ['26.10.0.0', '26.10.0.0', true, true],
+  ] as const) {
+    const { installer, calls, emit } = createMockHarness({
+      check_update: () => ({
+        installed: true, installed_version: installed, latest_version: latest,
+        has_update: true, remote_confirmed: true, note: '',
+      }),
+      verify_package: () => ({
+        version: file, signature: 'Valid', publisher: 'publisher', issuer: 'issuer', identity: 'OpenAI.Codex', size: 100,
+      }),
+    });
+    await installer.start();
+    await tick();
+    assert.equal(homeAction(installer.getSnapshot()), offer ? 'update' : 'open');
+    await installer.begin('quick');
+    emit('download-done', { total: 100 });
+    await installer.verify();
+    assert.equal(calls.some(c => c.name === 'install_package'), install, String(latest) + '/' + file);
+    if (install) {
+      assert.deepEqual(calls.find(c => c.name === 'install_package')?.args, {
+        forceShutdown: false, expectedUpdate: latest,
+      });
+    } else {
+      const state = installer.getSnapshot();
+      assert.equal(state.screen.step, 'verify');
+      assert.equal(state.mode, 'guided');
+      assert.equal(needsVersionReview(state), true);
+    }
+  }
+});
+
+test('a first install does not require an existing registration', async () => {
+  const { installer, emit, calls } = createMockHarness({
+    check_update: () => ({
+      installed: false, installed_version: null, latest_version: '26.1201.5006.0',
+      has_update: false, remote_confirmed: true, note: '',
+    }),
+  });
+  await installer.start();
+  await tick();
+  assert.equal(homeAction(installer.getSnapshot()), 'install');
+  await installer.begin('quick');
+  emit('download-done', { total: 100 });
+  await installer.verify();
+  assert.deepEqual(calls.find(c => c.name === 'install_package')?.args, { forceShutdown: false });
+});
+
+test('leaving verification discards late results from a previous task', async () => {
+  const { installer, emit, calls } = createMockHarness();
+  await installer.start();
+  await installer.begin('quick');
+  emit('download-done', { total: 100 });
+  const verify = installer.verify();
+  installer.home();
+  await verify;
+  assert.equal(installer.getSnapshot().screen.step, 'welcome');
+  assert.equal(installer.getSnapshot().verified, null);
+  assert.ok(!calls.some(c => c.name === 'install_package'));
+});
+
 test('quick install advances once, including when the verified package was cached', async () => {
   const { installer, calls } = createMockHarness({
     start_download: () => ({ url: '', dest: 'D:\\Cache\\ChatGPT-x64.msix', resumed_from: 16, total: 16, complete: true }),
@@ -620,6 +731,29 @@ test('only rejected downloads offer explicit cache removal, IO errors recheck th
       assert.equal(installer.getSnapshot().mode, 'guided');
     }
   }
+});
+
+test('a quick update carries its verified target across elevation and clears it for a new task', async () => {
+  const expectedUpdate = '26.1201.5006.0';
+  const first = createMockHarness({
+    install_package: () => { throw { code: 'NEED_ELEVATION', message: 'Admin required' }; },
+  });
+  await first.installer.start();
+  await first.installer.begin('quick');
+  first.emit('download-done', { total: 100 });
+  await first.installer.verify();
+  await first.installer.elevate();
+  assert.deepEqual(first.calls.find(c => c.name === 'restart_elevated_cmd')?.args, { action: 'install', expectedUpdate });
+
+  const resumed = createMockHarness({ take_resume_action: () => 'install' }, { resume_update: expectedUpdate });
+  await resumed.installer.start();
+  await tick();
+  resumed.installer.home();
+  await resumed.installer.pickLocalPackage();
+  await resumed.installer.install();
+  assert.deepEqual(resumed.calls.filter(c => c.name === 'install_package').map(c => c.args), [
+    { forceShutdown: false, expectedUpdate }, { forceShutdown: false },
+  ]);
 });
 
 test('elevated install uses the actual verified result, even without a previous UI verification', async () => {

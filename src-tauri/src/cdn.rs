@@ -35,6 +35,11 @@ impl Metadata {
     pub fn success(&self) -> bool {
         (200..300).contains(&self.status)
     }
+
+    // Some proxies allow GET but do not implement HEAD.
+    pub fn head_unsupported(&self) -> bool {
+        matches!(self.status, 405 | 501)
+    }
 }
 
 // A slow probe on one architecture must not stall the other or the cache UI.

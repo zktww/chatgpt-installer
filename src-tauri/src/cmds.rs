@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::constants::*;
-use crate::deployment::install_flow;
+use crate::deployment::{install_scoped, Scope};
 use crate::download::{self, cmp_versions, head_cdn_info, DownloadInfo, DownloadState};
 use crate::elevate::restart_elevated;
 use crate::env_check::{check_env as run_env_check, EnvItem};
@@ -401,6 +401,7 @@ where
 #[derive(Debug, Clone, Serialize)]
 pub struct AppInfo {
     pub os: String,
+    pub resume_update: Option<String>,
     pub registered_version: Option<String>,
     pub version: &'static str,
     pub arch: &'static str,
@@ -426,6 +427,8 @@ pub fn app_info(app: AppHandle) -> AppInfo {
     set_active_lang(effective);
     AppInfo {
         os: crate::env_check::os_summary_line(),
+        resume_update: std::env::args()
+            .find_map(|arg| arg.strip_prefix("--resume-update=").map(str::to_owned)),
         registered_version: crate::install::registered_version_hint(),
         version: env!("CARGO_PKG_VERSION"),
         arch: crate::sys::native_arch(),
@@ -644,6 +647,7 @@ pub async fn install_package(
     app: AppHandle,
     force_shutdown: Option<bool>,
     allow_repair: Option<bool>,
+    expected_update: Option<String>,
 ) -> Result<Installation, AppError> {
     blocking(move || {
         let online = local_msix_override(&app).is_none();
@@ -655,10 +659,12 @@ pub async fn install_package(
                 "install",
             );
         }
-        let result = install_flow(
+        let result = install_scoped(
             &app,
             force_shutdown.unwrap_or(false),
             allow_repair.unwrap_or(false),
+            Scope::Default,
+            expected_update.as_deref(),
         );
         if result.is_ok() && online {
             let _ = crate::maintenance::clear_pending(&app);
@@ -678,8 +684,8 @@ pub async fn install_package(
             Err(e) => push_log(&app, &format!("[install] failed: {} {}", e, e.hint)),
             Ok(_) => {}
         }
-        result.map(|version| Installation {
-            version,
+        result.map(|result| Installation {
+            version: result.version,
             provisioned_only: is_cross_account_elevation(&app),
         })
     })
@@ -689,7 +695,11 @@ pub async fn install_package(
 /// 提权重启。action: "install" | "install-force" | "uninstall" | "uninstall-data"。
 /// 会把当前用户的安装包目录、原用户数据目录以及用户所选的外部本地 `.msix` 路径透传给提权后的进程。
 #[tauri::command]
-pub async fn restart_elevated_cmd(app: AppHandle, action: String) -> Result<(), AppError> {
+pub async fn restart_elevated_cmd(
+    app: AppHandle,
+    action: String,
+    expected_update: Option<String>,
+) -> Result<(), AppError> {
     if !matches!(
         action.as_str(),
         "install" | "install-force" | "uninstall" | "uninstall-data"
@@ -715,6 +725,8 @@ pub async fn restart_elevated_cmd(app: AppHandle, action: String) -> Result<(), 
     if matches!(action.as_str(), "install" | "install-force") {
         if let Some(local) = local_msix_override(&app) {
             args.push(format!("--local-msix={}", local.display()));
+        } else if let Some(version) = expected_update {
+            args.push(format!("--resume-update={version}"));
         }
     }
     push_log(&app, &format!("[elevate] request: {}", action));
@@ -1004,7 +1016,7 @@ mod tests {
         assert!(!up_to_date.has_update);
         assert!(up_to_date.remote_confirmed);
 
-        // 5. 无版本头时回退 ETag：一致则已确认最新，不一致则已确认有更新
+        // 5. 无版本头时，一致的 ETag 可确认当前包，变化的 ETag 不能证明有新版。
         let rec = || {
             Some(InstallRecord {
                 etag: Some("\"e1\"".into()),
@@ -1032,8 +1044,10 @@ mod tests {
             }),
             Lang::Zh,
         );
-        assert!(etag_changed.has_update);
-        assert!(etag_changed.remote_confirmed);
+        assert!(!etag_changed.has_update);
+        assert!(!etag_changed.remote_confirmed);
+        assert!(etag_changed.latest_version.is_none());
+        assert!(etag_changed.note.contains("请稍后重新检查"));
 
         // 6. 本机版本曾通过外部渠道变更时，旧安装记录里的 ETag 失效，不可误判为已确认
         let drifted = evaluate_update_check(

@@ -13,7 +13,7 @@ import officialIcon from './assets/chatgpt-official.png';
 import type { CheckStatus, EnvironmentCheck } from './backend';
 import { t } from './i18n';
 import type { Locale, Messages } from './i18n';
-import { homeAction } from './installer';
+import { confirmedUpgrade, homeAction, needsVersionReview } from './installer';
 import type { Installer, InstallerState, Step } from './installer';
 
 const mib = 1024 ** 2;
@@ -56,7 +56,7 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
   const checked = update.status === 'checked' ? update.result : null;
   const checking = update.status === 'checking' || background;
   const local = checked ? checked.installed_version : app?.registered_version;
-  const unknown = !!checked && !checked.remote_confirmed;
+  const unknown = !!checked && (!checked.remote_confirmed || (checked.has_update && !confirmedUpgrade(checked)));
   const failed = update.status === 'failed' || unknown;
   const canOpen = !!local && !app?.cross_account_admin && !background;
   const primary = homeAction(state);
@@ -269,7 +269,8 @@ function DownloadScreen({ state, editDirectory }: { state: InstallerState; editD
     : data.resumedFrom && !data.speed ? msg.resumingFrom(bytes(data.resumedFrom)) : msg.running;
   return (
     <>
-      <Heading icon={<ArrowDownload24Regular />} title={msg.title} description={msg.desc} />
+      <Heading icon={<ArrowDownload24Regular />} title={msg.title}
+        description={data.completedWhilePausing ? msg.completedWhilePausing : msg.desc} />
       <div className="surface download-card">
         <div className="file-heading">
           <span className="screen-emblem"><Box24Regular aria-hidden="true" /></span>
@@ -311,6 +312,11 @@ function VerifyScreen({ state, installer, checking }: { state: InstallerState; i
     <>
       <Heading icon={<ShieldCheckmark24Regular />} title={saved ? msg.saved : msg.title}
         description={saved ? msg.savedTo(state.directory ?? '') : msg.desc} tone={saved ? 'success' : 'brand'} />
+      {info && needsVersionReview(state) && (
+        <MessageBar intent="warning">
+          <MessageBarBody>{msg.reviewVersion(state.app?.registered_version ?? '—', info.version)}</MessageBarBody>
+        </MessageBar>
+      )}
       {state.localPackage && (
         <div className="surface local-pkg-banner">
           <span className="item-icon" data-tone="brand"><Box24Regular aria-hidden="true" /></span>

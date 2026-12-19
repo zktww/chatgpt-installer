@@ -19,7 +19,7 @@
 1. 选一种方式获取助手。首次使用推荐便携版。
    - **[下载便携版](https://installer.zktww.cn/dl/chatgpt-installer.exe)**（约 6.9 MB）。双击 `chatgpt-installer.exe` 即可运行。
    - **[下载安装向导版](https://installer.zktww.cn/dl/chatgpt-installer-setup.exe)**（约 2.4 MB）。安装后可以从开始菜单打开助手。
-   - **WinGet** 输入 `winget install zktww.ChatGPTInstaller`。[查看包版本与审核进度](https://winget.zktww.cn/p/zktww.ChatGPTInstaller)。
+   - **WinGet 首次入库审核中**。请先使用上方的下载链接。[查看审核进度](https://github.com/microsoft/winget-pkgs/pull/482214)。
    - **PowerShell 下载并核对同版本 SHA-256 后启动**
      ```powershell
      $v=(Invoke-RestMethod 'https://installer.zktww.cn/api/latest?installer=1').version; if($v -notmatch '^\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b='https://installer.zktww.cn/dl'; $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL "$b/chatgpt-installer.exe?version=$v" -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL "$b/SHA256SUMS.txt?version=$v"; if($LASTEXITCODE -eq 0 -and $s -contains "$((Get-FileHash $f).Hash)  chatgpt-installer.exe"){Start-Process $f}else{throw 'SHA-256 verification failed'}
@@ -32,6 +32,8 @@
    - **继续任务** 会复查上次任务。若中断的是安装，会再次等待你确认。
 
 > **运行前** 请核对下载来源，对照[同一版本发布页](https://github.com/zktww/chatgpt-installer/releases)的 `SHA256SUMS.txt` 校验 EXE。来源不明或摘要不符请勿运行。便携版只表示助手自身免安装，ChatGPT 仍需注册到 Windows 并登录你的账号。
+>
+> **架构要求**　两种助手均为 x64 程序。ARM64 电脑需要系统支持 x64 模拟运行。助手可下载原生 ARM64 版 ChatGPT。
 >
 > **从旧版升级助手** 时，退出便携版后替换 EXE，或直接运行新版安装向导。无需卸载 ChatGPT。v1.8.0 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
 
@@ -69,7 +71,7 @@
 打开「设置」，在「ChatGPT 自动更新」中选择模式：
 - **关闭**：只在打开本程序时检查；
 - **有新版时提醒我**：按所选间隔检查官方版本，发现新版时弹出安装助手，由你决定是否更新；
-- **自动下载并安装**：只在确认有更高版本时后台安装。只有 ETag 变化时会提醒。下载前后检查手动任务、应用运行状态和自动更新设置，安装前再次确认当前账户仍注册旧版，且已验签的安装包版本与查版结果一致。遇到版本变化时保留安装包，等待下次检查。
+- **自动下载并安装**　只在确认有更高版本时后台安装。下载前后检查手动任务、应用运行状态和自动更新设置，安装前再次确认当前账户仍注册旧版，且已验签的安装包版本与查版结果一致。遇到版本变化时保留安装包，等待下次检查。
 
 实现方式是为当前用户注册一个普通权限的 Windows 计划任务「ChatGPT Installer AutoUpdate <用户 SID>」（每 1、3 或 7 天在本地时间 12:00 执行，错过后在用户可用时补查），本程序会复制一份到 `%LOCALAPPDATA%\com.github.chatgpt-installer\bin\` 供任务调用。切回「关闭」即删除任务与副本；卸载安装版时也会自动删除任务。
 
@@ -121,6 +123,12 @@
 ```
 
 ---
+
+### main 分支的行为变化（尚未发布）
+
+- 若点击暂停时下载恰好完成，助手会保留文件，等待你主动校验和确认安装。
+- 只有 ETag 变化时，助手会提示版本待确认。已安装 ChatGPT 时，一键更新还会对照验签后的实际版本，发现同版或与预期不符时暂停自动安装。
+- 手动检查、`--check` 和在线静默安装会复查当前用户的 AppX 注册。已安装但无法确认更新时，在线静默安装返回 `UPDATE_UNCONFIRMED` 和退出码 1。显式指定本地包、跳过查版或整机预置的流程保持独立。
 
 ## 开发者构建
 
@@ -229,7 +237,7 @@ Windows 部署错误码的完整说明见 [Microsoft Learn](https://learn.micros
 ## 隐私与安全声明 (Privacy Policy)
 
 - **桌面助手**不含统计埋点，不上传安装历史和诊断日志。将日志贴到公开问题前请检查路径及环境信息。
-- **项目网站**使用 Google Analytics 与 Vercel Web Analytics 统计访问、下载点击、复制操作及语言切换。下载点击数不能代表安装成功数。
+- **项目网站**使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。下载点击数不能代表安装成功数。
 - **网络请求完全透明**：程序在启动查版、环境诊断、下载或导出离线套件时，直接连接 OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置或导出时按需获取 `ChatGPT-License.xml`）；开启「ChatGPT 自动更新」后，计划任务按所选间隔查版。此外，窗口启动时会请求本项目官网公开版本接口（`https://installer.zktww.cn/api/latest?installer=1`，失败时回退 GitHub Releases `HEAD`）以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。主动升级助手时会从 GitHub Releases 获取指定版本的文件和校验清单。
 - **非官方声明**：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属关系；安装完成后使用 ChatGPT 仍需登录你自己的 OpenAI 账号。
 

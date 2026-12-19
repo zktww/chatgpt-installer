@@ -50,6 +50,8 @@ $kit.path
 - 省略 `--scope` 保持原有自动选择逻辑。同账户管理员可能同时尝试整机预置。需要严格校验范围时应显式选择。`--arch` 仅供下载和导出。
 - `--no-update-check` 跳过启动时的版本查询或静默安装前的在线版本比较。下载、导出、诊断和主动检查仍可能联网。直接使用整机安装命令时，如果本地 MSIX 旁缺少授权文件，会尝试联网获取。脚本会提前阻止这种情况。
 - `--diagnose` 测试 DNS、官方 CDN、代理配置、系统服务、策略、磁盘、PowerShell 组件和本机缓存。隔离网络下可能报告连通性失败。`--check` 比较当前用户的安装版本与官方版本，不能用于确认整机预置。
+- **main 分支待发布**　在线静默更新会通过 AppX 复查当前用户注册状态。已安装但远端版本未确认时，会以 `UPDATE_UNCONFIRMED` 和退出码 1 停止。若下载后的签名包与计划升级的版本不一致，会返回 `PACKAGE_VERSION_CHANGED`。请重新查版后再试。上方本地离线命令不依赖在线查版。
+- **自动化参数**　安装请使用 `--install --silent`。在 main 分支上，缺少 `--silent` 的安装命令或相互冲突的操作会返回 `BAD_ARGS` 和退出码 1。
 - `--json` 为检查、诊断、下载、导出和安装返回单个 JSON 对象。`--log-file` 向 `.jsonl` 或 `.log` 追加已做路径脱敏的时间、退出码和摘要。标准输出可包含完整文件路径或错误详情，集中采集前请检查。默认脚本日志为 `%LOCALAPPDATA%\chatgpt-deploy.jsonl`。
 
 | exit_code | 含义与处理 |
@@ -68,3 +70,4 @@ Use a build whose `--help` lists `--export-offline`. IT can run the same local C
 3. Choose `-Scope user` in the target user's session for per-user registration or `-Scope machine` from an elevated session for verified provisioning. An already registered or provisioned package of the same version returns `current` after verification. Confirm registration and launch after sign-in using the [Windows acceptance checklist](windows-acceptance.md). The script never forces application shutdown or approves a repair. Pilot both architectures before wider rollout.
 4. `--no-update-check` skips startup or silent version comparisons. An online download, diagnostics, export, or a missing provisioning license can still cause network requests. The wrapper requires a complete local bundle. `--check` reports current-user status only.
 5. Read the process status and the JSON `exit_code`. Zero means success, 1 means failure or unconfirmed status, 2 requires action, and 10 means an update or first install is available during `--check`. Review raw output for paths before forwarding. The optional `--log-file` appends a redacted summary in JSON Lines format. If logging failed, verify the installed version before retrying.
+6. On main (unreleased), online silent updates check the current user's AppX registration. If an installed app's update cannot be confirmed, expect `UPDATE_UNCONFIRMED`. A verified package that differs from the planned upgrade returns `PACKAGE_VERSION_CHANGED`. Check again before retrying. An incomplete `--install` command without `--silent` or conflicting commands return `BAD_ARGS`. All three errors use exit code 1.

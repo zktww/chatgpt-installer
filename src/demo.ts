@@ -231,6 +231,11 @@ export function createDemoBackend(): InstallerBackend {
     },
     pause_download: async () => {
       clearTimeout(downloadTimer);
+      if (scenario === 'pause-at-end') {
+        saved[target] = downloaded = PACKAGE_SIZE;
+        emit('download-done', { total: PACKAGE_SIZE });
+        return;
+      }
       await wait(140);
       emit('download-paused', {});
     },
@@ -251,7 +256,7 @@ export function createDemoBackend(): InstallerBackend {
         publisher: '50BDFD77-8903-4850-9FFE-6E8522F64D5B',
         issuer: 'Microsoft Marketplace CA G 024',
         identity: 'OpenAI.Codex',
-        version: LATEST_VERSION,
+        version: scenario === 'same-version' && installedVersion ? installedVersion : LATEST_VERSION,
         size: PACKAGE_SIZE,
       };
     },

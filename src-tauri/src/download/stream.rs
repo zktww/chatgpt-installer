@@ -1,4 +1,6 @@
 use super::*;
+use std::io::{Seek, SeekFrom};
+
 pub(super) fn run_single_download_once(
     client: &reqwest::blocking::Client,
     url: &str,
@@ -11,28 +13,82 @@ pub(super) fn run_single_download_once(
     let etag_file = dest.with_extension("part.etag");
     let meta_path = segments_meta_path(dest);
     let stored_etag = part_etag(dest).filter(|v| !v.starts_with("W/"));
-    let mut downloaded = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-    if meta_path.exists() {
-        let prefix = fs::read(&meta_path)
+    let part_len = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    let sparse = meta_path.try_exists().map_err(io_failure)?;
+    // Plan a sequential resume without truncating data beyond the first gap.
+    let mut downloaded = if stored_etag.is_none() {
+        0
+    } else if sparse {
+        serde_json::from_slice::<SegmentsMeta>(&fs::read(&meta_path).map_err(io_failure)?)
             .ok()
-            .and_then(|raw| serde_json::from_slice::<SegmentsMeta>(&raw).ok())
-            .filter(|m| m.is_valid_for(downloaded, stored_etag.as_deref().unwrap_or("")))
-            .map_or(0, |m| m.contiguous_prefix());
-        if downloaded > 0 {
-            OpenOptions::new()
-                .write(true)
-                .open(&part)
-                .and_then(|f| f.set_len(prefix))
-                .map_err(io_failure)?;
+            .filter(|m| m.is_valid_for(part_len, stored_etag.as_deref().unwrap_or("")))
+            .map_or(0, |m| m.contiguous_prefix())
+    } else {
+        part_len
+    };
+    if hooks.state.cancel.load(Ordering::SeqCst) {
+        return Err(AttemptFailure::Terminal(interrupted(hooks.state)));
+    }
+    let mut req = client.get(url);
+    if downloaded > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={downloaded}-"));
+        if let Some(ref etag) = stored_etag {
+            req = req.header("If-Range", etag);
         }
-        fs::remove_file(&meta_path).map_err(io_failure)?;
-        downloaded = prefix;
     }
-    if stored_etag.is_none() {
+    let mut resp = req
+        .send()
+        .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
+    let status = resp.status().as_u16();
+    let range_total = content_range_total(&resp, downloaded).filter(|&total| {
+        (!sparse || total == part_len)
+            && resp
+                .headers()
+                .get(reqwest::header::ETAG)
+                .is_none_or(|v| v.to_str().ok() == stored_etag.as_deref())
+    });
+    if downloaded > 0 && (matches!(status, 412 | 416) || (status == 206 && range_total.is_none())) {
+        // Try one full response. A rejected range followed by an outage must
+        // leave both the checkpoint and its validator available for a retry.
+        crate::cdn::invalidate(url);
+        if hooks.state.cancel.load(Ordering::SeqCst) {
+            return Err(AttemptFailure::Terminal(interrupted(hooks.state)));
+        }
+        drop(resp);
         downloaded = 0;
+        resp = client
+            .get(url)
+            .send()
+            .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
     }
-    // A sparse file can resume only from its contiguous prefix. Never report its
-    // pre-allocated file length as saved progress when changing transport.
+
+    let status = resp.status().as_u16();
+    let total = if status == 206 && downloaded > 0 {
+        range_total.unwrap_or(0)
+    } else if status == 200 {
+        downloaded = 0;
+        header_u64(&resp, reqwest::header::CONTENT_LENGTH.as_str()).unwrap_or(0)
+    } else {
+        let err = AppError::network(format!("HTTP {status}"));
+        return Err(if is_retryable_http_status(status) {
+            AttemptFailure::Transient(err)
+        } else {
+            AttemptFailure::Terminal(err)
+        });
+    };
+
+    let response_etag = resp.headers().get(reqwest::header::ETAG).cloned();
+    let reader = TimeoutReader::spawn(resp);
+    // Even a 200/206 response can stall or close immediately after headers.
+    let mut chunk = reader
+        .next_chunk(hooks.state, READ_STALL_TIMEOUT)?
+        .filter(|bytes| total == 0 || bytes.len() as u64 <= total - downloaded)
+        .ok_or_else(|| {
+            AttemptFailure::Transient(AppError::network(pick(
+                "下载响应为空或超出请求范围",
+                "Empty or oversized download response",
+            )))
+        })?;
     if downloaded == 0 && attempt.before > 0 {
         attempt.report(DownloadPhase::Restarting, 0, 0);
     } else if fallback {
@@ -41,92 +97,10 @@ pub(super) fn run_single_download_once(
     if hooks.state.cancel.load(Ordering::SeqCst) {
         return Err(AttemptFailure::Terminal(interrupted(hooks.state)));
     }
-    let total: u64;
-    let mut req = client.get(url);
-    let mut resume = false;
-    if downloaded > 0 {
-        req = req.header(reqwest::header::RANGE, format!("bytes={downloaded}-"));
-        if let Some(ref etag) = stored_etag {
-            req = req.header("If-Range", etag);
-        }
-        resume = true;
-    }
-    let mut resp = req
-        .send()
-        .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
-    let mut status = resp.status().as_u16();
-
-    if resume && matches!(status, 412 | 416) {
-        let _ = fs::remove_file(&part);
-        let _ = fs::remove_file(&etag_file);
-        downloaded = 0;
-        resume = false;
-        attempt.report(DownloadPhase::Restarting, 0, 0);
-        if hooks.state.cancel.load(Ordering::SeqCst) {
-            return Err(AttemptFailure::Terminal(interrupted(hooks.state)));
-        }
-        resp = client
-            .get(url)
-            .send()
-            .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
-        status = resp.status().as_u16();
-    }
-
-    if status == 206 {
-        let etag = resp
-            .headers()
-            .get(reqwest::header::ETAG)
-            .and_then(|v| v.to_str().ok());
-        total = content_range_total(&resp).unwrap_or(0);
-        if !resume
-            || total <= downloaded
-            || content_range_start(&resp) != Some(downloaded)
-            || etag.is_some_and(|v| Some(v) != stored_etag.as_deref())
-        {
-            let _ = fs::remove_file(&part);
-            let _ = fs::remove_file(&etag_file);
-            crate::cdn::invalidate(url);
-            return Err(AttemptFailure::Restart(AppError::network(pick(
-                "下载续传响应与已保存的数据不一致",
-                "Invalid resume response",
-            ))));
-        }
-    } else if status == 200 {
-        if resume {
-            downloaded = 0;
-            let _ = fs::remove_file(&part);
-            attempt.report(DownloadPhase::Restarting, 0, 0);
-        }
-        total = header_u64(&resp, reqwest::header::CONTENT_LENGTH.as_str()).unwrap_or(0);
-        if !dest.exists() {
-            let _ = fs::remove_file(dest.with_extension("etag"));
-        }
-        match resp
-            .headers()
-            .get(reqwest::header::ETAG)
-            .and_then(|v| v.to_str().ok())
-        {
-            Some(etag) => {
-                fs::write(&etag_file, etag).map_err(io_failure)?;
-            }
-            None => {
-                let _ = fs::remove_file(&etag_file);
-            }
-        }
-    } else {
-        let err = AppError::network(format!("HTTP {status}"));
-        return Err(if is_retryable_http_status(status) {
-            AttemptFailure::Transient(err)
-        } else {
-            AttemptFailure::Terminal(err)
-        });
-    }
-
     let mut file = OpenOptions::new()
-        .create(true)
+        .create(downloaded == 0)
         .write(true)
         .truncate(downloaded == 0)
-        .append(downloaded > 0)
         .open(&part)
         .map_err(|e| {
             AttemptFailure::Terminal(AppError::new(
@@ -135,6 +109,25 @@ pub(super) fn run_single_download_once(
                 e.to_string(),
             ))
         })?;
+    if downloaded > 0 {
+        if sparse {
+            file.set_len(downloaded).map_err(io_failure)?;
+        }
+        file.seek(SeekFrom::Start(downloaded)).map_err(io_failure)?;
+    }
+    if sparse {
+        fs::remove_file(&meta_path).map_err(io_failure)?;
+    }
+    if downloaded == 0 {
+        if !dest.exists() {
+            let _ = fs::remove_file(dest.with_extension("etag"));
+        }
+        match response_etag {
+            Some(etag) => fs::write(&etag_file, etag.as_bytes()).map_err(io_failure)?,
+            None if etag_file.exists() => fs::remove_file(&etag_file).map_err(io_failure)?,
+            None => {}
+        }
+    }
 
     let mut last_emit = Instant::now();
     let emit = |dl: u64| {
@@ -151,16 +144,7 @@ pub(super) fn run_single_download_once(
     };
     emit(downloaded);
 
-    let reader = TimeoutReader::spawn(resp);
     loop {
-        let chunk = match reader.next_chunk(hooks.state, READ_STALL_TIMEOUT) {
-            Ok(Some(c)) => c,
-            Ok(None) => break,
-            Err(fail) => {
-                let _ = file.flush();
-                return Err(fail);
-            }
-        };
         file.write_all(&chunk).map_err(|e| {
             AttemptFailure::Terminal(AppError::new(
                 "IO_ERROR",
@@ -174,6 +158,10 @@ pub(super) fn run_single_download_once(
             emit(downloaded);
             last_emit = Instant::now();
         }
+        let Some(next) = reader.next_chunk(hooks.state, READ_STALL_TIMEOUT)? else {
+            break;
+        };
+        chunk = next;
     }
     emit(downloaded);
     file.flush().map_err(|e| {

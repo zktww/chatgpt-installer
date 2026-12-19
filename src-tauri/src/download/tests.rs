@@ -286,6 +286,143 @@ fn unreadable_or_truncated_checkpoint_does_not_claim_progress() {
     assert_eq!(resumed_bytes(&dest), 0);
 }
 
+// Script the wire responses and check the actual range requested after each
+// failure. A successful final hash alone would not catch a full re-download.
+fn scripted_server(
+    replies: Vec<(&'static str, &'static str)>,
+) -> (String, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/resume", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for (expected, response) in replies {
+            let (mut stream, _) = listener.accept().unwrap();
+            let headers = BufReader::new(&stream)
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+                .to_lowercase();
+            assert!(headers.contains(expected), "{headers}");
+            if expected == "get " {
+                assert!(!headers.contains("\nrange:"));
+            }
+            write!(stream, "HTTP/1.1 {response}").unwrap();
+        }
+    });
+    (url, server)
+}
+
+const UNAVAILABLE: &str = "503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const NO_HEAD: &str = "405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+
+#[test]
+fn transient_probes_retry_missing_ranges_and_fallback_waits_for_body() {
+    let probe_errors = vec![
+        ("head ", UNAVAILABLE),
+        ("head ", UNAVAILABLE),
+        ("head ", "200 OK\r\nContent-Length: 16\r\nETag: \"v1\"\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n"),
+        ("range: bytes=2-7", "206 Partial Content\r\nContent-Length: 6\r\nContent-Range: bytes 2-7/16\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n234567"),
+    ];
+    let fallback_errors = vec![
+        ("head ", NO_HEAD),
+        ("range: bytes=2-", UNAVAILABLE),
+        ("range: bytes=2-", "206 Partial Content\r\nContent-Length: 14\r\nContent-Range: bytes 2-15/16\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"),
+        ("range: bytes=2-", "206 Partial Content\r\nContent-Length: 14\r\nContent-Range: bytes 2-15/16\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n23456789abcdef"),
+    ];
+    let no_prefix = vec![
+        ("head ", "501 Not Implemented\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+        ("get ", UNAVAILABLE),
+        ("get ", "200 OK\r\nContent-Length: 16\r\nETag: \"v2\"\r\nConnection: close\r\n\r\n"),
+        ("get ", "200 OK\r\nContent-Length: 16\r\nETag: \"v2\"\r\nConnection: close\r\n\r\n0123456789abcdef"),
+    ];
+    for (prefix, replies) in [(2, probe_errors), (2, fallback_errors), (0, no_prefix)] {
+        let (url, server) = scripted_server(replies);
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("resume.msix");
+        let part = dest.with_extension("part");
+        let bytes = if prefix == 2 {
+            b"01......89abcdef"
+        } else {
+            b"........89abcdef"
+        };
+        fs::write(&part, bytes).unwrap();
+        fs::write(dest.with_extension("part.etag"), "\"v1\"").unwrap();
+        let mut segments = partition_range(0, 16, 2);
+        segments[0].cursor = prefix;
+        segments[1].cursor = 16;
+        let meta = SegmentsMeta {
+            total: 16,
+            etag: "\"v1\"".into(),
+            segments,
+        };
+        fs::write(
+            segments_meta_path(&dest),
+            serde_json::to_vec(&meta).unwrap(),
+        )
+        .unwrap();
+        let retries = AtomicUsize::new(0);
+        let hooks = DownloadHooks {
+            state: &DownloadState::default(),
+            on_progress: &|_| {},
+            on_status: &|event| {
+                if event.phase == DownloadPhase::Retrying {
+                    retries.fetch_add(1, Ordering::Relaxed);
+                    assert_eq!(event.saved, 8 + prefix);
+                    assert_eq!(resumed_bytes(&dest), event.saved);
+                    assert_eq!(fs::read(&part).unwrap(), bytes);
+                    assert_eq!(part_etag(&dest).as_deref(), Some("\"v1\""));
+                }
+            },
+            on_log: &|_| {},
+        };
+        let cfg = ParallelConfig {
+            connections: 4,
+            min_parallel_bytes: 1,
+        };
+        run_download_inner(&url, &dest, &hooks, cfg).unwrap();
+        assert_eq!(retries.load(Ordering::Relaxed), 2);
+        assert_eq!(fs::read(&dest).unwrap(), b"0123456789abcdef");
+        assert!(!segments_meta_path(&dest).exists());
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn rejected_range_then_failed_full_fetch_keeps_sequential_bytes() {
+    for rejected in [
+        "416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"other\"\r\nConnection: close\r\n\r\ndef",
+        "206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-4/6\r\nETag: \"v1\"\r\nConnection: close\r\n\r\ndef",
+    ] {
+        let (url, server) = scripted_server(vec![
+            ("range: bytes=3-", rejected),
+            ("get ", UNAVAILABLE),
+        ]);
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("sequential.msix");
+        fs::write(dest.with_extension("part"), b"abc").unwrap();
+        fs::write(dest.with_extension("part.etag"), "\"v1\"").unwrap();
+        let state = DownloadState::default();
+        let hooks = DownloadHooks {
+            state: &state,
+            on_progress: &|_| {},
+            on_log: &|_| {},
+            on_status: &|event| {
+                assert_eq!(event.phase, DownloadPhase::Retrying);
+                assert_eq!(event.saved, 3);
+                state.paused.store(true, Ordering::SeqCst);
+                state.cancel.store(true, Ordering::SeqCst);
+            },
+        };
+        let cfg = ParallelConfig { connections: 1, min_parallel_bytes: 1 };
+        assert_eq!(run_download_inner(&url, &dest, &hooks, cfg).unwrap_err().code, "PAUSED");
+        assert_eq!(fs::read(dest.with_extension("part")).unwrap(), b"abc");
+        assert_eq!(part_etag(&dest).as_deref(), Some("\"v1\""));
+        server.join().unwrap();
+    }
+}
+
 #[test]
 fn transient_failure_reports_saved_prefix_and_waits_for_data_or_pause() {
     for pause in [false, true] {

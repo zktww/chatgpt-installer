@@ -13,7 +13,7 @@ use crate::errors::AppError;
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
-use crate::cmds::{local_msix_override, pkg_dir, push_log, run_check_update, UpdateCheck};
+use crate::cmds::{local_msix_override, pkg_dir, push_log, run_confirmed_check, UpdateCheck};
 use crate::env_check::{ensure_supported_windows_build, has_enough_disk_space};
 use crate::install::chatgpt_running;
 use crate::transfer::Transfer;
@@ -22,6 +22,7 @@ use crate::transfer::Transfer;
 pub enum CliMode {
     Version,
     Help,
+    MissingCommand,
     Check { json: bool },
     DownloadOnly,
     Diagnose,
@@ -38,6 +39,7 @@ where
     let mut download_only = false;
     let mut silent = false;
     let mut force_close = false;
+    let mut cli_option = false;
 
     for raw in args {
         match raw.as_ref() {
@@ -49,7 +51,12 @@ where
             "--diagnose" => return Some(CliMode::Diagnose),
             "--silent" | "-s" => silent = true,
             "--force-close" => force_close = true,
-            _ => {}
+            arg => {
+                cli_option |= matches!(
+                    arg.split('=').next(),
+                    Some("--install" | "--scope" | "--arch" | "--log-file")
+                );
+            }
         }
     }
 
@@ -60,6 +67,9 @@ where
         Some(CliMode::DownloadOnly)
     } else if silent {
         Some(CliMode::SilentInstall { force_close })
+    } else if json || force_close || cli_option {
+        // A script expecting output must not accidentally open the wizard.
+        Some(CliMode::MissingCommand)
     } else {
         None
     }
@@ -139,7 +149,8 @@ pub fn handle_immediate_flag(mode: CliMode) -> bool {
             );
             true
         }
-        CliMode::Diagnose
+        CliMode::MissingCommand
+        | CliMode::Diagnose
         | CliMode::Check { .. }
         | CliMode::DownloadOnly
         | CliMode::SilentInstall { .. } => false,
@@ -147,7 +158,7 @@ pub fn handle_immediate_flag(mode: CliMode) -> bool {
 }
 
 pub(crate) fn check_exit_code(res: &UpdateCheck) -> i32 {
-    if !res.remote_confirmed {
+    if !res.remote_confirmed || (res.has_update && res.latest_version.is_none()) {
         1
     } else if !res.installed || res.has_update {
         10
@@ -220,20 +231,18 @@ fn open_log(path: &str) -> std::io::Result<std::fs::File> {
 }
 
 fn validate_arguments(mode: CliMode, args: &[String]) -> Result<Scope, AppError> {
+    if mode == CliMode::MissingCommand {
+        return Err(bad("Specify a command. Use --install with --silent"));
+    }
     for a in args {
-        let valid = matches!(
-            a.as_str(),
-            "--silent"
-                | "-s"
-                | "--check"
-                | "--json"
-                | "--install"
-                | "--download-only"
-                | "--diagnose"
-                | "--export-offline"
-                | "--no-update-check"
-                | "--force-close"
-        );
+        let valid = match a.as_str() {
+            "--silent" | "-s" | "--json" | "--no-update-check" => true,
+            "--check" => matches!(mode, CliMode::Check { .. }),
+            "--install" | "--force-close" => matches!(mode, CliMode::SilentInstall { .. }),
+            "--download-only" | "--export-offline" => mode == CliMode::DownloadOnly,
+            "--diagnose" => mode == CliMode::Diagnose,
+            _ => false,
+        };
         if !valid
             && !a.split_once('=').is_some_and(|(name, v)| {
                 !v.is_empty()
@@ -275,10 +284,28 @@ fn validate_arguments(mode: CliMode, args: &[String]) -> Result<Scope, AppError>
     if scope != Scope::Default && !matches!(mode, CliMode::SilentInstall { .. }) {
         return Err(bad("--scope requires --silent"));
     }
-    if mode == CliMode::DownloadOnly && argument(args, "--local-msix").is_some() {
-        return Err(bad("--download-only does not accept --local-msix"));
+    if argument(args, "--local-msix").is_some() && !matches!(mode, CliMode::SilentInstall { .. }) {
+        return Err(bad("--local-msix requires --silent"));
     }
     Ok(scope)
+}
+
+fn silent_current_version(check: UpdateCheck) -> Result<Option<String>, AppError> {
+    if !check.installed {
+        return Ok(None);
+    }
+    match check_exit_code(&check) {
+        0 => check
+            .installed_version
+            .map(Some)
+            .ok_or_else(crate::install::unknown_registration),
+        10 => Ok(None),
+        _ => Err(AppError::new(
+            "UPDATE_UNCONFIRMED",
+            "Could not confirm an update",
+            check.note,
+        )),
+    }
 }
 
 fn deployment_result(
@@ -318,7 +345,7 @@ fn execute(
         .transpose()?;
     match mode {
         CliMode::Check { .. } => {
-            let res = run_check_update(app)?;
+            let res = run_confirmed_check(app)?;
             let text = format!(
                 "installed={} installed_version={} latest_version={} has_update={} confirmed={}",
                 res.installed,
@@ -377,19 +404,20 @@ fn execute(
                 return Err(AppError::need_elevation());
             }
             let local = local_msix_override(app).is_some();
+            let mut expected_update = None;
             if !local && scope != Scope::Machine && !has("--no-update-check") {
-                if let Ok(check) = run_check_update(app) {
-                    if check.installed && !check.has_update && check.remote_confirmed {
-                        if let Some(version) = check.installed_version {
-                            return Ok(deployment_result(
-                                scope,
-                                crate::deployment::InstallResult {
-                                    version,
-                                    already_current: true,
-                                },
-                            ));
-                        }
-                    }
+                let check = run_confirmed_check(app)?;
+                if check.installed && check.has_update {
+                    expected_update = check.latest_version.clone();
+                }
+                if let Some(version) = silent_current_version(check)? {
+                    return Ok(deployment_result(
+                        scope,
+                        crate::deployment::InstallResult {
+                            version,
+                            already_current: true,
+                        },
+                    ));
                 }
             }
             crate::install::check_policy()?;
@@ -402,7 +430,13 @@ fn execute(
                 }
                 Transfer::prepare(app)?.finish()?;
             }
-            let result = crate::deployment::install_scoped(app, force_close, false, scope)?;
+            let result = crate::deployment::install_scoped(
+                app,
+                force_close,
+                false,
+                scope,
+                expected_update.as_deref(),
+            )?;
             Ok(deployment_result(scope, result))
         }
         _ => Err(bad("See --help")),
@@ -475,6 +509,17 @@ mod tests {
             validate_arguments(parse_mode(&args).unwrap(), &args)
         };
         for invalid in [
+            vec!["--install", "--scope=machine", "--json"],
+            vec!["--install"],
+            vec!["--json"],
+            vec!["--force-close"],
+            vec!["--arch=x64"],
+            vec!["--scope=user"],
+            vec!["--log-file=missing-command.log"],
+            vec!["--check", "--diagnose"],
+            vec!["--check", "--download-only"],
+            vec!["--check", "--install", "--silent"],
+            vec!["--download-only", "--force-close"],
             vec!["--silent", "--pkg-dir="],
             vec!["--check", "--scope=user"],
             vec!["--diagnose", "--unknown"],
@@ -506,6 +551,17 @@ mod tests {
             validate(&["--download-only", "--arch=arm64", r"--pkg-dir=D:\Packages"]).unwrap(),
             Scope::Default
         );
+        for command in [
+            "--check",
+            "--diagnose",
+            "--export-offline",
+            "--download-only",
+        ] {
+            assert_eq!(
+                validate(&[command, "--silent", "--json"]).unwrap(),
+                Scope::Default
+            );
+        }
     }
 
     #[test]
@@ -595,7 +651,45 @@ mod tests {
             Some(CliMode::SilentInstall { force_close: true })
         );
         assert_eq!(parse_mode(["--auto-update"]), None);
-        assert_eq!(parse_mode(["--resume=install"]), None);
+        assert_eq!(parse_mode(Vec::<String>::new()), None);
+        assert_eq!(
+            parse_mode(["--no-update-check", "--data-dir=test", "--pkg-dir=cache"]),
+            None
+        );
+        assert_eq!(
+            parse_mode(["--resume=install", "--local-msix=a.msix"]),
+            None
+        );
+    }
+
+    #[test]
+    fn silent_install_skips_only_a_confirmed_registration_and_blocks_unknown_updates() {
+        let decide = |registered: Option<&str>, version: Option<&str>| {
+            let check = crate::cmds::evaluate_update_check(
+                registered.map(String::from),
+                Some(crate::settings::InstallRecord {
+                    version: Some("2.0.0.0".into()),
+                    etag: Some("original".into()),
+                }),
+                Some(crate::download::CdnInfo {
+                    version: version.map(String::from),
+                    etag: Some("changed".into()),
+                }),
+                crate::i18n::Lang::En,
+            );
+            silent_current_version(check)
+        };
+        // A record of a past installation cannot substitute for current AppX registration.
+        assert_eq!(decide(None, Some("2.0.0.0")).unwrap(), None);
+        assert_eq!(decide(Some("1.0.0.0"), Some("2.0.0.0")).unwrap(), None);
+        assert_eq!(
+            decide(Some("2.0.0.0"), Some("2.0.0.0")).unwrap().as_deref(),
+            Some("2.0.0.0")
+        );
+        assert_eq!(
+            decide(Some("2.0.0.0"), None).unwrap_err().code,
+            "UPDATE_UNCONFIRMED"
+        );
     }
 
     #[test]
@@ -618,9 +712,9 @@ mod tests {
         // 未安装但 CDN 可达 -> 10
         assert_eq!(code(false, Some("26.2.0.0"), false, true), 10);
         assert_eq!(code(false, None, false, true), 10);
-        // 已安装且确认有更新（版本号或 ETag） -> 10
+        // 有更高的版本号才报告更新，不能只凭 ETag 的变化。
         assert_eq!(code(true, Some("26.2.0.0"), true, true), 10);
-        assert_eq!(code(true, None, true, true), 10);
+        assert_eq!(code(true, None, true, true), 1);
         // 已安装且确认已是最新（版本号或 ETag） -> 0
         assert_eq!(code(true, Some("26.1.0.0"), false, true), 0);
         assert_eq!(code(true, None, false, true), 0);

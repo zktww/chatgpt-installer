@@ -39,6 +39,7 @@ export type DownloadState = DownloadProgress & {
   speed: number;
   resumedFrom: number;
   cached: boolean;
+  completedWhilePausing?: boolean;
   network?: DownloadStatus & { retryAt: number };
   transferNote?: 'fallback' | 'restarting';
 };
@@ -75,11 +76,36 @@ export type InstallerState = {
   launchCode?: string;
 };
 
+// MSIX versions are four unsigned 16-bit integers. An ETag is not a version.
+function newerVersion(candidate: string | null, installed: string | null) {
+  const parse = (v: string | null) => v && /^\d{1,5}(?:\.\d{1,5}){3}$/.test(v) ? v.split('.').map(Number) : null;
+  const a = parse(candidate);
+  const b = parse(installed);
+  if (!a || !b || a.some(n => n > 65535) || b.some(n => n > 65535)) return false;
+  const diff = a.findIndex((n, i) => n !== b[i]);
+  return diff >= 0 && a[diff] > b[diff];
+}
+
+export function confirmedUpgrade(check: UpdateCheck) {
+  return check.installed && check.has_update && check.remote_confirmed &&
+    newerVersion(check.latest_version, check.installed_version);
+}
+
+// The verified manifest can differ from an earlier probe (e.g. a cached package).
+export function needsVersionReview({ verified, mode, localPackage, app, update }: InstallerState) {
+  if (!verified || mode === 'download' || localPackage) return false;
+  const check = update.status === 'checked' ? update.result : null;
+  const installed = app?.registered_version ?? check?.installed_version;
+  if (!installed && !check?.installed) return false;
+  return !check || !confirmedUpgrade(check) || verified.version !== check.latest_version ||
+    !newerVersion(verified.version, installed ?? null);
+}
+
 // Keep the primary action aligned with the operation that will actually run.
 export function homeAction({ app, update, pending }: Pick<InstallerState, 'app' | 'update' | 'pending'>) {
   if (pending) return 'resume';
   const checked = update.status === 'checked' ? update.result : null;
-  if (checked?.has_update && checked.remote_confirmed) return 'update';
+  if (checked && confirmedUpgrade(checked)) return 'update';
   if (!app?.cross_account_admin && (checked ? checked.installed : !!app?.registered_version)) return 'open';
   if (update.status === 'failed' || update.status === 'checking' || app?.cross_account_admin) return 'guided';
   return 'install';
@@ -145,6 +171,7 @@ export class Installer {
   private updateRequest = 0;
   private selfUpdateRequest = 0;
   private downloadRequest = 0;
+  private expectedUpdate?: string;
   private readonly backend: InstallerBackend;
   private samples: { time: number; bytes: number }[] = [];
 
@@ -282,7 +309,10 @@ export class Installer {
         this.dismissSelfUpdate();
       }
       void this.refreshDirectory();
-      if (resume === 'install' || resume === 'install-force') void this.install(resume === 'install-force');
+      if (resume === 'install' || resume === 'install-force') {
+        this.expectedUpdate = app.resume_update ?? undefined;
+        void this.install(resume === 'install-force');
+      }
       else if (resume === 'uninstall' || resume === 'uninstall-data') void this.uninstall(resume === 'uninstall-data');
       if (this.autoRefreshPending) void this.refreshAfterAutoUpdate();
       else if (app.skip_check) this.patch({ update: { status: 'idle' } });
@@ -450,6 +480,7 @@ export class Installer {
   }
 
   private async verifyLocalPackage(path: string) {
+    this.expectedUpdate = undefined;
     this.patch({ mode: 'guided', targetArch: undefined, localPackage: path, verified: null, download: emptyDownload });
     this.show({ step: 'verify', checking: true });
     try {
@@ -464,6 +495,7 @@ export class Installer {
 
   home() {
     if (!this.state.ready) return;
+    this.expectedUpdate = undefined;
     if (this.state.localPackage !== null) {
       void this.backend.invoke('clear_local_msix').catch(() => {});
     }
@@ -555,9 +587,13 @@ export class Installer {
 
   private finishDownload(total: number, cached = false) {
     if (!downloading(this.state.download)) return;
+    const completedWhilePausing = this.state.download.status === 'pausing';
     this.patch({ download: {
       ...this.state.download, status: 'complete', total, downloaded: total, percent: 100, speed: 0, network: undefined, transferNote: undefined, cached,
-    } });
+      completedWhilePausing,
+    }, mode: completedWhilePausing && this.state.mode === 'quick' ? 'guided' : this.state.mode });
+    // The file is complete, but a pause must win over automatic verification and deployment.
+    if (completedWhilePausing) return;
     const complete = this.state.download;
     setTimeout(() => {
       if (this.state.screen.step === 'download' && this.state.download === complete) void this.verify();
@@ -595,12 +631,18 @@ export class Installer {
       this.show({ step: 'verify', checking: false });
       return;
     }
-    this.show({ step: 'verify', checking: true });
+    const checking = { step: 'verify', checking: true } as const;
+    this.show(checking);
     try {
       const verified = await this.backend.invoke('verify_package', { mode: this.state.mode, arch: this.state.targetArch });
-      this.patch({ verified, screen: { step: 'verify', checking: false } });
+      if (this.state.screen !== checking) return;
+      const review = this.state.mode === 'quick' && needsVersionReview({ ...this.state, verified });
+      this.expectedUpdate = !review && this.state.mode === 'quick' && this.state.app?.registered_version
+        ? verified.version : undefined;
+      this.patch({ verified, mode: review ? 'guided' : this.state.mode, screen: { step: 'verify', checking: false } });
       if (this.state.mode === 'quick') await this.install();
     } catch (error) {
+      if (this.state.screen !== checking) return;
       const problem = appError(error, 'VERIFY_FAILED');
       // A failed read or unavailable component is not evidence of a damaged download.
       if (this.state.mode === 'quick') this.patch({ mode: 'guided' });
@@ -638,7 +680,10 @@ export class Installer {
       warnings: [],
     });
     try {
-      const result = await this.backend.invoke('install_package', allowRepair ? { forceShutdown, allowRepair } : { forceShutdown });
+      const expectedUpdate = this.expectedUpdate;
+      const result = await this.backend.invoke('install_package', {
+        forceShutdown, ...(allowRepair && { allowRepair }), ...(expectedUpdate && { expectedUpdate }),
+      });
       const { screen, app } = this.getSnapshot();
       if (screen.step === 'install') {
         ++this.updateRequest; // A pre-install CDN probe must not undo the deployment result.
@@ -729,7 +774,8 @@ export class Installer {
       : screen.removeData ? 'uninstall-data' : 'uninstall';
     this.patch({ screen: { ...screen, elevation: 'requesting' } });
     try {
-      await this.backend.invoke('restart_elevated_cmd', { action });
+      const expectedUpdate = screen.step === 'install' && this.expectedUpdate;
+      await this.backend.invoke('restart_elevated_cmd', { action, ...(expectedUpdate && { expectedUpdate }) });
     } catch (error) {
       if (screen.step === 'uninstall') this.uninstallFailed(appError(error, 'ELEVATION_FAILED'));
       else this.fail(error, 'install', () => this.install(), 'ELEVATION_FAILED');

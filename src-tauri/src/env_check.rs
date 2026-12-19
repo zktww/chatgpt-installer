@@ -29,19 +29,11 @@ fn item(id: &'static str, title: &'static str, detail: String, status: &'static 
 pub fn check_env(app: &AppHandle, download_only: bool, arch: &str) -> Vec<EnvItem> {
     let lang = current_lang();
     std::thread::scope(|s| {
-        let cached = crate::download::target_for(app, arch)
-            .ok()
-            .is_some_and(|(_, path)| path.is_file());
+        let target = crate::download::target_for(app, arch).ok();
         let net = s.spawn(move || {
             let mut net = check_network(lang, arch);
-            if cached && net.status == "fail" {
-                net.status = "warn";
-                net.detail = tr(
-                    lang,
-                    "无法连接 CDN，将校验已有缓存包",
-                    "CDN unavailable. The cached package will be verified.",
-                )
-                .into();
+            if let Some((_, path)) = target {
+                apply_offline_cache(&mut net, lang, &path);
             }
             net
         });
@@ -73,6 +65,27 @@ pub fn check_env(app: &AppHandle, download_only: bool, arch: &str) -> Vec<EnvIte
         }
         all
     })
+}
+
+fn apply_offline_cache(net: &mut EnvItem, lang: Lang, dest: &std::path::Path) {
+    if net.status != "fail" {
+        return;
+    }
+    if let Ok(Some(_)) = crate::transfer::reusable_cache_size(dest) {
+        net.status = "warn";
+        net.detail = tr(
+            lang,
+            "无法连接 CDN，将校验已有缓存包",
+            "CDN unavailable. The cached package will be verified.",
+        )
+        .into();
+    } else if dest.with_extension("part").is_file() {
+        net.detail.push_str(tr(
+            lang,
+            "。未完成的下载已保留，请联网后继续。",
+            ". The unfinished download has been kept. Reconnect to resume.",
+        ));
+    }
 }
 
 fn check_os(lang: Lang) -> EnvItem {
@@ -444,7 +457,7 @@ fn check_network(lang: Lang, arch: &str) -> EnvItem {
         }
     };
     match crate::cdn::probe(url) {
-        Ok(resp) if resp.success() || resp.status == 405 => {
+        Ok(resp) if resp.success() || resp.head_unsupported() => {
             let ms = resp.latency_ms;
             item(
                 "net",
@@ -699,7 +712,27 @@ fn check_appx(lang: Lang) -> EnvItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::path::Path;
+
+    #[test]
+    fn offline_check_never_accepts_old_package_over_an_unfinished_download() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("ChatGPT-x64.msix");
+        for lang in [Lang::Zh, Lang::En] {
+            fs::write(&dest, b"old").unwrap();
+            let mut net = item("net", "CDN", "offline".into(), "fail");
+            apply_offline_cache(&mut net, lang, &dest);
+            assert_eq!(net.status, "warn");
+            let part = dest.with_extension("part");
+            fs::write(&part, b"unfinished").unwrap();
+            let mut net = item("net", "CDN", "offline".into(), "fail");
+            apply_offline_cache(&mut net, lang, &dest);
+            assert_eq!(net.status, "fail");
+            assert!(net.detail.contains(tr(lang, "请联网", "Reconnect")));
+            fs::remove_file(part).unwrap();
+        }
+    }
 
     #[test]
     fn extracts_drive_letters() {

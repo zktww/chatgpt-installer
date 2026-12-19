@@ -303,28 +303,24 @@ fn header_u64(resp: &reqwest::blocking::Response, name: &str) -> Option<u64> {
         .and_then(|s| s.parse().ok())
 }
 
-/// 从 `Content-Range: bytes 100-999/1234` 中解析文件总大小。
-fn content_range_total(resp: &reqwest::blocking::Response) -> Option<u64> {
-    let v = resp
+/// Validate the returned range before trusting a resume offset or mutating a checkpoint.
+fn content_range_total(resp: &reqwest::blocking::Response, offset: u64) -> Option<u64> {
+    let range = resp
         .headers()
         .get(reqwest::header::CONTENT_RANGE)?
         .to_str()
         .ok()?;
-    v.rsplit('/').next()?.parse().ok()
-}
-
-/// 从 `Content-Range: bytes 100-999/1234` 中解析起始偏移 `100`。
-fn content_range_start(resp: &reqwest::blocking::Response) -> Option<u64> {
-    let v = resp
-        .headers()
-        .get(reqwest::header::CONTENT_RANGE)?
-        .to_str()
-        .ok()?
-        .trim();
-    let rest = v.strip_prefix("bytes")?.trim();
-    let (range_part, _) = rest.split_once('/')?;
-    let (start_s, _) = range_part.split_once('-')?;
-    start_s.trim().parse().ok()
+    let (span, total) = range.trim().strip_prefix("bytes ")?.split_once('/')?;
+    let (first, last) = span.split_once('-')?;
+    let first = first.parse::<u64>().ok()?;
+    let last = last.parse::<u64>().ok()?;
+    let total = total.parse::<u64>().ok()?;
+    if first != offset || first > last || last >= total {
+        return None;
+    }
+    header_u64(resp, reqwest::header::CONTENT_LENGTH.as_str())
+        .is_none_or(|len| len == last - first + 1)
+        .then_some(total)
 }
 
 /// 云端 MSIX 的 HEAD 信息：官方版本号 + ETag。
@@ -483,12 +479,9 @@ fn run_download_inner(
                     run_single_download_once(client, url, dest, &attempt, true)
                 }
                 ParallelOutcome::VersionChanged => {
-                    (hooks.on_log)(
-                        "[download] remote ETag updated mid-download, restarting clean package fetch",
-                    );
-                    let _ = fs::remove_file(segments_meta_path(dest));
-                    let _ = fs::remove_file(dest.with_extension("part"));
-                    let _ = fs::remove_file(dest.with_extension("part.etag"));
+                    (hooks.on_log)("[download] validator or range changed, rechecking the package");
+                    // A proxy can reject a valid range. Let the next successful
+                    // probe revalidate the checkpoint before discarding bytes.
                     crate::cdn::invalidate(url);
                     Err(AttemptFailure::Restart(AppError::network(pick(
                         "官方安装包版本或分段范围发生变化",

@@ -8,6 +8,17 @@ use crate::download::{self, DownloadInfo, DownloadState};
 use crate::errors::AppError;
 use crate::maintenance::cache_file_size;
 
+// A complete file stays in place until its replacement is finalized. Even if
+// the CDN cannot confirm a newer version, the old file cannot finish that job.
+pub(crate) fn reusable_cache_size(dest: &Path) -> Result<Option<u64>, AppError> {
+    let complete = cache_file_size(dest)?.filter(|&len| len > 0);
+    cache_file_size(&dest.with_extension("etag"))?;
+    if cache_file_size(&dest.with_extension("part"))?.is_some() {
+        return Ok(None);
+    }
+    Ok(complete)
+}
+
 fn prepare_cache(dest: &Path, stale: impl FnOnce() -> bool) -> Result<Option<u64>, AppError> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| {
@@ -19,13 +30,11 @@ fn prepare_cache(dest: &Path, stale: impl FnOnce() -> bool) -> Result<Option<u64
         })?;
     }
     // Neither reuse nor write through pre-existing links or non-file entries.
-    let complete = cache_file_size(dest)?.filter(|&len| len > 0);
-    cache_file_size(&dest.with_extension("etag"))?;
+    let complete = reusable_cache_size(dest)?;
     if complete.is_some() && !stale() {
         return Ok(complete);
     }
     for path in [
-        dest.with_extension("part"),
         dest.with_extension("part.etag"),
         download::segments_meta_path(dest),
     ] {
@@ -111,9 +120,11 @@ mod tests {
         fs::write(&dest, []).unwrap();
         assert_eq!(prepare_cache(&dest, no_probe).unwrap(), None);
         fs::write(&dest, b"old").unwrap();
-        fs::write(dest.with_extension("part"), b"new bytes").unwrap();
         assert_eq!(prepare_cache(&dest, || false).unwrap(), Some(3));
         assert_eq!(prepare_cache(&dest, || true).unwrap(), None);
+        fs::write(dest.with_extension("part"), b"new bytes").unwrap();
+        assert_eq!(reusable_cache_size(&dest).unwrap(), None);
+        assert_eq!(prepare_cache(&dest, no_probe).unwrap(), None);
         assert_eq!(fs::read(&dest).unwrap(), b"old");
         assert_eq!(download::resumed_bytes(&dest), 9);
     }

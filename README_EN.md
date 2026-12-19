@@ -19,7 +19,7 @@ An independent, open-source Windows installer. It downloads ChatGPT from OpenAI,
 1. Choose one way to get the installer. We recommend the portable version for first-time use.
    - **[Download the portable installer](https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe)** (about 6.9 MB). Run `chatgpt-installer.exe` directly.
    - **[Download the setup wizard](https://installer.zktww.cn/dl/chatgpt-installer-setup.exe)** (about 2.4 MB). Install the helper to open it from the Start menu.
-   - **WinGet** users can run `winget install zktww.ChatGPTInstaller`. [Check the package version and review status](https://winget.zktww.cn/p/zktww.ChatGPTInstaller).
+   - **WinGet is pending review.** Use the downloads above until the [initial submission](https://github.com/microsoft/winget-pkgs/pull/482214) is approved.
    - **Download, verify the release checksum and launch from PowerShell**
      ```powershell
      $v=(Invoke-RestMethod 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest').tag_name; if($v -notmatch '^v\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b="https://github.com/zktww/chatgpt-installer/releases/download/$v"; $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL "$b/chatgpt-installer.exe" -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL "$b/SHA256SUMS.txt"; if($LASTEXITCODE -eq 0 -and $s -contains "$((Get-FileHash $f).Hash)  chatgpt-installer.exe"){Start-Process $f}else{throw 'SHA-256 verification failed'}
@@ -32,6 +32,8 @@ An independent, open-source Windows installer. It downloads ChatGPT from OpenAI,
    - **Resume task** repeats checks. Resuming an installation requires fresh confirmation.
 
 > **Before you run the helper**, check the download source and compare the EXE hash against `SHA256SUMS.txt` in the matching [GitHub release](https://github.com/zktww/chatgpt-installer/releases). Stop if the source is unknown or the hash differs. Only the helper is portable. Windows still registers ChatGPT, and you sign in with your own account.
+>
+> **Architecture** Both helper EXEs are x64 programs. ARM64 PCs need x64 emulation to run the helper, which can download native ARM64 ChatGPT packages.
 >
 > **To upgrade the helper**, close the portable app and replace its EXE, or run the new setup wizard. You can keep ChatGPT installed. Both v1.8.0 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
 
@@ -69,7 +71,7 @@ Whether downloaded online or selected offline via **"Local `.msix`…"** / **dra
 Configure under **Settings → ChatGPT Auto-Update**:
 - **Off**: Check only when you launch the installer;
 - **Notify me**: Checks OpenAI's CDN every 1, 3 or 7 days via a standard-privilege Windows Scheduled Task and pops up when a new version is available;
-- **Download & install automatically**: Only a confirmed newer version qualifies. An ETag change alone prompts a notification. Before deployment the scheduler rechecks running apps, pending tasks, preferences and registration. The verified package must match the version offered. A version change leaves the file available for another check.
+- **Download & install automatically** requires a confirmed newer version. Before deployment the scheduler rechecks running apps, pending tasks, preferences and registration. The verified package must match the version offered. A version change leaves the file available for another check.
 
 ---
 
@@ -116,6 +118,12 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 ```
 
 ---
+
+### Changes on main (unreleased)
+
+- If the download finishes as you pause it, the helper keeps the file and waits for you to verify it and confirm installation.
+- An ETag change alone leaves the version unconfirmed. One-click updates check the verified manifest again and stop for review if the package matches the installed version or differs from the expected update.
+- Manual checks, `--check` and online silent installs verify the current user's AppX registration. When ChatGPT is already installed and an update cannot be confirmed, an online silent install returns `UPDATE_UNCONFIRMED` and exit code 1. Local packages, explicit skips and machine provisioning have separate flows.
 
 ## Building from Source
 
@@ -218,7 +226,7 @@ See [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/appxpkg/tr
 ## Privacy Policy & Disclaimer
 
 - **Desktop installer** The app has no telemetry. Installation history and diagnostic logs stay local. Review paths and environment details before sharing logs in public.
-- **Project website** Google Analytics and Vercel Web Analytics measure visits, download clicks, copy actions and language switches. Download clicks do not measure successful installations.
+- **Project website** This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Download clicks do not measure successful installations.
 - **Transparent Network Requests**: Connects directly to OpenAI's official CDN (`https://persistent.oaistatic.com/codex-app-prod/` for `ChatGPT-x64.msix`, `ChatGPT-arm64.msix`, and `ChatGPT-License.xml` for provisioning or offline export) for startup checks, diagnostics, downloads, offline export and any enabled scheduled checks. On startup, it checks the public release version endpoint (`https://installer.zktww.cn/api/latest?installer=1` with fallback to GitHub Releases `HEAD`) for new versions of the installer itself, which can be disabled anytime under **Settings → Installer Update Alerts**. User-initiated installer upgrades fetch versioned assets and checksums from GitHub Releases.
 - **Non-Affiliation**: This is an independent open-source project and is not affiliated with, endorsed by, or sponsored by OpenAI or Microsoft. Using ChatGPT after installation requires signing in with your own OpenAI account.
 

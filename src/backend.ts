@@ -23,6 +23,7 @@ export type ToolResult = Overview | Diagnostics | VerifiedPackage | { path: stri
 export type AppInfo = {
   os?: string;
   registered_version?: string | null;
+  resume_update?: string | null;
   skip_check?: boolean;
   update_rolled_back?: boolean;
   pending?: Pending | null;
@@ -118,8 +119,8 @@ type Commands = {
   pause_download: [void];
   discard_package: [void, PackageRequest];
   verify_package: [VerifiedPackage, PackageRequest];
-  install_package: [{ version: string; provisioned_only: boolean }, { forceShutdown?: boolean; allowRepair?: boolean }];
-  restart_elevated_cmd: [void, { action: ResumeAction }];
+  install_package: [{ version: string; provisioned_only: boolean }, { forceShutdown?: boolean; allowRepair?: boolean; expectedUpdate?: string }];
+  restart_elevated_cmd: [void, { action: ResumeAction; expectedUpdate?: string }];
   uninstall_package_cmd: [string[], { removeData: boolean }];
   get_auto_update: [AutoUpdateInfo];
   set_auto_update: [AutoUpdateInfo, { mode: AutoMode; days: number }];

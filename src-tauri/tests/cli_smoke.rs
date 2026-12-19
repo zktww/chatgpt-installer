@@ -110,20 +110,29 @@ mod win_cli {
     }
 
     #[test]
-    fn invalid_scopes_fail_before_install_and_produce_json_lines() {
+    fn invalid_or_incomplete_commands_fail_headlessly_and_produce_json_lines() {
         let tmp = TempDir::new("bad-scope");
         let log = tmp.0.join("result with spaces.jsonl");
-        for flag in ["--scope=all", "--arch=x64"] {
-            let out = Command::new(BIN)
-                .args(["--install", "--silent", "--json", flag])
+        let commands: &[&[&str]] = &[
+            &["--install", "--silent", "--scope=all"],
+            &["--install", "--silent", "--arch=x64"],
+            &["--install", "--scope=machine"],
+            &["--check", "--download-only"],
+        ];
+        for command in commands {
+            let mut process = Command::new(BIN);
+            process
+                .args(*command)
+                .arg("--json")
                 .arg(format!("--data-dir={}", tmp.0.display()))
-                .arg(format!("--log-file={}", log.display()))
-                .arg(format!(
+                .arg(format!("--log-file={}", log.display()));
+            if command.contains(&"--silent") {
+                process.arg(format!(
                     "--local-msix={}",
                     tmp.0.join("missing.msix").display()
-                ))
-                .output()
-                .unwrap();
+                ));
+            }
+            let out = process.output().unwrap();
             let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
             assert_eq!(out.status.code(), Some(1));
             assert_eq!(result["exit_code"], 1);
@@ -131,7 +140,7 @@ mod win_cli {
             assert!(out.stderr.is_empty());
         }
         let text = std::fs::read_to_string(log).unwrap();
-        assert_eq!(text.lines().count(), 2);
+        assert_eq!(text.lines().count(), commands.len());
         for line in text.lines() {
             let row: serde_json::Value = serde_json::from_str(line).unwrap();
             assert_eq!(row["exit_code"], 1);

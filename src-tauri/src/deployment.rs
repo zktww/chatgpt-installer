@@ -193,6 +193,7 @@ fn install_cross_account_provisioned(
     is_external_local: bool,
     force_shutdown: bool,
     allow_repair: bool,
+    expected: Option<&str>,
 ) -> Result<InstallResult, AppError> {
     let prog_data = std::env::var_os("ProgramData")
         .map(PathBuf::from)
@@ -237,6 +238,7 @@ fn install_cross_account_provisioned(
     );
     // 对暂存副本执行完整四重验签，消除跨目录复制的 TOCTOU 风险
     let staged_info = run_verify_package(&staged_msix)?;
+    verify_upgrade_target(&staged_info.version, expected)?;
     push_log(
         app,
         &format!(
@@ -364,12 +366,10 @@ pub struct InstallResult {
     pub already_current: bool,
 }
 
-pub(crate) fn install_flow(
-    app: &AppHandle,
-    force_shutdown: bool,
-    allow_repair: bool,
-) -> Result<String, AppError> {
-    install_scoped(app, force_shutdown, allow_repair, Scope::Default).map(|result| result.version)
+enum InstallIntent<'a> {
+    Install,
+    Upgrade(&'a str),
+    Scheduled(&'a str),
 }
 
 pub fn install_scoped(
@@ -377,8 +377,10 @@ pub fn install_scoped(
     force_shutdown: bool,
     allow_repair: bool,
     scope: Scope,
+    expected_update: Option<&str>,
 ) -> Result<InstallResult, AppError> {
-    install(app, force_shutdown, allow_repair, scope, None)
+    let intent = expected_update.map_or(InstallIntent::Install, InstallIntent::Upgrade);
+    install(app, force_shutdown, allow_repair, scope, intent)
 }
 
 /// The scheduler can update a registered package only. It cannot install a newly
@@ -387,7 +389,13 @@ pub fn install_scheduled(
     app: &AppHandle,
     expected_version: &str,
 ) -> Result<InstallResult, AppError> {
-    install(app, false, false, Scope::User, Some(expected_version))
+    install(
+        app,
+        false,
+        false,
+        Scope::User,
+        InstallIntent::Scheduled(expected_version),
+    )
 }
 
 fn require_idle(force_shutdown: bool, scheduled: bool) -> Result<(), AppError> {
@@ -397,12 +405,7 @@ fn require_idle(force_shutdown: bool, scheduled: bool) -> Result<(), AppError> {
     Ok(())
 }
 
-fn registration_current(
-    installed: Option<&str>,
-    package: &str,
-    scope: Scope,
-    expected: Option<&str>,
-) -> Result<bool, AppError> {
+fn verify_upgrade_target(package: &str, expected: Option<&str>) -> Result<(), AppError> {
     if expected
         .is_some_and(|v| download::cmp_versions(v, package) != Some(std::cmp::Ordering::Equal))
     {
@@ -418,6 +421,16 @@ fn registration_current(
             ),
         ));
     }
+    Ok(())
+}
+
+fn registration_current(
+    installed: Option<&str>,
+    package: &str,
+    scope: Scope,
+    expected: Option<&str>,
+) -> Result<bool, AppError> {
+    verify_upgrade_target(package, expected)?;
     let Some(version) = installed else {
         if expected.is_some() {
             return Err(crate::install::registration_changed());
@@ -426,8 +439,9 @@ fn registration_current(
     };
     match download::cmp_versions(version, package) {
         Some(std::cmp::Ordering::Greater) => Err(AppError::from_deploy_output("0x80073D06")),
-        // Default scope allows an explicitly requested reinstall and may also provision.
-        Some(std::cmp::Ordering::Equal) => Ok(scope == Scope::User),
+        // A concurrent Store update can finish while the helper is downloading.
+        // Keep reinstall available only as an explicit, separate action.
+        Some(std::cmp::Ordering::Equal) => Ok(scope == Scope::User || expected.is_some()),
         Some(std::cmp::Ordering::Less) => Ok(false),
         None => Err(crate::install::unknown_registration()),
     }
@@ -438,8 +452,13 @@ fn install(
     force_shutdown: bool,
     allow_repair: bool,
     scope: Scope,
-    expected: Option<&str>,
+    intent: InstallIntent<'_>,
 ) -> Result<InstallResult, AppError> {
+    let scheduled = matches!(intent, InstallIntent::Scheduled(_));
+    let expected = match intent {
+        InstallIntent::Install => None,
+        InstallIntent::Upgrade(version) | InstallIntent::Scheduled(version) => Some(version),
+    };
     let admin = is_admin();
     if scope == Scope::Machine && !admin {
         return Err(AppError::need_elevation());
@@ -476,7 +495,7 @@ fn install(
     check_policy()?;
     // Interactive reinstallations can ask for consent before another long
     // verification or staging pass. Explicit scopes first check for a no-op.
-    if scope == Scope::Default {
+    if scope == Scope::Default && expected.is_none() {
         require_idle(force_shutdown, false)?;
     }
     if scope == Scope::Machine || (cross_account && scope == Scope::Default) {
@@ -486,6 +505,7 @@ fn install(
             is_external_local,
             force_shutdown,
             allow_repair,
+            expected,
         )?;
         emit_stage(app, 3, pick("安装完成", "Installation complete"));
         if staged_info.already_current {
@@ -511,9 +531,8 @@ fn install(
         ),
     );
 
-    let installed = crate::install::installed_version_for_deployment(
-        (scope == Scope::User).then_some(info.version.as_str()),
-    )?;
+    // A registry hint can outlive an uninstall or lag an update during download.
+    let installed = crate::install::confirmed_user_version()?;
     if registration_current(installed.as_deref(), &info.version, scope, expected)? {
         push_log(app, "[install] version already registered, no changes");
         return Ok(InstallResult {
@@ -521,7 +540,6 @@ fn install(
             already_current: true,
         });
     }
-    let scheduled = expected.is_some();
     if scheduled
         && (crate::settings::load_auto_update(app) != "auto" || crate::autoupdate::is_ui_shown())
     {
@@ -542,7 +560,9 @@ fn install(
         &info.version,
         force_shutdown,
         provision_after && allow_repair,
-        scheduled,
+        // Also recheck immediately before registration for ordinary upgrades.
+        // The guarded script intentionally never force-closes a running app.
+        expected.is_some() && !force_shutdown,
     )
     .map_err(|e| {
         if !admin
@@ -613,6 +633,20 @@ fn install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interactive_upgrades_recheck_the_manifest_and_skip_concurrent_updates() {
+        let update = |installed, file| {
+            registration_current(installed, file, Scope::Default, Some("2.0.0.0"))
+        };
+        assert!(update(Some("2.0.0.0"), "2.0.0.0").unwrap());
+        assert!(!update(Some("1.0.0.0"), "2.0.0.0").unwrap());
+        assert_eq!(
+            update(Some("1.0.0.0"), "1.0.0.0").unwrap_err().code,
+            "PACKAGE_VERSION_CHANGED"
+        );
+        assert!(update(None, "2.0.0.0").is_err());
+    }
 
     #[test]
     fn scheduled_updates_require_the_expected_signed_version_and_an_older_registration() {

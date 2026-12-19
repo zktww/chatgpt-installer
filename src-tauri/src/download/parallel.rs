@@ -75,8 +75,26 @@ pub(super) fn run_parallel_or_fallback(
     cfg: ParallelConfig,
 ) -> ParallelOutcome {
     let hooks = attempt.hooks;
+    let meta_path = segments_meta_path(dest);
+    // A temporary probe failure says nothing about range support. Retry the
+    // checkpoint first, but still allow GET-only hosts on the last attempt.
+    let retry_probe =
+        || attempt.before > 0 && attempt.retry < MAX_CONSECUTIVE_RETRIES && meta_path.is_file();
     let head = match crate::cdn::probe(url) {
         Ok(head) if head.success() && head.ranges && head.length >= cfg.min_parallel_bytes => head,
+        Err(err) if retry_probe() => {
+            return ParallelOutcome::Failed(AttemptFailure::Transient(err))
+        }
+        Ok(head)
+            if !head.head_unsupported()
+                && is_retryable_http_status(head.status)
+                && retry_probe() =>
+        {
+            return ParallelOutcome::Failed(AttemptFailure::Transient(AppError::network(format!(
+                "HEAD HTTP {}",
+                head.status
+            ))))
+        }
         _ => return ParallelOutcome::FallbackSingle,
     };
     let total = head.length;
@@ -90,7 +108,6 @@ pub(super) fn run_parallel_or_fallback(
     let parts = (total.div_ceil(32 * 1024 * 1024) as usize).clamp(cfg.connections, 128);
     let part = dest.with_extension("part");
     let etag_file = dest.with_extension("part.etag");
-    let meta_path = segments_meta_path(dest);
     let stored_etag = part_etag(dest);
     let part_len = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
 
@@ -361,7 +378,7 @@ fn download_segment_once(
     if resp_etag.is_some_and(|e| e != expected_etag) {
         return WorkerOutcome::VersionChanged;
     }
-    if content_range_start(&resp) != Some(cursor) || content_range_total(&resp) != Some(total) {
+    if content_range_total(&resp, cursor) != Some(total) {
         return WorkerOutcome::FallbackSingle;
     }
 

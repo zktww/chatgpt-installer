@@ -13,7 +13,7 @@ import { t } from './i18n';
 import type { Locale } from './i18n';
 import { ScreenContent, stepIds } from './Screens';
 import type { DialogEntry } from './SettingsDialog';
-import { environmentPassed, homeAction } from './installer';
+import { environmentPassed, homeAction, needsVersionReview } from './installer';
 import type { Installer, InstallerState } from './installer';
 
 const SettingsDialog = lazy(async () => ({ default: (await import('./SettingsDialog')).SettingsDialog }));
@@ -229,7 +229,8 @@ function Footer({ state, installer, openDialog }: {
         break;
       }
       status = screen.checking ? msg.verifying : msg.allChecksPassed;
-      actions = <>{back(screen.checking)}{next(msg.install, () => void installer.install(), !state.verified)}</>;
+      actions = <>{back(screen.checking)}{next(needsVersionReview(state) ? msg.installAnyway : msg.install,
+        () => void installer.install(), !state.verified)}</>;
       break;
     case 'install':
     case 'uninstall':
@@ -323,7 +324,7 @@ export function App({ installer }: { installer: Installer }) {
   useEffect(() => {
     if (dialog.open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing) return;
+      if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.repeat) return;
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const target = event.target;
       if (target instanceof Element && target.closest(
@@ -338,7 +339,7 @@ export function App({ installer }: { installer: Installer }) {
       } else if (screen.step === 'download' && download.status === 'complete') {
         event.preventDefault();
         void installer.verify();
-      } else if (screen.step === 'verify' && !screen.checking && verified && state.mode !== 'download') {
+      } else if (screen.step === 'verify' && !screen.checking && verified && state.mode !== 'download' && !needsVersionReview(state)) {
         event.preventDefault();
         void installer.install();
       }

@@ -200,7 +200,7 @@ pub fn ensure_appx_services_ready() -> Vec<&'static str> {
     Vec::new()
 }
 
-/// The scheduled path rechecks registration inside the same PowerShell process
+/// Guarded upgrades recheck registration inside the same PowerShell process
 /// that would perform the update. Never turn an uninstall during download into a reinstall.
 #[cfg(any(windows, test))]
 fn registration_script(
@@ -550,8 +550,8 @@ where
 }
 
 /// 优先从当前用户 AppModel 注册表直读已安装版本（约 1ms，避免每次启动拉起 PowerShell 冷启动 1~2s）：
-/// - `Some(Some(ver))`：明确检测到当前用户已安装 `ver`；
-/// - `Some(None)`：注册表仓库可读且非空，明确未安装；
+/// - `Some(Some(ver))`：发现版本 `ver` 的注册表记录；
+/// - `Some(None)`：注册表仓库可读且非空，未发现记录；
 /// - `None`：注册表项不可读或异常为空，交由调用方回退 PowerShell `Get-AppxPackage`。
 #[cfg(windows)]
 fn installed_version_from_registry() -> Option<Option<String>> {
@@ -622,26 +622,15 @@ fn registration_result(success: bool, stdout: &[u8]) -> Result<Option<String>, A
 }
 
 pub fn installed_app_version() -> Result<Option<String>, AppError> {
-    installed_version_for_deployment(None)
+    #[cfg(windows)]
+    if let Some(found) = installed_version_from_registry() {
+        return Ok(found);
+    }
+    confirmed_user_version()
 }
 
-/// A registry hint alone must not report a successful same-version deployment.
-/// Confirm that case through the AppX API before skipping any work.
 #[cfg(windows)]
-pub(crate) fn installed_version_for_deployment(
-    skip_if_current: Option<&str>,
-) -> Result<Option<String>, AppError> {
-    if let Some(found) = installed_version_from_registry() {
-        if !found
-            .as_deref()
-            .zip(skip_if_current)
-            .is_some_and(|(actual, expected)| {
-                cmp_versions(actual, expected) == Some(std::cmp::Ordering::Equal)
-            })
-        {
-            return Ok(found);
-        }
-    }
+pub(crate) fn confirmed_user_version() -> Result<Option<String>, AppError> {
     let out = ps::run(&format!(r#"
         $ErrorActionPreference = 'Stop'
         $pkg = Get-AppxPackage -Name '{EXPECTED_IDENTITY}' | Where-Object {{ $_.PackageFamilyName -eq '{PACKAGE_FAMILY}' }} | Sort-Object {{ [version]$_.Version }} -Descending | Select-Object -First 1
@@ -651,9 +640,7 @@ pub(crate) fn installed_version_for_deployment(
 }
 
 #[cfg(not(windows))]
-pub(crate) fn installed_version_for_deployment(
-    _skip_if_current: Option<&str>,
-) -> Result<Option<String>, AppError> {
+pub(crate) fn confirmed_user_version() -> Result<Option<String>, AppError> {
     Ok(None)
 }
 

@@ -14,12 +14,15 @@ pub struct UpdateCheck {
 #[tauri::command]
 pub async fn check_update(app: AppHandle, fresh: Option<bool>) -> Result<UpdateCheck, AppError> {
     blocking(move || {
-        if fresh.unwrap_or(false) {
+        let check = if fresh.unwrap_or(false) {
             if let Some(url) = msix_url_for_arch(crate::sys::native_arch()) {
                 crate::cdn::invalidate(url);
             }
-        }
-        let result = run_check_update(&app).inspect_err(|err| {
+            run_confirmed_check(&app)
+        } else {
+            run_check_update(&app)
+        };
+        let result = check.inspect_err(|err| {
             crate::maintenance::record(&app, "check", "failed", None, Some(&err.code));
         })?;
         let status = if !result.remote_confirmed {
@@ -160,9 +163,10 @@ pub(crate) fn evaluate_update_check(
         .filter(|_| same_install)
         .and_then(|r| r.etag)
         .filter(|tag| !tag.trim().is_empty());
-    let (has_update, remote_confirmed, note) = match (info.etag, stored_etag) {
+    // A different ETag can also describe a repackaged or older build.
+    // Only comparable version numbers can establish that an update exists.
+    let (remote_confirmed, note) = match (info.etag, stored_etag) {
         (Some(cur), Some(stored)) if cur == stored => (
-            false,
             true,
             match lang {
                 Lang::Zh => format!("本机 v{ver} 已是最新{suffix}"),
@@ -170,17 +174,17 @@ pub(crate) fn evaluate_update_check(
             },
         ),
         (Some(_), Some(_)) => (
-            true,
-            true,
+            false,
             match lang {
-                Lang::Zh => format!("官方下载包有变化，版本号未确认（本机 v{ver}）{suffix}"),
+                Lang::Zh => format!(
+                    "官方下载包有变化，暂时无法确认新版（本机 v{ver}），请稍后重新检查{suffix}"
+                ),
                 Lang::En => {
-                    format!("CDN package changed. Version unknown (installed v{ver}){suffix}")
+                    format!("CDN package changed. Version unknown (installed v{ver}). Check again later{suffix}")
                 }
             },
         ),
         _ => (
-            false,
             false,
             match lang {
                 Lang::Zh => {
@@ -196,13 +200,25 @@ pub(crate) fn evaluate_update_check(
         installed: true,
         installed_version: Some(ver),
         latest_version: None,
-        has_update,
+        has_update: false,
         remote_confirmed,
         note,
     }
 }
 
 pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError> {
+    check_for_installation(app, installed_app_version()?)
+}
+
+/// Explicit checks and silent installs must see the current AppX registration.
+pub(crate) fn run_confirmed_check(app: &AppHandle) -> Result<UpdateCheck, AppError> {
+    check_for_installation(app, crate::install::confirmed_user_version()?)
+}
+
+fn check_for_installation(
+    app: &AppHandle,
+    installed_version: Option<String>,
+) -> Result<UpdateCheck, AppError> {
     let lang = current_lang();
     let url = msix_url_for_arch(crate::sys::native_arch()).ok_or_else(|| {
         AppError::new(
@@ -214,7 +230,6 @@ pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError>
             ),
         )
     })?;
-    let installed_version = installed_app_version()?;
     let record = if installed_version.is_some() {
         crate::settings::load_install_record(app)
     } else {
@@ -418,6 +433,7 @@ mod check_tests {
             (None, "same", false),
             (Some("2.0"), " ", false),
             (Some("3"), "same", false),
+            (Some("2.0"), "changed", false),
             (Some("2.0"), "same", true),
         ] {
             let check = evaluate_update_check(
