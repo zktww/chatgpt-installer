@@ -40,6 +40,30 @@ test('versioned proxies use the same release and preserve range headers', async 
   assert.equal(fetch.mock.callCount(), 3);
 });
 
+test('unsatisfiable ranges preserve 416 and the upstream length without a redirect or error log', async t => {
+  const errors = t.mock.method(console, 'error', () => {});
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, {
+    status: 416, headers: { 'Content-Range': 'bytes */123' },
+  }));
+  for (const kind of ['portable', 'setup', 'checksums']) {
+    for (const method of ['GET', 'HEAD']) {
+      const handler = method === 'HEAD' ? HEAD : download;
+      const response = await handler(request('/api/download?kind=' + kind + '&version=2.3.4', {
+        method, headers: { Range: 'bytes=123-' },
+      }));
+      const [, init] = fetch.mock.calls.at(-1).arguments;
+      assert.equal(init.method, method);
+      assert.equal(init.headers.Range, 'bytes=123-');
+      assert.equal(response.status, 416);
+      assert.equal(response.headers.get('content-range'), 'bytes */123');
+      assert.equal(response.headers.get('location'), null);
+      assert.equal(response.body, null);
+    }
+  }
+  assert.equal(fetch.mock.callCount(), 6);
+  assert.equal(errors.mock.callCount(), 0);
+});
+
 test('reject malformed versions before requesting a download', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected fetch'); });
   const response = await HEAD(request('/api/download?version=1.2.3%2Fextra', { method: 'HEAD' }));
@@ -112,6 +136,28 @@ test('both site translations keep release sync markers without claiming live dat
     assert.match(faq.mainEntity[0].acceptedAnswer.text, /Google Analytics/);
     assert.match(faq.mainEntity[0].acceptedAnswer.text, /Vercel Web Analytics/);
     assert.match(html, /<p>[^<]*Google Analytics[^<]*Vercel Web Analytics/);
+  }
+});
+
+test('language pages, search metadata and sitemaps agree on the two public URLs', () => {
+  const read = file => readFileSync(new URL('../website/' + file, import.meta.url), 'utf8');
+  const home = 'https://installer.zktww.cn/';
+  const pages = [home, home + 'en/'];
+  const xml = read('sitemap.xml');
+  assert.deepEqual(read('sitemap.txt').trim().split(/\r?\n/), pages);
+  assert.deepEqual(Array.from(xml.matchAll(/<loc>(.*?)<\/loc>/g), m => m[1]), pages);
+  for (const url of pages) {
+    const html = read(url === home ? 'index.html' : 'en/index.html');
+    const graph = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1])['@graph'];
+    assert.equal(graph.find(item => item['@type'] === 'SoftwareApplication').url, url);
+    assert.ok(html.includes('<link rel="canonical" href="' + url + '">'));
+    for (const [lang, href] of [['zh-CN', home], ['en', pages[1]], ['x-default', home]]) {
+      assert.ok(html.includes('hreflang="' + lang + '" href="' + href + '"'));
+    }
+    const questions = graph.find(item => item['@type'] === 'FAQPage').mainEntity;
+    const architecture = questions.find(q => q.name.includes('ARM64'));
+    assert.ok(html.includes('<p>' + architecture.acceptedAnswer.text + '</p>'));
+    assert.doesNotMatch(html, /data-copy="winget install /, 'Do not offer an unapproved WinGet command');
   }
 });
 

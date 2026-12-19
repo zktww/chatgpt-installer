@@ -792,6 +792,12 @@ h2 {
   font-weight: 600;
 }
 
+.cmd-status {
+  flex: 1;
+  color: #e6f6f0;
+  font-size: 13px;
+}
+
 .cmd-row code {
   flex: 1;
   min-width: 0;
@@ -1331,6 +1337,10 @@ footer {
   .cmd-row .cmd-label {
     width: auto;
     flex: 1;
+  }
+  .cmd-row .cmd-status {
+    order: 3;
+    flex-basis: 100%;
   }
   .cmd-row code {
     width: 100%;

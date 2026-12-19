@@ -16,19 +16,10 @@
     function gtag(){dataLayer.push(arguments);}
     gtag('js', new Date());
     gtag('config', 'G-EZ3T142P8H');
-    window.addEventListener('load', function () {
-      setTimeout(function () {
-        var s = document.createElement('script');
-        s.async = true;
-        s.src = 'https://www.googletagmanager.com/gtag/js?id=G-EZ3T142P8H';
-        document.head.appendChild(s);
-      }, 120);
-    }, { once: true });
   </script>
   <script>
     window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
   </script>
-  <script defer src="/_vercel/insights/script.js"></script>
   <link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/">
   <link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/">
   <link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/">
@@ -55,6 +46,8 @@
 
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
+  <script async fetchpriority="low" src="/_vercel/insights/script.js"></script>
+  <script async fetchpriority="low" src="https://www.googletagmanager.com/gtag/js?id=G-EZ3T142P8H"></script>
 
   <script type="application/ld+json">
   {
@@ -65,6 +58,8 @@
         "name": "ChatGPT Desktop Installer",
         "alternateName": "ChatGPT 桌面版安装助手",
         "applicationCategory": "UtilitiesApplication",
+        "inLanguage": ["zh-CN", "en"],
+        "softwareRequirements": "x64 processor or ARM64 Windows with x64 emulation",
         "operatingSystem": "Windows 10 (19041+), Windows 11",
         "softwareVersion": "1.8.0",
         "fileSize": "6.9 MB",
@@ -94,7 +89,15 @@
             "name": "Is this an official OpenAI tool? Does it collect data?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits, download clicks, copy actions and language switches."
+              "text": "This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Which download should I choose? Can I use it on ARM64?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Choose the portable EXE to run the helper directly. Use the setup wizard for a Start menu shortcut. Both helper downloads are x64 programs. ARM64 PCs need x64 emulation to run them. The helper selects the native x64 or ARM64 ChatGPT package and can also save a package for another PC."
             }
           },
           {
@@ -126,7 +129,7 @@
             "name": "What should I do if Windows SmartScreen appears on first launch?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation."
+              "text": "Both v1.8.0 helper EXEs are unsigned. If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation."
             }
           },
           {
@@ -211,7 +214,7 @@
 
           <div class="meta">
             <span><i></i>Windows 10 (19041+) / 11</span>
-            <span><i></i>Auto-selects x64 or ARM64 MSIX</span>
+            <span><i></i>x64 helper · x64 or ARM64 MSIX</span>
             <span><i></i>English &amp; 中文 UI</span>
             <span><i></i>MIT · No installer telemetry</span>
           </div>
@@ -466,12 +469,12 @@
           </div>
           <div class="cmd-row">
             <span class="cmd-label">WinGet</span>
-            <code>winget install zktww.ChatGPTInstaller</code>
-            <button type="button" class="copy-btn" data-copy="winget install zktww.ChatGPTInstaller" data-done="Copied" data-toast="Copied winget command">Copy</button>
+            <span class="cmd-status">Initial submission under review</span>
+            <a class="copy-btn" href="https://github.com/microsoft/winget-pkgs/pull/482214" target="_blank" rel="noopener">Track status</a>
           </div>
         </div>
         <p class="cmd-note">
-          Check the <a href="https://winget.zktww.cn/p/zktww.ChatGPTInstaller" target="_blank" rel="noopener">WinGet package status</a>. If the version you need is unavailable, use the portable download. For multiple PCs, see the <a href="https://github.com/zktww/chatgpt-installer/blob/main/docs/enterprise-deployment.md#english-deployment-notes" target="_blank" rel="noopener">offline deployment guide</a>.
+          While WinGet review is pending, use the <a href="/dl/chatgpt-installer.exe">portable EXE</a> or <a href="/dl/chatgpt-installer-setup.exe">setup wizard</a>. For multiple PCs, see the <a href="https://github.com/zktww/chatgpt-installer/blob/main/docs/enterprise-deployment.md#english-deployment-notes" target="_blank" rel="noopener">offline deployment guide</a>.
         </p>
       </div>
     </section>
@@ -485,7 +488,11 @@
         <div class="faq">
           <details open>
             <summary>Is this an official OpenAI tool? Does it collect data?</summary>
-            <p>This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits, download clicks, copy actions and language switches.</p>
+            <p>This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents.</p>
+          </details>
+          <details>
+            <summary>Which download should I choose? Can I use it on ARM64?</summary>
+            <p>Choose the portable EXE to run the helper directly. Use the setup wizard for a Start menu shortcut. Both helper downloads are x64 programs. ARM64 PCs need x64 emulation to run them. The helper selects the native x64 or ARM64 ChatGPT package and can also save a package for another PC.</p>
           </details>
           <details open>
             <summary>Does it work on Windows LTSC or without Microsoft Store?</summary>
@@ -501,7 +508,7 @@
           </details>
           <details>
             <summary>What should I do if Windows SmartScreen appears on first launch?</summary>
-            <p>If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation.</p>
+            <p>Both v1.8.0 helper EXEs are unsigned. If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation.</p>
           </details>
           <details>
             <summary>Will updating sign me out or erase local chat history?</summary>

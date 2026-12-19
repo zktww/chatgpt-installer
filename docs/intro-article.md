@@ -16,7 +16,7 @@
 
 **运行前请确认下载来源。** 如果 Windows SmartScreen 提示发布者未知，请先核对文件与同一版本发布页中 `SHA256SUMS.txt` 的 SHA-256 摘要。来源存疑或摘要不符时请勿运行。习惯用 PowerShell 的读者可以用 [README 中的下载与校验命令](../README.md#快速开始普通用户)，它会先确定版本，再下载对应的便携版和清单，摘要匹配后才启动助手。
 
-我把常用操作放在了首页，助手会自动为本机匹配 x64 或 ARM64 的 ChatGPT 安装包。
+便携版和安装向导版都是 x64 程序，在 ARM64 电脑上运行需要系统支持 x64 模拟。打开助手后，它会自动为本机匹配 x64 或 ARM64 的 ChatGPT 安装包。
 
 | 想做什么 | 选择哪个入口 |
 | --- | --- |
@@ -56,6 +56,6 @@
 
 [发布流程](https://github.com/zktww/chatgpt-installer/actions/workflows/build-windows.yml)会在独立的 Windows 环境里核对两个 EXE 的摘要，测试便携版启动以及安装向导版的安装、启动和卸载。这些测试覆盖助手本身。要确认 ChatGPT 在特定的 Windows 10、Windows 11、ARM64 设备或跨账户环境下能安装并正常使用，还需要按 [Windows 验收清单](windows-acceptance.md)在目标机器上实测。
 
-桌面助手没有统计埋点，不会自动上传安装历史或诊断日志。查版、诊断、下载和导出时会按需访问 OpenAI 的分发源。助手自身的新版提醒会查询项目官网，失败时再查询 GitHub Releases，可以在设置中关闭。项目官网使用 Google Analytics 统计页面访问、下载点击、复制操作和语言切换。
+桌面助手没有统计埋点，不会自动上传安装历史或诊断日志。查版、诊断、下载和导出时会按需访问 OpenAI 的分发源。助手自身的新版提醒会查询项目官网，失败时再查询 GitHub Releases，可以在设置中关闭。项目官网使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。
 
 如果你试过后发现哪一步仍然让人摸不着头脑，欢迎告诉我当时选了哪个入口、看到了什么提示，以及你希望下一步怎么做。

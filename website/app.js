@@ -1,16 +1,25 @@
 (() => {
-  let toastTimer = null;
+  let hideCopySuccess;
 
   function track(eventName, params) {
-    if (typeof window.gtag === 'function') {
-      window.gtag('event', eventName, params);
-    }
-    if (typeof window.va === 'function') {
-      window.va('event', params ? { name: eventName, data: params } : { name: eventName });
+    // A blocked or broken provider must not interrupt the other provider or the user action.
+    try { window.gtag?.('event', eventName, params); } catch {}
+    try { window.va?.('event', { name: eventName, data: params }); } catch {}
+  }
+
+  function syncLanguageLinks() {
+    for (const link of document.querySelectorAll('a[hreflang]')) {
+      if (link.origin !== location.origin) continue;
+      const destination = new URL(location.href);
+      destination.pathname = link.pathname;
+      if (link.hreflang === 'en') destination.searchParams.delete('lang');
+      else destination.searchParams.set('lang', 'zh');
+      link.href = destination.href;
     }
   }
 
-  function showToast(message) {
+  function showCopySuccess(trigger) {
+    hideCopySuccess?.();
     let el = document.getElementById('site-toast');
     if (!el) {
       el = document.createElement('div');
@@ -20,12 +29,23 @@
       el.setAttribute('aria-live', 'polite');
       document.body.appendChild(el);
     }
-    el.textContent = message;
+    el.textContent = trigger.dataset.toast || 'Copied';
     el.classList.add('is-visible');
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
+    const original = trigger.textContent;
+    if (trigger.dataset.done) {
+      trigger.textContent = trigger.dataset.done;
+      trigger.classList.add('is-copied');
+    }
+    hideCopySuccess = () => {
+      clearTimeout(timer);
       el.classList.remove('is-visible');
-    }, 2600);
+      if (trigger.dataset.done) {
+        trigger.textContent = original;
+        trigger.classList.remove('is-copied');
+      }
+      hideCopySuccess = undefined;
+    };
+    const timer = setTimeout(hideCopySuccess, 2600);
   }
 
   async function copyText(text) {
@@ -146,6 +166,8 @@
 
   // The script is deferred. Start before the large product screenshots finish loading.
   void syncLatestVersion();
+  syncLanguageLinks();
+  window.addEventListener('hashchange', syncLanguageLinks);
 
   document.addEventListener('click', async (event) => {
     const langLink = event.target.closest('a[hreflang]');
@@ -166,8 +188,8 @@
     if (dlLink) {
       const href = dlLink.getAttribute('href') || '';
       if (dlLink.pathname.endsWith('.exe')) {
-        const isSetup = href.includes('setup.exe');
-        const channel = href.startsWith('/dl/') || href.includes('installer.zktww.cn/dl/')
+        const isSetup = dlLink.pathname.endsWith('setup.exe');
+        const channel = dlLink.origin === location.origin && dlLink.pathname.startsWith('/dl/')
           ? 'edge_direct'
           : 'github_release';
         track('download_installer', {
@@ -188,10 +210,6 @@
     event.preventDefault();
 
     const value = trigger.getAttribute('data-copy');
-    const toastMsg = trigger.getAttribute('data-toast') || 'Copied';
-    const doneLabel = trigger.getAttribute('data-done');
-    const originalText = trigger.dataset.origLabel || trigger.textContent;
-
     const actionType = value.startsWith('winget ')
       ? 'winget'
       : (value.startsWith('curl.exe ') || value.includes('Start-Process '))
@@ -200,25 +218,19 @@
           ? 'exe_direct_url'
           : 'site_url';
 
-    track('copy_action', {
-      action_type: actionType,
-      page_path: window.location.pathname,
-    });
-
+    // Start the clipboard write within the user gesture, before calling analytics.
+    const write = copyText(value);
+    const params = { action_type: actionType, page_path: location.pathname };
+    track('copy_action', params);
     try {
-      await copyText(value);
-      showToast(toastMsg);
-      if (doneLabel) {
-        trigger.dataset.origLabel = originalText;
-        trigger.textContent = doneLabel;
-        trigger.classList.add('is-copied');
-        setTimeout(() => {
-          trigger.textContent = originalText;
-          trigger.classList.remove('is-copied');
-        }, 2000);
-      }
+      await write;
     } catch {
+      hideCopySuccess?.();
       showManualCopy(value);
+      track('copy_manual_fallback', params);
+      return;
     }
+    showCopySuccess(trigger);
+    track('copy_success', params);
   });
 })();
