@@ -51,7 +51,7 @@ export const guides = [
       intro: '商店打不开时，可通过助手从 OpenAI 直接下载应用包。能否安装仍取决于 Windows 的部署服务、许可和设备策略。',
       sections: [
         ['先看故障发生在哪一步', '若商店提示 0x80072EFD 或一直等待下载，打开助手的「设置 → 安装诊断」。先看网络连通和 DNS，再看部署服务。如果组织明确限制安装，请先向管理员申请。'],
-        ['网络检查通过', '选择「分步安装」，复查系统、磁盘和架构，再下载。助手从 persistent.oaistatic.com 取得原包。下载后核对本机验签结果，确认通过后继续。'],
+        ['网络检查通过', '选择「分步安装」，复查系统、磁盘和架构，再下载。助手会自动比对 OpenAI 官方 CDN（persistent.oaistatic.com）与微软商店官方分发源（*.dl.delivery.mp.microsoft.com），选取更高版本的原包并在本机完成验签。'],
         ['只有这台电脑连不上下载源', '在能联网的电脑打开「设置 → 安装包与缓存」，选择目标电脑的架构并仅下载。把 MSIX 和可信的助手带到目标电脑，选择「安装本地包」。若需整机预置，请准备包含授权文件的离线套件。'],
         ['下载完成却无法安装', '若出现 0x80073D01 或 0x80073CFF，换下载渠道通常无助于解决。保存错误码、系统内部版本及部署服务结果交给管理员。请勿关闭签名校验或绕过组织策略。']
       ],
@@ -63,7 +63,7 @@ export const guides = [
       intro: 'If the Store cannot download the app, the helper can fetch the package directly from OpenAI. Windows still enforces deployment, licensing and device policies.',
       sections: [
         ['Locate the failure', 'For a stalled Store download or 0x80072EFD, open Settings → Diagnostics in the helper. Check network access and DNS first, then deployment services. On a managed device, get approval before using another installation method.'],
-        ['If the download source is reachable', 'Choose Step by step and review the system, disk and architecture checks. The helper downloads the original MSIX from persistent.oaistatic.com. Review verification results before continuing.'],
+        ['If the download source is reachable', 'Choose Step by step and review the system, disk and architecture checks. The helper compares OpenAI CDN (persistent.oaistatic.com) and Microsoft Store delivery (*.dl.delivery.mp.microsoft.com), fetches the newer official MSIX and verifies it locally before continuing.'],
         ['If only this PC cannot connect', 'On a connected computer, use Settings → Packages & Cache to download for the target architecture. Transfer the MSIX and a trusted helper. Choose Local .msix on the destination. For machine provisioning, prepare an offline bundle with a license.'],
         ['If deployment fails after download', 'For 0x80073D01 or 0x80073CFF, send the code, Windows build and deployment check results to IT. Changing the download source rarely helps here. Leave signature checks and organizational controls in place.']
       ],

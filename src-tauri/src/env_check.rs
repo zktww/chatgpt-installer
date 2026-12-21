@@ -76,8 +76,8 @@ fn apply_offline_cache(net: &mut EnvItem, lang: Lang, dest: &std::path::Path) {
         net.status = "warn";
         net.detail = tr(
             lang,
-            "无法连接 CDN，将校验已有缓存包",
-            "CDN unavailable. The cached package will be verified.",
+            "无法连接官方下载源，将校验已有缓存包",
+            "Official sources unavailable. The cached package will be verified.",
         )
         .into();
     } else if dest.with_extension("part").is_file() {
@@ -415,7 +415,7 @@ fn check_disk(app: &AppHandle, lang: Lang, download_arch: Option<&str>) -> EnvIt
     if let Some(arch) = download_arch {
         let required =
             crate::download::target_for(app, arch).map_or(DOWNLOAD_DRIVE_BYTES, |(url, dest)| {
-                crate::download::download_space(&dest, crate::cdn::cached_metadata(&url).as_ref())
+                crate::download::download_space_for_arch(arch, &url, &dest)
             });
         let mib = required.div_ceil(1024 * 1024);
         let (status, detail) = match dl_free {
@@ -452,47 +452,88 @@ fn check_disk(app: &AppHandle, lang: Lang, download_arch: Option<&str>) -> EnvIt
     item("disk", title, detail, status)
 }
 
-fn check_network(lang: Lang, arch: &str) -> EnvItem {
+fn evaluate_dual_network(lang: Lang, report: &crate::store::DualSourceReport) -> EnvItem {
     let title = tr(lang, "网络连通", "Network");
-    let url = match msix_url_for_arch(arch) {
-        Some(u) => u,
-        None => {
-            let detail = tr(
-                lang,
-                "架构不受支持，无法确定下载地址",
-                "Unsupported architecture; cannot determine download URL",
-            );
-            return item("net", title, detail.into(), "fail");
-        }
-    };
-    match crate::cdn::probe(url) {
-        Ok(resp) if resp.success() || resp.head_unsupported() => {
-            let ms = resp.latency_ms;
-            item(
-                "net",
-                title,
-                match lang {
-                    Lang::Zh => format!("官方 CDN 可达，延迟约 {ms}ms"),
-                    Lang::En => format!("Official OpenAI CDN reachable (~{ms} ms)"),
-                },
-                "ok",
-            )
-        }
-        Ok(resp) => item(
+    match (&report.openai, &report.store) {
+        (Ok(oa), Ok(_)) => item(
             "net",
             title,
             match lang {
-                Lang::Zh => format!("官方 CDN 返回异常状态码 {}", resp.status),
-                Lang::En => format!("Official CDN returned HTTP {}", resp.status),
+                Lang::Zh => format!(
+                    "双官方源均可达（OpenAI CDN ~{}ms · Microsoft Store ~{}ms）",
+                    oa.latency_ms, report.store_latency_ms
+                ),
+                Lang::En => format!(
+                    "Both official sources reachable (OpenAI CDN ~{} ms · Microsoft Store ~{} ms)",
+                    oa.latency_ms, report.store_latency_ms
+                ),
+            },
+            "ok",
+        ),
+        (Ok(oa), Err(_)) => item(
+            "net",
+            title,
+            match lang {
+                Lang::Zh => format!(
+                    "OpenAI CDN 可达（~{}ms）；Microsoft Store 暂不可达，将使用 OpenAI 源",
+                    oa.latency_ms
+                ),
+                Lang::En => format!(
+                    "OpenAI CDN reachable (~{} ms); Microsoft Store unreachable, using OpenAI CDN",
+                    oa.latency_ms
+                ),
+            },
+            "warn",
+        ),
+        (Err(_), Ok(_)) => item(
+            "net",
+            title,
+            match lang {
+                Lang::Zh => format!(
+                    "Microsoft Store 可达（~{}ms）；OpenAI CDN 暂不可达，将使用微软商店源",
+                    report.store_latency_ms
+                ),
+                Lang::En => format!(
+                    "Microsoft Store reachable (~{} ms); OpenAI CDN unreachable, using Microsoft Store",
+                    report.store_latency_ms
+                ),
+            },
+            "warn",
+        ),
+        (Err(oa_err), Err(st_err)) => item(
+            "net",
+            title,
+            match lang {
+                Lang::Zh => format!(
+                    "无法连接官方下载源（OpenAI CDN：{oa_err}；Microsoft Store：{st_err}）"
+                ),
+                Lang::En => format!(
+                    "Cannot reach official sources (OpenAI CDN: {oa_err}; Microsoft Store: {st_err})"
+                ),
             },
             "fail",
         ),
+    }
+}
+
+fn check_network(lang: Lang, arch: &str) -> EnvItem {
+    let title = tr(lang, "网络连通", "Network");
+    if msix_url_for_arch(arch).is_none() {
+        let detail = tr(
+            lang,
+            "架构不受支持，无法确定下载地址",
+            "Unsupported architecture; cannot determine download URL",
+        );
+        return item("net", title, detail.into(), "fail");
+    }
+    match crate::store::probe_dual_sources(arch) {
+        Ok(report) => evaluate_dual_network(lang, &report),
         Err(e) => item(
             "net",
             title,
             match lang {
-                Lang::Zh => format!("无法连接官方 CDN：{e}"),
-                Lang::En => format!("Cannot reach official CDN: {e}"),
+                Lang::Zh => format!("无法连接官方下载源：{e}"),
+                Lang::En => format!("Cannot reach official sources: {e}"),
             },
             "fail",
         ),
@@ -779,6 +820,55 @@ mod tests {
                 evaluate_disk_space_lang("C:", Some(REQUIRED_DISK_BYTES), None, None, lang).0,
                 "ok"
             );
+        }
+    }
+
+    #[test]
+    fn dual_network_evaluation_warns_on_single_source_and_fails_only_when_both_unreachable() {
+        use crate::store::{DualSourceReport, OpenAiSourceInfo, StoreCatalogEntry};
+
+        let oa = OpenAiSourceInfo {
+            version: Some("26.1215.2850.0".into()),
+            etag: Some("\"e\"".into()),
+            latency_ms: 50,
+        };
+        let st = StoreCatalogEntry {
+            package_full_name: "OpenAI.Codex_26.1215.5372.0_x64__2p2nqsd0c76g0".into(),
+            version: "26.1215.5372.0".into(),
+            arch: "x64",
+            wu_category_id: "fdf7dba1-a7bc-4592-ad8e-04aa3b974675".into(),
+            sha256_hex: "94e91e1f0d3318642286d84720d126df787ae108da14a0a96cb6b9d44c8229f0".into(),
+            max_download_bytes: 855_617_695,
+        };
+
+        for lang in [Lang::Zh, Lang::En] {
+            let both_ok = DualSourceReport {
+                openai: Ok(oa.clone()),
+                store: Ok(st.clone()),
+                store_latency_ms: 90,
+            };
+            assert_eq!(evaluate_dual_network(lang, &both_ok).status, "ok");
+
+            let oa_only = DualSourceReport {
+                openai: Ok(oa.clone()),
+                store: Err("timed out".into()),
+                store_latency_ms: 0,
+            };
+            assert_eq!(evaluate_dual_network(lang, &oa_only).status, "warn");
+
+            let st_only = DualSourceReport {
+                openai: Err("HTTP 503".into()),
+                store: Ok(st.clone()),
+                store_latency_ms: 90,
+            };
+            assert_eq!(evaluate_dual_network(lang, &st_only).status, "warn");
+
+            let neither = DualSourceReport {
+                openai: Err("HTTP 503".into()),
+                store: Err("timed out".into()),
+                store_latency_ms: 0,
+            };
+            assert_eq!(evaluate_dual_network(lang, &neither).status, "fail");
         }
     }
 

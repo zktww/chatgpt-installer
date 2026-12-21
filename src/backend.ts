@@ -70,10 +70,16 @@ export type EnvironmentCheck = {
   status: CheckStatus;
 };
 
+export type PackageSourceId = 'openai' | 'store';
+
 export type UpdateCheck = {
   installed: boolean;
   installed_version: string | null;
   latest_version: string | null;
+  source?: PackageSourceId | null;
+  source_label?: string | null;
+  degraded_source?: string | null;
+  degraded_reason?: string | null;
   has_update: boolean;
   remote_confirmed: boolean;
   note: string;
@@ -82,6 +88,8 @@ export type UpdateCheck = {
 export type DownloadInfo = {
   url: string;
   dest: string;
+  source?: PackageSourceId;
+  source_label?: string;
   resumed_from: number;
   total: number;
   complete: boolean;
@@ -94,7 +102,7 @@ export type DownloadStatus = {
   delay_ms: number;
   saved: number;
 };
-export type DownloadProgress = { downloaded: number; total: number; percent: number };
+export type DownloadProgress = { downloaded: number; total: number; percent: number; source?: PackageSourceId };
 export type InstallProgress = { stage: number; text: string; skipped: boolean };
 
 export type VerifiedPackage = {

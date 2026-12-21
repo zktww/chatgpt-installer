@@ -43,9 +43,10 @@ An independent, open-source Windows installer. It downloads ChatGPT from OpenAI,
 
 ## Key Features
 
-### 1. Direct OpenAI CDN & In-Place Updates
-- **Zero-Proxy Official Source**: Pulls untouched `.msix` packages directly from OpenAI's official distribution bucket (`persistent.oaistatic.com/codex-app-prod/`, automatically matching `x64` or `ARM64`). No third-party relays, no binary modifications.
-- **Millisecond Version Lookup & In-Place Upgrade**: Reads the installed version straight from the Windows `AppModel` registry (~1 ms, avoiding cold PowerShell startup) and compares it against OpenAI's live CDN metadata (`x-ms-meta-package_version`, with `ETag` fallback). Upgrades use `Add-AppxPackage` and do not explicitly clear app data. You may need to sign in again.
+### 1. Dual Official Sources (OpenAI CDN + Microsoft Store) & In-Place Updates
+- **Dual-Source Version Comparison**: Queries both OpenAI's official CDN (`persistent.oaistatic.com/codex-app-prod/`) and Microsoft Store's official catalog (`displaycatalog.mp.microsoft.com`, ProductId `9PLM9XGG6VKS`, strictly filtering official `OpenAI.Codex` packages and excluding Beta/framework dependencies). Automatically picks the higher 4-part version (preferring OpenAI CDN on ties, and falling back cleanly with explicit scope disclosure if one source is unreachable).
+- **Zero-Proxy HTTPS Delivery & SHA-256 Verification**: Store packages resolve temporary signed URLs via Microsoft SFS over HTTPS (`*.sf.tlu.dl.delivery.mp.microsoft.com`) and verify the full file SHA-256 against DisplayCatalog & SFS before finalizing — no third-party relays or binary modifications.
+- **Millisecond Registry Lookup & In-Place Upgrade**: Reads the installed version from the Windows `AppModel` registry (~1 ms) and never auto-downgrades. Upgrades use `Add-AppxPackage` and preserve app data. You may need to sign in again.
 
 ### 2. Adaptive Parallel Range Acceleration + Resumable Checkpoints
 - **Adaptive parallel downloads** use up to eight connections depending on package size. Idle workers pick up the next range. Transient errors reduce concurrency, with at most eight retries per download. A single stream reuses only the contiguous prefix.
@@ -127,6 +128,7 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 
 ## Changes on main (unreleased)
 
+- **Dual official MSIX sources.** Added Microsoft Store (`9PLM9XGG6VKS`, `OpenAI.Codex`) alongside OpenAI CDN for version checks and direct MSIX downloads across GUI, CLI and scheduled updates. The higher 4-part version wins (ties prefer OpenAI CDN with same-version fallback). Store downloads enforce HTTPS delivery allowlists and official SHA-256 verification, refresh expired temporary signed URLs automatically without logging query tokens, disclose single-source check scope when one source fails, and never claim up-to-date when both sources fail. Website `/api/latest` also compares both sources.
 - **Installation scope.** Standard users register ChatGPT for their own account. Same-account administrators can choose Current user only or explicitly provision for all users. When using another administrator account, confirm provisioning or cancel. Check the target account after sign-in. The result shows the scope and whether the same version was already present.
 - **Deployment scripts.** Omitting `--scope` no longer provisions automatically. Use an elevated session and explicit `--scope=machine` for provisioning. Use `--scope=user` for idempotent per-user deployments.
 - **Local files.** Wait for verification before selecting or dropping a different file. Late results cannot replace the current screen.
@@ -193,8 +195,9 @@ chatgpt-installer/
     │   ├── cmds/             # Diagnostic logs and update checks
     │   ├── i18n.rs           # Windows UI locale detection & backend bilingual helpers
     │   ├── constants.rs      # OpenAI official CDN endpoints & certificate constants
-    │   ├── env_check.rs      # OS build, physical CPU arch, dual-drive space & CDN check
-    │   ├── cdn.rs            # Shared HTTP client and short-lived HEAD cache
+    │   ├── env_check.rs      # OS build, physical CPU arch, dual-drive space & dual-source check
+    │   ├── cdn.rs            # Shared OpenAI CDN HTTP client and short-lived HEAD cache
+    │   ├── store.rs          # Microsoft Store DisplayCatalog/SFS resolver & dual-source selector
     │   ├── transfer.rs       # Shared desktop, CLI and scheduled download workflow
     │   ├── deployment.rs     # Package checks, repair consent, staging and cleanup
     │   ├── maintenance.rs    # Task recovery, cache, offline export and history
@@ -247,7 +250,7 @@ See [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/appxpkg/tr
 
 - **Desktop installer** The app has no telemetry. Installation history and diagnostic logs stay local. Review paths and environment details before sharing logs in public.
 - **Project website** This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile links use a common source label. We count guide clicks, sharing actions, link opens and download clicks without recording recipients or message contents. Download clicks do not measure successful installations.
-- **Transparent Network Requests**: Connects directly to OpenAI's official CDN (`https://persistent.oaistatic.com/codex-app-prod/` for `ChatGPT-x64.msix`, `ChatGPT-arm64.msix`, and `ChatGPT-License.xml` for provisioning or offline export) for startup checks, diagnostics, downloads, offline export and any enabled scheduled checks. On startup, it checks the public release version endpoint (`https://installer.zktww.cn/api/latest?installer=1` with fallback to GitHub Releases `HEAD`) for new versions of the installer itself, which can be disabled anytime under **Settings → Installer Update Alerts**. User-initiated installer upgrades fetch versioned assets and checksums from GitHub Releases.
+- **Transparent Network Requests**: Connects directly to two official distribution sources for startup checks, diagnostics, downloads, offline export and enabled scheduled checks: (1) OpenAI's official CDN (`https://persistent.oaistatic.com/codex-app-prod/` for `ChatGPT-x64.msix`, `ChatGPT-arm64.msix`, and `ChatGPT-License.xml`); and (2) Microsoft Store's official catalog and delivery endpoints (`https://displaycatalog.mp.microsoft.com`, `https://storeapps.api.cdp.microsoft.com`, and `https://*.dl.delivery.mp.microsoft.com`, keeping temporary signed query parameters in memory only and redacting them from logs). On startup, it checks the public release version endpoint (`https://installer.zktww.cn/api/latest?installer=1` with fallback to GitHub Releases `HEAD`) for new versions of the installer itself, which can be disabled anytime under **Settings → Installer Update Alerts**. User-initiated installer upgrades fetch versioned assets and checksums from GitHub Releases.
 - **Non-Affiliation**: This is an independent open-source project and is not affiliated with, endorsed by, or sponsored by OpenAI or Microsoft. Using ChatGPT after installation requires signing in with your own OpenAI account.
 
 ---

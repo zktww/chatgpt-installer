@@ -21,6 +21,7 @@ mod maintenance;
 mod ps;
 mod self_update;
 mod settings;
+mod store;
 mod sys;
 mod transfer;
 mod verify;

@@ -69,12 +69,16 @@ pub struct DownloadProgress {
     pub downloaded: u64,
     pub total: u64,
     pub percent: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DownloadInfo {
     pub url: String,
     pub dest: String,
+    pub source: &'static str,
+    pub source_label: &'static str,
     /// 本次启动时已存在的有效已下载字节数（续传起点）
     pub resumed_from: u64,
     pub total: u64,
@@ -323,20 +327,10 @@ fn content_range_total(resp: &reqwest::blocking::Response, offset: u64) -> Optio
         .then_some(total)
 }
 
-/// 云端 MSIX 的 HEAD 信息：官方版本号 + ETag。
-/// 版本号来自 Azure Blob 自定义元数据 `x-ms-meta-package_version`，
-/// 由官方发布流水线写入（x64/arm64 实测一致）。
+/// 云端 MSIX 的元信息：官方四段版本号 + 校验标识（HTTP ETag 或商店包摘要键）。
 pub struct CdnInfo {
     pub version: Option<String>,
     pub etag: Option<String>,
-}
-
-pub fn head_cdn_info(url: &str) -> Option<CdnInfo> {
-    let meta = crate::cdn::probe(url).ok().filter(|m| m.success())?;
-    Some(CdnInfo {
-        version: meta.version,
-        etag: meta.etag,
-    })
 }
 
 /// 比较点分数字版本号（如 `26.1007.2314.0` 或 `v1.4.0`）；解析失败返回 None。
@@ -363,11 +357,11 @@ fn read_etag(path: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// 本地已完整的安装包是否已落后于云端（上次失败残留、或云端已发新版）。
-/// 优先用官方版本号对比清单版本；其次对比 ETag；网络异常时保守返回 false（继续用本地包，
-/// 之后的签名校验仍会兜底安全性）。
-pub fn is_local_stale(url: &str, dest: &Path) -> bool {
-    let Some(cdn) = head_cdn_info(url) else {
+/// 本地已完整的安装包是否已落后于双源（OpenAI CDN + Microsoft Store）中的最高版本。
+/// 优先用官方四段版本号对比清单版本；其次对比 ETag；双源均不可达时保守返回 false（继续用本地包，
+/// 之后的数字签名与 SHA-256 校验仍会兜底安全性）。
+pub fn is_local_stale_for_arch(arch: &str, dest: &Path) -> bool {
+    let Some((_, cdn)) = crate::store::best_remote_cdn_info(arch) else {
         return false;
     };
     stale_for(dest, cdn)
@@ -421,6 +415,21 @@ fn reusable_progress(dest: &Path, meta: &crate::cdn::Metadata) -> Option<u64> {
         });
     }
     (len < meta.length).then_some(len)
+}
+
+pub(crate) fn download_space_for_arch(arch: &str, openai_url: &str, dest: &Path) -> u64 {
+    if let Some(store) = crate::store::cached_selected_store_entry(arch) {
+        let synthetic = crate::cdn::Metadata {
+            status: 200,
+            version: Some(store.version.clone()),
+            etag: Some(store.checkpoint_prefix()),
+            length: store.max_download_bytes,
+            ranges: store.max_download_bytes > 0,
+            latency_ms: 0,
+        };
+        return download_space(dest, Some(&synthetic));
+    }
+    download_space(dest, crate::cdn::cached_metadata(openai_url).as_ref())
 }
 
 pub(crate) fn download_space(dest: &Path, head: Option<&crate::cdn::Metadata>) -> u64 {
@@ -480,14 +489,64 @@ enum AttemptFailure {
     Terminal(AppError),
     Transient(AppError),
     Restart(AppError),
+    AuthExpired(AppError),
+}
+
+#[derive(Clone, Copy)]
+enum ActiveTarget<'a> {
+    OpenAi {
+        url: &'a str,
+    },
+    Store {
+        plan: &'a crate::store::StoreDownloadPlan,
+    },
+}
+
+impl<'a> ActiveTarget<'a> {
+    fn url(self) -> &'a str {
+        match self {
+            Self::OpenAi { url } => url,
+            Self::Store { plan } => &plan.url,
+        }
+    }
+
+    fn source_id(self) -> &'static str {
+        match self {
+            Self::OpenAi { .. } => "openai",
+            Self::Store { .. } => "store",
+        }
+    }
+
+    fn is_store(self) -> bool {
+        matches!(self, Self::Store { .. })
+    }
+
+    fn store_plan(self) -> Option<&'a crate::store::StoreDownloadPlan> {
+        match self {
+            Self::OpenAi { .. } => None,
+            Self::Store { plan } => Some(plan),
+        }
+    }
+
+    fn invalidate(self) {
+        match self {
+            Self::OpenAi { url } => crate::cdn::invalidate(url),
+            Self::Store { plan } => crate::store::invalidate_all_sources(plan.catalog.arch),
+        }
+    }
 }
 
 mod reader;
 use reader::*;
 
-/// 带多线程并发加速、断点续传与断流自动重连的大文件下载。阻塞执行，调用方应在独立线程中调用。
-/// `download-progress` 汇报字节数，`download-status` 汇报重试、回退和恢复传输。
-pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppError> {
+/// 双源（OpenAI CDN + Microsoft Store）自适应选源、多线程并发加速、断点续传与断流自动重连下载。
+/// 更高版本优先；同版本优先 OpenAI CDN，且当同版本 OpenAI CDN 传输失败时自动回退 Microsoft Store。
+pub fn run_download_for_arch(
+    app: &AppHandle,
+    arch: &str,
+    openai_url: &str,
+    dest: &Path,
+) -> Result<u64, AppError> {
     let state: State<DownloadState> = app.state();
     state.limit.store(
         crate::maintenance::limit(app) * 1024 * 1024,
@@ -508,7 +567,65 @@ pub fn run_download(app: &AppHandle, url: &str, dest: &Path) -> Result<u64, AppE
         },
         on_log: &log_fn,
     };
-    run_download_inner(url, dest, &hooks, ParallelConfig::default())
+
+    if let Ok(report) = crate::store::probe_dual_sources(arch) {
+        match crate::store::select_remote_source(&report, current_lang()) {
+            crate::store::SelectedRemote::Versioned {
+                source: crate::store::PackageSource::Store,
+                store_entry: Some(entry),
+                ..
+            } => {
+                let plan = crate::store::resolve_store_download_plan(arch, Some(entry))?;
+                return run_store_download_inner(
+                    plan,
+                    &|| crate::store::resolve_store_download_plan(arch, None),
+                    dest,
+                    &hooks,
+                    ParallelConfig::default(),
+                );
+            }
+            crate::store::SelectedRemote::Versioned {
+                source: crate::store::PackageSource::OpenAi,
+                version,
+                store_entry,
+                ..
+            } => {
+                (hooks.on_log)(&format!(
+                    "[download] source={} v{version}",
+                    crate::store::PackageSource::OpenAi.host_hint()
+                ));
+                match run_download_inner(openai_url, dest, &hooks, ParallelConfig::default()) {
+                    Ok(bytes) => return Ok(bytes),
+                    Err(err)
+                        if !matches!(err.code.as_str(), "PAUSED" | "CANCELLED")
+                            && store_entry.as_ref().is_some_and(|st| {
+                                cmp_versions(&st.version, &version)
+                                    == Some(std::cmp::Ordering::Equal)
+                            }) =>
+                    {
+                        (hooks.on_log)(&format!(
+                            "[download] OpenAI CDN failed on equal version v{version} ({err}), falling back to {}",
+                            crate::store::PackageSource::Store.host_hint()
+                        ));
+                        discard_corrupt_part(dest);
+                        let plan =
+                            crate::store::resolve_store_download_plan(arch, store_entry)?;
+                        return run_store_download_inner(
+                            plan,
+                            &|| crate::store::resolve_store_download_plan(arch, None),
+                            dest,
+                            &hooks,
+                            ParallelConfig::default(),
+                        );
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    run_download_inner(openai_url, dest, &hooks, ParallelConfig::default())
 }
 
 fn run_download_inner(
@@ -527,6 +644,7 @@ fn run_download_inner(
         before: 0,
         recovering: AtomicBool::new(false),
     };
+    let target = ActiveTarget::OpenAi { url };
 
     loop {
         if hooks.state.cancel.load(Ordering::SeqCst) {
@@ -534,16 +652,16 @@ fn run_download_inner(
         }
         attempt.before = resumed_bytes(dest);
         let result = if force_single {
-            run_single_download_once(client, url, dest, &attempt, false)
+            run_single_download_once(client, target, dest, &attempt, false)
         } else {
-            match run_parallel_or_fallback(client, url, dest, &attempt, cfg) {
+            match run_parallel_or_fallback(client, target, dest, &attempt, cfg) {
                 ParallelOutcome::Done(bytes) => Ok(bytes),
                 ParallelOutcome::FallbackSingle => {
                     (hooks.on_log)(
                         "[download] server/proxy does not support multi-range, falling back to single stream",
                     );
                     force_single = true;
-                    run_single_download_once(client, url, dest, &attempt, true)
+                    run_single_download_once(client, target, dest, &attempt, true)
                 }
                 ParallelOutcome::VersionChanged => {
                     (hooks.on_log)("[download] validator or range changed, rechecking the package");
@@ -561,7 +679,9 @@ fn run_download_inner(
 
         let (phase, mut err) = match result {
             Ok(bytes) => return Ok(bytes),
-            Err(AttemptFailure::Terminal(err)) => return Err(err),
+            Err(AttemptFailure::Terminal(err) | AttemptFailure::AuthExpired(err)) => {
+                return Err(err)
+            }
             Err(AttemptFailure::Restart(err)) => (DownloadPhase::Restarting, err),
             Err(AttemptFailure::Transient(err)) => (DownloadPhase::Retrying, err),
         };
@@ -608,6 +728,159 @@ fn run_download_inner(
     }
 }
 
+fn run_store_download_inner(
+    initial_plan: crate::store::StoreDownloadPlan,
+    refresh_plan: &(dyn Fn() -> Result<crate::store::StoreDownloadPlan, AppError> + Sync),
+    dest: &Path,
+    hooks: &DownloadHooks<'_>,
+    cfg: ParallelConfig,
+) -> Result<u64, AppError> {
+    let client = crate::store::store_download_client()?;
+    let mut plan = initial_plan;
+    let mut cfg = cfg;
+    let mut consecutive_retries = 0u32;
+    let mut force_single = cfg.connections <= 1;
+    let mut attempt = Attempt {
+        hooks,
+        retry: 0,
+        before: 0,
+        recovering: AtomicBool::new(false),
+    };
+    (hooks.on_log)(&format!(
+        "[download] source={} pkg={} size={} url={}",
+        crate::store::PackageSource::Store.host_hint(),
+        plan.catalog.package_full_name,
+        plan.size,
+        plan.display_url
+    ));
+
+    loop {
+        if hooks.state.cancel.load(Ordering::SeqCst) {
+            return Err(interrupted(hooks.state));
+        }
+        attempt.before = resumed_bytes(dest);
+        let result = {
+            let target = ActiveTarget::Store { plan: &plan };
+            if force_single {
+                run_single_download_once(client, target, dest, &attempt, false)
+            } else {
+                match run_parallel_or_fallback(client, target, dest, &attempt, cfg) {
+                    ParallelOutcome::Done(bytes) => Ok(bytes),
+                    ParallelOutcome::FallbackSingle => {
+                        (hooks.on_log)(
+                            "[download] Store server/proxy does not support multi-range, falling back to single stream",
+                        );
+                        force_single = true;
+                        run_single_download_once(client, target, dest, &attempt, true)
+                    }
+                    ParallelOutcome::VersionChanged => {
+                        (hooks.on_log)(
+                            "[download] Store range or validator changed, refreshing SFS plan",
+                        );
+                        Err(AttemptFailure::AuthExpired(AppError::network(pick(
+                            "微软商店分发链接或包版本已变更",
+                            "Microsoft Store delivery URL or package changed",
+                        ))))
+                    }
+                    ParallelOutcome::Failed(err) => Err(err),
+                }
+            }
+        };
+
+        let (phase, mut err, url_refreshed_only) = match result {
+            Ok(bytes) => return Ok(bytes),
+            Err(AttemptFailure::Terminal(err)) => return Err(err),
+            Err(AttemptFailure::Restart(err)) => (DownloadPhase::Restarting, err, false),
+            Err(AttemptFailure::Transient(err)) => (DownloadPhase::Retrying, err, false),
+            Err(AttemptFailure::AuthExpired(auth_err)) => {
+                if hooks.state.cancel.load(Ordering::SeqCst) {
+                    return Err(interrupted(hooks.state));
+                }
+                if consecutive_retries >= MAX_CONSECUTIVE_RETRIES
+                    || attempt.retry >= MAX_TOTAL_RETRIES
+                {
+                    (DownloadPhase::Retrying, auth_err, false)
+                } else {
+                    (hooks.on_log)(
+                        "[download] Store temporary URL expired, requesting a fresh SFS URL",
+                    );
+                    match refresh_plan() {
+                        Ok(new_plan) => {
+                            let same_pkg = new_plan
+                                .catalog
+                                .package_full_name
+                                .eq_ignore_ascii_case(&plan.catalog.package_full_name)
+                                && new_plan
+                                    .catalog
+                                    .sha256_hex
+                                    .eq_ignore_ascii_case(&plan.catalog.sha256_hex)
+                                && new_plan.size == plan.size;
+                            plan = new_plan;
+                            if same_pkg {
+                                (DownloadPhase::Retrying, auth_err, true)
+                            } else {
+                                discard_corrupt_part(dest);
+                                (hooks.on_log)(&format!(
+                                    "[download] Store package updated to {} during refresh; restarting cleanly",
+                                    plan.catalog.package_full_name
+                                ));
+                                (DownloadPhase::Restarting, auth_err, false)
+                            }
+                        }
+                        Err(refresh_err) => (DownloadPhase::Retrying, refresh_err, false),
+                    }
+                }
+            }
+        };
+
+        if hooks.state.cancel.load(Ordering::SeqCst) {
+            return Err(interrupted(hooks.state));
+        }
+        let after_bytes = resumed_bytes(dest);
+        let expected_tag = plan.checkpoint_prefix();
+        let saved = if phase == DownloadPhase::Restarting
+            || part_etag(dest).as_deref() != Some(expected_tag.as_str())
+        {
+            0
+        } else {
+            after_bytes
+        };
+        if after_bytes.saturating_sub(attempt.before) >= PROGRESS_RESET_BYTES {
+            consecutive_retries = 0;
+        }
+        if consecutive_retries >= MAX_CONSECUTIVE_RETRIES || attempt.retry >= MAX_TOTAL_RETRIES {
+            let retries = attempt.retry;
+            (hooks.on_log)(&format!(
+                "[download] Store download exhausted {retries} retries: {}",
+                err.hint
+            ));
+            err.hint = match current_lang() {
+                Lang::Zh => format!("已自动重试 {retries} 次。可续传数据：{saved} 字节。请检查网络或代理后重试。"),
+                Lang::En => format!("Retried {retries} times. Resumable data: {saved} bytes. Check the network or proxy and retry."),
+            };
+            return Err(err);
+        }
+        if !url_refreshed_only {
+            cfg.connections = (cfg.connections / 2).max(1);
+        }
+        let delay_ms = if cfg!(test) {
+            5
+        } else if url_refreshed_only {
+            200
+        } else {
+            1500u64 << consecutive_retries.min(2)
+        };
+        consecutive_retries += 1;
+        attempt.retry += 1;
+        attempt.report(phase, delay_ms, saved);
+        (hooks.on_log)(&format!(
+            "[download] Store retry {}/{} in {}ms (saved {} bytes): {}",
+            attempt.retry, MAX_TOTAL_RETRIES, delay_ms, saved, err
+        ));
+        wait_backoff_or_cancel(hooks.state, Duration::from_millis(delay_ms))?;
+    }
+}
+
 fn interrupted(state: &DownloadState) -> AppError {
     if state.paused.load(Ordering::SeqCst) {
         AppError::paused()
@@ -627,13 +900,61 @@ fn part_etag(dest: &Path) -> Option<String> {
     })
 }
 
-fn finalize(dest: &Path) -> Result<(), AttemptFailure> {
-    let tag = part_etag(dest);
-    fs::rename(dest.with_extension("part"), dest).map_err(io_failure)?;
+fn discard_corrupt_part(dest: &Path) {
+    let _ = fs::remove_file(dest.with_extension("part"));
+    let _ = fs::remove_file(dest.with_extension("part.etag"));
+    let _ = fs::remove_file(segments_meta_path(dest));
+}
+
+fn finalize(
+    dest: &Path,
+    store_plan: Option<&crate::store::StoreDownloadPlan>,
+) -> Result<(), AttemptFailure> {
+    let part_path = dest.with_extension("part");
+    if let Some(plan) = store_plan {
+        let actual_len = fs::metadata(&part_path).map_err(io_failure)?.len();
+        if actual_len != plan.size {
+            discard_corrupt_part(dest);
+            return Err(AttemptFailure::Terminal(AppError::new(
+                "HASH_MISMATCH",
+                pick(
+                    "下载文件大小与微软商店目录不一致",
+                    "Downloaded file size does not match Microsoft Store metadata",
+                ),
+                format!("expected {} bytes, got {actual_len} bytes", plan.size),
+            )));
+        }
+        let actual_sha =
+            crate::maintenance::sha256(&part_path).map_err(AttemptFailure::Terminal)?;
+        if !actual_sha.eq_ignore_ascii_case(&plan.catalog.sha256_hex) {
+            discard_corrupt_part(dest);
+            return Err(AttemptFailure::Terminal(AppError::new(
+                "HASH_MISMATCH",
+                pick(
+                    "安装包 SHA-256 校验未通过",
+                    "Package SHA-256 verification failed",
+                ),
+                pick(
+                    "下载数据与微软商店官方摘要不一致，已自动清理损坏分片，请重新下载。",
+                    "Downloaded bytes did not match the official Microsoft Store SHA-256 digest. Corrupted partial files were removed; please retry.",
+                ),
+            )));
+        }
+    }
+
+    let tag = store_plan
+        .map(|p| p.checkpoint_prefix())
+        .or_else(|| part_etag(dest));
+    fs::rename(&part_path, dest).map_err(io_failure)?;
     let _ = fs::remove_file(segments_meta_path(dest));
     let _ = fs::remove_file(dest.with_extension("etag"));
     if let Some(tag) = tag {
         let _ = fs::write(dest.with_extension("etag"), tag);
+    }
+    if let Some(plan) = store_plan {
+        let _ = fs::write(dest.with_extension("sha256"), &plan.catalog.sha256_hex);
+    } else {
+        let _ = fs::remove_file(dest.with_extension("sha256"));
     }
     let _ = fs::remove_file(dest.with_extension("part.etag"));
     Ok(())

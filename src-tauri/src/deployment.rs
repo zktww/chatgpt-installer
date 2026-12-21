@@ -41,7 +41,11 @@ fn cleanup_targets(msix: &Path, external: bool, keep: bool) -> Vec<PathBuf> {
         download::segments_meta_path(msix),
     ];
     if !keep {
-        paths.extend([msix.to_path_buf(), msix.with_extension("etag")]);
+        paths.extend([
+            msix.to_path_buf(),
+            msix.with_extension("etag"),
+            msix.with_extension("sha256"),
+        ]);
     }
     paths
 }
@@ -230,6 +234,22 @@ fn provision_machine(
             e.to_string(),
         )
     })?;
+    if !is_external_local && msix.with_extension("sha256").is_file() {
+        std::fs::copy(
+            msix.with_extension("sha256"),
+            staged_msix.with_extension("sha256"),
+        )
+        .map_err(|e| {
+            AppError::new(
+                "STAGE_FAILED",
+                pick(
+                    "无法将校验记录复制到暂存目录",
+                    "Unable to stage package checksum file",
+                ),
+                e.to_string(),
+            )
+        })?;
+    }
 
     emit_stage(
         app,
@@ -771,7 +791,8 @@ mod tests {
             }
             assert_eq!(cleanup.contains(&path.to_path_buf()), !keep);
             assert_eq!(cleanup.contains(&path.with_extension("etag")), !keep);
-            assert_eq!(cleanup.len(), if keep { 3 } else { 5 });
+            assert_eq!(cleanup.contains(&path.with_extension("sha256")), !keep);
+            assert_eq!(cleanup.len(), if keep { 3 } else { 6 });
         }
     }
 

@@ -4,7 +4,7 @@
 //! - `--version` / `-V`：输出当前安装助手版本号并退出（退出码 0）；
 //! - `--help` / `-h`：输出命令行参数与退出码说明并退出（退出码 0）；
 //! - `--download-only`：下载、校验并保留官方包，不安装；
-//! - `--check [--json]`：无界面检查本机与 OpenAI 官方源版本对比（0=已确认最新，10=有更新或尚未安装，1=离线或检查失败）；
+//! - `--check [--json]`：无界面检查本机与双官方源（OpenAI CDN + Microsoft Store）版本对比（0=已确认最新，10=有更新或尚未安装，1=离线或检查失败）；
 //! - `--silent`（或 `--install --silent`，可选 `--force-close`、`--local-msix=<path>`、`--pkg-dir=<dir>`）：
 //!   无界面执行环境校验、自适应并发下载、四重数字签名校验与安装（0=成功或已是最新，2=ChatGPT 运行中或需管理员权限，1=失败）。
 
@@ -368,14 +368,24 @@ fn execute(
     match mode {
         CliMode::Check { .. } => {
             let res = run_confirmed_check(app)?;
-            let text = format!(
-                "installed={} installed_version={} latest_version={} has_update={} confirmed={}",
+            let mut text = format!(
+                "installed={} installed_version={} latest_version={} source={} has_update={} confirmed={}",
                 res.installed,
                 res.installed_version.as_deref().unwrap_or("none"),
                 res.latest_version.as_deref().unwrap_or("unknown"),
+                res.source.unwrap_or("none"),
                 res.has_update,
                 res.remote_confirmed
             );
+            if let (Some(deg_src), Some(deg_reason)) =
+                (res.degraded_source, res.degraded_reason.as_deref())
+            {
+                use std::fmt::Write;
+                let _ = write!(
+                    text,
+                    " degraded_source=\"{deg_src}\" degraded_reason=\"{deg_reason}\""
+                );
+            }
             Ok((check_exit_code(&res), json!(res), text))
         }
         CliMode::Diagnose => {
@@ -396,8 +406,12 @@ fn execute(
             let mut required = if info.complete {
                 0
             } else if info.resumed_from > 0 {
-                let head = crate::cdn::probe(&info.url).ok();
-                crate::download::download_space(std::path::Path::new(&info.dest), head.as_ref())
+                let _ = crate::store::probe_dual_sources(arch);
+                crate::download::download_space_for_arch(
+                    arch,
+                    &info.url,
+                    std::path::Path::new(&info.dest),
+                )
             } else {
                 crate::constants::DOWNLOAD_DRIVE_BYTES
             };
@@ -440,9 +454,8 @@ fn execute(
             let compare = !local && !has("--no-update-check");
             let mut target_known = false;
             if compare && scope == Scope::Machine {
-                let remote = crate::constants::msix_url_for_arch(crate::sys::native_arch())
-                    .and_then(crate::download::head_cdn_info)
-                    .and_then(|info| info.version);
+                let remote = crate::store::best_remote_cdn_info(crate::sys::native_arch())
+                    .and_then(|(_, info)| info.version);
                 if let Some(current) =
                     machine_target(remote.as_deref(), crate::deployment::provisioned)?
                 {
@@ -775,6 +788,10 @@ mod tests {
                 installed,
                 installed_version: installed.then(|| "26.1.0.0".to_string()),
                 latest_version: latest.map(str::to_string),
+                source: None,
+                source_label: None,
+                degraded_source: None,
+                degraded_reason: None,
                 has_update,
                 remote_confirmed: confirmed,
                 note: String::new(),

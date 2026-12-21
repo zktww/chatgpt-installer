@@ -13,6 +13,7 @@ use crate::maintenance::cache_file_size;
 pub(crate) fn reusable_cache_size(dest: &Path) -> Result<Option<u64>, AppError> {
     let complete = cache_file_size(dest)?.filter(|&len| len > 0);
     cache_file_size(&dest.with_extension("etag"))?;
+    cache_file_size(&dest.with_extension("sha256"))?;
     if cache_file_size(&dest.with_extension("part"))?.is_some() {
         return Ok(None);
     }
@@ -45,8 +46,10 @@ fn prepare_cache(dest: &Path, stale: impl FnOnce() -> bool) -> Result<Option<u64
 
 pub struct Transfer {
     app: AppHandle,
+    arch: &'static str,
     url: String,
     dest: PathBuf,
+    source: crate::store::PackageSource,
     cached: Option<u64>,
 }
 
@@ -65,23 +68,35 @@ impl Transfer {
     }
 
     pub fn for_arch(app: &AppHandle, arch: &str) -> Result<Self, AppError> {
-        let (url, dest) = download::target_for(app, arch)?;
+        let norm_arch = crate::maintenance::architecture(Some(arch))?;
+        let (url, dest) = download::target_for(app, norm_arch)?;
         let state = app.state::<DownloadState>();
         if state.running.swap(true, Ordering::SeqCst) {
             return Err(AppError::busy());
         }
         let mut job = Self {
             app: app.clone(),
+            arch: norm_arch,
             url,
             dest,
+            source: crate::store::peek_cached_source(norm_arch),
             cached: None,
         };
         state.cancel.store(false, Ordering::SeqCst);
         state.paused.store(false, Ordering::SeqCst);
-        job.cached = prepare_cache(&job.dest, || download::is_local_stale(&job.url, &job.dest))?;
+        let target_arch = job.arch;
+        job.cached = prepare_cache(&job.dest, || {
+            download::is_local_stale_for_arch(target_arch, &job.dest)
+        })?;
+        job.source = crate::store::peek_cached_source(target_arch);
         push_log(
             app,
-            &format!("[download] {} cached={:?}", job.dest.display(), job.cached),
+            &format!(
+                "[download] {} source={} cached={:?}",
+                job.dest.display(),
+                job.source.label(),
+                job.cached
+            ),
         );
         Ok(job)
     }
@@ -90,6 +105,8 @@ impl Transfer {
         DownloadInfo {
             url: self.url.clone(),
             dest: self.dest.to_string_lossy().into_owned(),
+            source: self.source.id(),
+            source_label: self.source.label(),
             resumed_from: self
                 .cached
                 .unwrap_or_else(|| download::resumed_bytes(&self.dest)),
@@ -101,7 +118,7 @@ impl Transfer {
     pub fn finish(self) -> Result<u64, AppError> {
         match self.cached {
             Some(total) => Ok(total),
-            None => download::run_download(&self.app, &self.url, &self.dest),
+            None => download::run_download_for_arch(&self.app, self.arch, &self.url, &self.dest),
         }
     }
 }

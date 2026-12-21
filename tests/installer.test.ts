@@ -1121,3 +1121,69 @@ test('feedback includes scope, account and signature but excludes untrusted hist
     history: { last_scope: null, last_failure: { stage: 'verify', code: 'private/path' } } });
   assert.doesNotMatch(bad, /private/);
 });
+
+test('dual-source Store download tracks active source and HASH_MISMATCH triggers redownload recovery', async () => {
+  let verifyAttempts = 0;
+  const { installer, emit, calls } = createMockHarness({
+    check_update: () => ({
+      installed: true,
+      installed_version: '26.1215.2850.0',
+      latest_version: '26.1215.5372.0',
+      source: 'store',
+      source_label: 'Microsoft Store',
+      degraded_source: 'OpenAI CDN',
+      degraded_reason: '连接超时',
+      has_update: true,
+      remote_confirmed: true,
+      note: '发现新版本 v26.1215.5372.0（Microsoft Store，本机 v26.1215.2850.0）（仅核对 Microsoft Store；OpenAI CDN 连接超时）',
+    }),
+    start_download: () => ({
+      url: 'https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix',
+      dest: 'C:\\Pkg\\ChatGPT-x64.msix',
+      source: 'store',
+      source_label: 'Microsoft Store',
+      resumed_from: 0,
+      total: 855_617_695,
+      complete: false,
+    }),
+    verify_package: () => {
+      verifyAttempts += 1;
+      if (verifyAttempts === 1) {
+        throw { code: 'HASH_MISMATCH', message: '安装包 SHA-256 校验未通过', hint: '请重新下载' };
+      }
+      return {
+        signature: 'Valid',
+        publisher: '50BDFD77-8903-4850-9FFE-6E8522F64D5B',
+        issuer: 'Microsoft Marketplace CA G 024',
+        identity: 'OpenAI.Codex',
+        version: '26.1215.5372.0',
+        size: 855_617_695,
+      };
+    },
+  });
+  await installer.start();
+  const checked = installer.getSnapshot().update;
+  assert.equal(checked.status, 'checked');
+  if (checked.status === 'checked') {
+    assert.equal(checked.result.source, 'store');
+    assert.equal(checked.result.degraded_source, 'OpenAI CDN');
+  }
+
+  await installer.checkEnvironment();
+  installer.enterDownload();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(installer.getSnapshot().download.source, 'store');
+  emit('download-progress', { downloaded: 400_000_000, total: 855_617_695, percent: 46.7, source: 'store' });
+  assert.equal(installer.getSnapshot().download.source, 'store');
+  emit('download-done', { total: 855_617_695 });
+  await installer.verify();
+
+  const errScreen = installer.getSnapshot().screen;
+  assert.equal(errScreen.step, 'error');
+  if (errScreen.step === 'error' && errScreen.source !== 'uninstall') {
+    assert.equal(errScreen.error.code, 'HASH_MISMATCH');
+    assert.equal(errScreen.recovery, 'redownload');
+    await errScreen.retry();
+  }
+  assert.ok(calls.some((c) => c.name === 'discard_package'));
+});

@@ -3,7 +3,7 @@ use std::io::{Seek, SeekFrom};
 
 pub(super) fn run_single_download_once(
     client: &reqwest::blocking::Client,
-    url: &str,
+    target: ActiveTarget<'_>,
     dest: &Path,
     attempt: &Attempt<'_>,
     fallback: bool,
@@ -16,7 +16,21 @@ pub(super) fn run_single_download_once(
     let part_len = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     let sparse = meta_path.try_exists().map_err(io_failure)?;
     // Plan a sequential resume without truncating data beyond the first gap.
-    let mut downloaded = if stored_etag.is_none() {
+    let mut downloaded = if let Some(plan) = target.store_plan() {
+        let expected_tag = plan.checkpoint_prefix();
+        if stored_etag.as_deref() != Some(expected_tag.as_str()) {
+            0
+        } else if sparse {
+            serde_json::from_slice::<SegmentsMeta>(&fs::read(&meta_path).map_err(io_failure)?)
+                .ok()
+                .filter(|m| m.is_valid_for(part_len, &expected_tag))
+                .map_or(0, |m| m.contiguous_prefix())
+        } else if part_len < plan.size {
+            part_len
+        } else {
+            0
+        }
+    } else if stored_etag.is_none() {
         0
     } else if sparse {
         serde_json::from_slice::<SegmentsMeta>(&fs::read(&meta_path).map_err(io_failure)?)
@@ -29,10 +43,10 @@ pub(super) fn run_single_download_once(
     if hooks.state.cancel.load(Ordering::SeqCst) {
         return Err(AttemptFailure::Terminal(interrupted(hooks.state)));
     }
-    let mut req = client.get(url);
+    let mut req = client.get(target.url());
     if downloaded > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={downloaded}-"));
-        if let Some(ref etag) = stored_etag {
+        if let Some(etag) = stored_etag.as_deref().filter(|_| !target.is_store()) {
             req = req.header("If-Range", etag);
         }
     }
@@ -40,34 +54,62 @@ pub(super) fn run_single_download_once(
         .send()
         .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
     let status = resp.status().as_u16();
+    if target.is_store() && matches!(status, 401 | 403) {
+        return Err(AttemptFailure::AuthExpired(AppError::network(format!(
+            "Store HTTP {status}"
+        ))));
+    }
     let range_total = content_range_total(&resp, downloaded).filter(|&total| {
         (!sparse || total == part_len)
-            && resp
-                .headers()
-                .get(reqwest::header::ETAG)
-                .is_none_or(|v| v.to_str().ok() == stored_etag.as_deref())
+            && match target.store_plan() {
+                Some(plan) => total == plan.size,
+                None => resp
+                    .headers()
+                    .get(reqwest::header::ETAG)
+                    .is_none_or(|v| v.to_str().ok() == stored_etag.as_deref()),
+            }
     });
     if downloaded > 0 && (matches!(status, 412 | 416) || (status == 206 && range_total.is_none())) {
         // Try one full response. A rejected range followed by an outage must
         // leave both the checkpoint and its validator available for a retry.
-        crate::cdn::invalidate(url);
+        target.invalidate();
         if hooks.state.cancel.load(Ordering::SeqCst) {
             return Err(AttemptFailure::Terminal(interrupted(hooks.state)));
         }
         drop(resp);
         downloaded = 0;
         resp = client
-            .get(url)
+            .get(target.url())
             .send()
             .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
     }
 
     let status = resp.status().as_u16();
+    if target.is_store() && matches!(status, 401 | 403) {
+        return Err(AttemptFailure::AuthExpired(AppError::network(format!(
+            "Store HTTP {status}"
+        ))));
+    }
     let total = if status == 206 && downloaded > 0 {
         range_total.unwrap_or(0)
     } else if status == 200 {
         downloaded = 0;
-        header_u64(&resp, reqwest::header::CONTENT_LENGTH.as_str()).unwrap_or(0)
+        let hdr_len = header_u64(&resp, reqwest::header::CONTENT_LENGTH.as_str()).unwrap_or(0);
+        if let Some(plan) = target.store_plan() {
+            if hdr_len > 0 && hdr_len != plan.size {
+                return Err(AttemptFailure::Terminal(AppError::new(
+                    "STORE_BAD_SIZE",
+                    pick(
+                        "微软分发文件大小与目录不一致",
+                        "Microsoft Store delivery size mismatch",
+                    ),
+                    format!("expected {}, got {hdr_len}", plan.size),
+                )));
+            }
+            plan.size
+        } else {
+            hdr_len
+        }
     } else {
         let err = AppError::network(format!("HTTP {status}"));
         return Err(if is_retryable_http_status(status) {
@@ -122,13 +164,18 @@ pub(super) fn run_single_download_once(
         if !dest.exists() {
             let _ = fs::remove_file(dest.with_extension("etag"));
         }
-        match response_etag {
-            Some(etag) => fs::write(&etag_file, etag.as_bytes()).map_err(io_failure)?,
-            None if etag_file.exists() => fs::remove_file(&etag_file).map_err(io_failure)?,
-            None => {}
+        if let Some(plan) = target.store_plan() {
+            fs::write(&etag_file, plan.checkpoint_prefix()).map_err(io_failure)?;
+        } else {
+            match response_etag {
+                Some(etag) => fs::write(&etag_file, etag.as_bytes()).map_err(io_failure)?,
+                None if etag_file.exists() => fs::remove_file(&etag_file).map_err(io_failure)?,
+                None => {}
+            }
         }
     }
 
+    let source_id = Some(target.source_id());
     let mut last_emit = Instant::now();
     let emit = |dl: u64| {
         let percent = if total > 0 {
@@ -140,6 +187,7 @@ pub(super) fn run_single_download_once(
             downloaded: dl,
             total,
             percent,
+            source: source_id,
         });
     };
     emit(downloaded);
@@ -182,6 +230,6 @@ pub(super) fn run_single_download_once(
             },
         )));
     }
-    finalize(dest)?;
+    finalize(dest, target.store_plan())?;
     Ok(downloaded)
 }

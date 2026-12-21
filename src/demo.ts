@@ -142,14 +142,16 @@ export function createDemoBackend(): InstallerBackend {
         installed: installedVersion !== null,
         installed_version: installedVersion,
         latest_version: scenario === 'offline' ? null : LATEST_VERSION,
+        source: scenario === 'offline' ? null : 'store',
+        source_label: scenario === 'offline' ? null : 'Microsoft Store',
         has_update: installedVersion !== null && installedVersion !== LATEST_VERSION,
         remote_confirmed: scenario !== 'offline',
         note: scenario === 'offline' ? (en ? 'Offline. Installed v' : '无法连接更新源。本机 v') + installedVersion
           : !installedVersion
-          ? (en ? `Latest official release v${LATEST_VERSION} · Install online or drop a local .msix` : `官方最新可用版本 v${LATEST_VERSION} · 支持在线直装或拖入本地 .msix`)
+          ? (en ? `Latest official release v${LATEST_VERSION} (Microsoft Store) · Install online or drop a local .msix` : `官方最新可用版本 v${LATEST_VERSION}（Microsoft Store） · 支持在线直装或拖入本地 .msix`)
           : installedVersion === LATEST_VERSION
             ? (en ? `Installed v${installedVersion} is up to date` : `本机 v${installedVersion} 已是最新`)
-            : (en ? `Update available: v${LATEST_VERSION} (installed v${installedVersion})` : `发现新版本 v${LATEST_VERSION}（本机 v${installedVersion}）`),
+            : (en ? `Update available: v${LATEST_VERSION} via Microsoft Store (installed v${installedVersion})` : `发现新版本 v${LATEST_VERSION}（Microsoft Store，本机 v${installedVersion}）`),
       };
     },
     check_env: async ({ downloadOnly, arch = 'x64' }) => {
@@ -160,14 +162,14 @@ export function createDemoBackend(): InstallerBackend {
         { id: 'arch', title: 'CPU Architecture', detail: `${label}, matched package ChatGPT-${arch}.msix`, status: 'ok' },
         { id: 'disk', title: 'Disk Space', detail: downloadOnly ? 'Drive C: 128.4 GB free' : 'Drive C: 128.4 GB free (requires ≥ 4 GB)', status: 'ok' },
         { id: 'appx', title: 'Deployment Services', detail: 'AppXSvc, ClipSVC, and sideloading policy ready', status: 'ok' },
-        { id: 'net', title: 'Network', detail: 'Official OpenAI CDN reachable (~86 ms)', status: 'ok' },
+        { id: 'net', title: 'Network', detail: 'Both official sources reachable (OpenAI CDN ~86 ms · Microsoft Store ~94 ms)', status: 'ok' },
         { id: 'admin', title: 'Administrator Privileges', detail: 'Standard user mode; elevation will be requested once during install if needed', status: 'warn' },
       ] : [
         { id: 'os', title: '操作系统', detail: 'Windows 11 24H2（Build 26100），满足要求', status: 'ok' },
         { id: 'arch', title: 'CPU 架构', detail: `${label}，已匹配安装包 ChatGPT-${arch}.msix`, status: 'ok' },
         { id: 'disk', title: '磁盘空间', detail: downloadOnly ? 'C: 盘可用 128.4 GB' : 'C: 盘可用 128.4 GB（需要 ≥ 4 GB）', status: 'ok' },
         { id: 'appx', title: '部署服务', detail: 'AppXSvc、ClipSVC 与应用旁加载策略正常', status: 'ok' },
-        { id: 'net', title: '网络连通', detail: '官方 CDN 可达，延迟约 86ms', status: 'ok' },
+        { id: 'net', title: '网络连通', detail: '双官方源均可达（OpenAI CDN ~86ms · Microsoft Store ~94ms）', status: 'ok' },
         { id: 'admin', title: '管理员权限', detail: '当前为普通权限：通常可直接为当前用户安装，必要时会请求一次提权', status: 'warn' },
       ];
       return downloadOnly ? checks.filter(c => c.id !== 'appx' && c.id !== 'admin') : checks;
@@ -229,6 +231,8 @@ export function createDemoBackend(): InstallerBackend {
       return {
         url: 'https://persistent.oaistatic.com/codex-app-prod/ChatGPT-' + target + '.msix',
         dest: `${directory}\\ChatGPT-${target}.msix`,
+        source: 'store',
+        source_label: 'Microsoft Store',
         resumed_from: downloaded,
         total: complete ? PACKAGE_SIZE : 0,
         complete,

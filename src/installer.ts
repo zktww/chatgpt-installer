@@ -1,6 +1,6 @@
 import { appError } from './backend';
 import type {
-  AppError, AppInfo, Architecture, Pending, ToolRequest, AutoMode, AutoUpdateInfo, DownloadProgress, DownloadStatus, EnvironmentCheck, FileDropPayload,
+  AppError, AppInfo, Architecture, PackageSourceId, Pending, ToolRequest, AutoMode, AutoUpdateInfo, DownloadProgress, DownloadStatus, EnvironmentCheck, FileDropPayload,
   InstallerBackend, InstallProgress, RepoTarget, ResumeAction, SelfUpdateInfo, UpdateCheck, VerifiedPackage,
 } from './backend';
 import { detectBrowserLocale, t } from './i18n';
@@ -39,6 +39,7 @@ type Screen =
 export type DownloadState = DownloadProgress & {
   status: 'idle' | 'connecting' | 'running' | 'pausing' | 'paused' | 'complete';
   filename: string | null;
+  source?: PackageSourceId;
   speed: number;
   resumedFrom: number;
   cached: boolean;
@@ -116,7 +117,7 @@ export function homeAction({ app, update, pending }: Pick<InstallerState, 'app' 
 }
 
 const rejectedPackage = new Set([
-  'BAD_PACKAGE', 'BAD_MANIFEST', 'BAD_ARCH', 'BAD_IDENTITY', 'BAD_PUBLISHER', 'BAD_ISSUER', 'BAD_SIGNATURE',
+  'BAD_PACKAGE', 'BAD_MANIFEST', 'BAD_ARCH', 'BAD_IDENTITY', 'BAD_PUBLISHER', 'BAD_ISSUER', 'BAD_SIGNATURE', 'HASH_MISMATCH',
 ]);
 
 const emptyDownload: DownloadState = {
@@ -566,13 +567,14 @@ export class Installer {
       if (request !== this.downloadRequest || !downloading(this.state.download)) return;
       const current = this.state.download;
       const filename = info.dest.split(/[\\/]/).pop() || null;
+      const source = info.source ?? current.source;
       if (current.status === 'connecting') {
         this.patch({ download: {
-          ...current, filename, status: 'running', resumedFrom: info.resumed_from,
+          ...current, filename, source, status: 'running', resumedFrom: info.resumed_from,
           downloaded: info.resumed_from, total: info.total,
         } });
       } else {
-        this.patch({ download: { ...current, filename } });
+        this.patch({ download: { ...current, filename, source } });
       }
       if (info.complete) this.finishDownload(info.total, true);
     } catch (error) {
@@ -603,7 +605,7 @@ export class Installer {
     const current = this.state.download;
     if (!downloading(current)) return;
     if (current.network || current.status === 'pausing') {
-      this.patch({ download: { ...current, ...progress, speed: 0 } });
+      this.patch({ download: { ...current, ...progress, source: progress.source ?? current.source, speed: 0 } });
       return;
     }
     const now = performance.now();
@@ -613,7 +615,7 @@ export class Installer {
     const first = this.samples[0];
     const speed = now > first.time ? Math.max(0, (progress.downloaded - first.bytes) * 1_000 / (now - first.time)) : 0;
     this.patch({ download: {
-      ...current, ...progress, speed, status: 'running',
+      ...current, ...progress, source: progress.source ?? current.source, speed, status: 'running',
     } });
   }
 

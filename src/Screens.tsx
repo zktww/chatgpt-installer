@@ -92,13 +92,21 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
                   <>
                     <span className="version-pair">{msg.localPrefix} <span className="digits">v{checked.installed_version}</span></span>
                     <span className="version-divider" aria-hidden="true" />
-                    <span className="version-pair">{msg.latestPrefix} <strong className="digits">v{checked.latest_version}</strong></span>
+                    <span className="version-pair">{msg.latestPrefix} <strong className="digits">v{checked.latest_version}</strong>{checked.source_label ? ` · ${checked.source_label}` : ''}</span>
+                    {checked.degraded_source && (
+                      <>
+                        <span className="version-divider" aria-hidden="true" />
+                        <span>{msg.singleSourceScope(checked.source_label ?? 'OpenAI CDN', checked.degraded_source, checked.degraded_reason)}</span>
+                      </>
+                    )}
                   </>
                 ) : !checked?.installed && checked?.latest_version ? (
                   <>
-                    <span className="version-pair">{msg.latestAvailablePrefix} <strong className="digits">v{checked.latest_version}</strong></span>
+                    <span className="version-pair">{msg.latestAvailablePrefix} <strong className="digits">v{checked.latest_version}</strong>{checked.source_label ? ` · ${checked.source_label}` : ''}</span>
                     <span className="version-divider" aria-hidden="true" />
-                    <span>{msg.notInstalledTail}</span>
+                    <span>{checked.degraded_source
+                      ? msg.singleSourceScope(checked.source_label ?? 'OpenAI CDN', checked.degraded_source, checked.degraded_reason)
+                      : msg.notInstalledTail}</span>
                   </>
                 ) : checked?.installed ? checked.note : msg.readyToInstallDesc}
             </p>
@@ -272,6 +280,10 @@ function DownloadScreen({ state, editDirectory }: { state: InstallerState; editD
     : network?.phase === 'restarting' ? msg.restarting : network?.phase === 'fallback' ? msg.fallback
     : network ? msg.retrying(network.retry, network.max_retries) : stalled ? msg.waiting
     : data.resumedFrom && !data.speed ? msg.resumingFrom(bytes(data.resumedFrom)) : msg.running;
+  const activeSource = data.source ?? (state.update.status === 'checked' ? state.update.result.source : undefined);
+  const sourceHost = activeSource === 'store'
+    ? 'Microsoft Store · dl.delivery.mp.microsoft.com'
+    : 'OpenAI CDN · persistent.oaistatic.com';
   return (
     <>
       <Heading icon={<ArrowDownload24Regular />} title={msg.title}
@@ -279,7 +291,7 @@ function DownloadScreen({ state, editDirectory }: { state: InstallerState; editD
       <div className="surface download-card">
         <div className="file-heading">
           <span className="screen-emblem"><Box24Regular aria-hidden="true" /></span>
-          <div><h2>{filename}</h2><p>persistent.oaistatic.com</p></div>
+          <div><h2>{filename}</h2><p>{sourceHost}</p></div>
           {paused && <Badge appearance="tint" color="warning">{msg.pausedBadge}</Badge>}
         </div>
         <div className="progress-heading"><strong role="status">{title}</strong><strong className="digits">{percent}</strong></div>

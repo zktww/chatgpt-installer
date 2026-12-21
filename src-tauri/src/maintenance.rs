@@ -179,7 +179,7 @@ fn inventory(dir: &Path, arch: &str) -> Value {
         0
     };
     let stale = version.as_ref().and_then(|v| {
-        crate::cdn::cached_version(msix_url_for_arch(arch)?)
+        crate::store::cached_best_version(arch)
             .and_then(|remote| download::cmp_versions(&remote, v))
             .map(|o| o.is_gt())
     });
@@ -229,7 +229,11 @@ pub(crate) fn clean(dir: &Path, arch: &str, parts: bool) -> Result<(), AppError>
             download::segments_meta_path(&dest),
         ]
     } else {
-        vec![dest.clone(), dest.with_extension("etag")]
+        vec![
+            dest.clone(),
+            dest.with_extension("etag"),
+            dest.with_extension("sha256"),
+        ]
     };
     // Validate the entire group before removing bytes or their metadata.
     for p in &paths {
@@ -296,8 +300,12 @@ fn export_bundle(
         .tempdir_in(dir)
         .map_err(io)?;
     let msix = tmp.path().join(file);
-    fs::copy(source, &msix).map_err(io)?;
+    fs::copy(&source, &msix).map_err(io)?;
+    if source.with_extension("sha256").is_file() {
+        fs::copy(source.with_extension("sha256"), msix.with_extension("sha256")).map_err(io)?;
+    }
     let verified = verify_copy(&msix, arch)?;
+    let _ = fs::remove_file(msix.with_extension("sha256"));
     let license = tmp.path().join(crate::install::LICENSE_FILE);
     get_license(&license)?;
     let sums = format!(

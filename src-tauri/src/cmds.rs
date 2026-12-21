@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::constants::*;
 use crate::deployment::{install_scoped, Scope};
-use crate::download::{self, cmp_versions, head_cdn_info, DownloadInfo, DownloadState};
+use crate::download::{self, cmp_versions, DownloadInfo, DownloadState};
 use crate::elevate::restart_elevated;
 use crate::env_check::{check_env as run_env_check, EnvItem};
 use crate::errors::AppError;

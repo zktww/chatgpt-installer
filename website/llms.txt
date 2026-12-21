@@ -19,7 +19,7 @@
 
 ## 解决的核心问题 (Problems Solved)
 
-1. **无需微软商店**。选择「一键安装」或「一键更新」，助手从 OpenAI 官方 CDN (`persistent.oaistatic.com/codex-app-prod/`) 获取与本机匹配的原版安装包。选择「分步安装」可逐步查看检测和校验结果。
+1. **无需微软商店客户端，双官方源自动择优**。选择「一键安装」或「一键更新」，助手同时核对 OpenAI 官方 CDN (`persistent.oaistatic.com/codex-app-prod/`) 与 Microsoft Store 官方分发源（ProductId `9PLM9XGG6VKS`），自动拉取版本号更高的原版 MSIX（同版本优先 OpenAI CDN）。选择「分步安装」可逐步查看检测和校验结果。
 2. **断点续传**。断线时显示重试倒计时和可复用的下载进度。重新打开助手后可选「继续任务」。如果源包已变化，需要重新下载。恢复安装会再次验签并等待确认。若暂停时下载恰好完成，助手会保留文件，等待用户主动开始校验。
 3. **安装前在本机校验 MSIX**。直接拖入本地包也会执行以下四项检查。
    - `Get-AuthenticodeSignature` 数字签名状态必须为 `Valid`
@@ -53,7 +53,7 @@ Windows 部署错误码说明见 [Microsoft Learn](https://learn.microsoft.com/e
 
 ## 隐私与免责声明 (Privacy & Disclaimer)
 
-- 桌面助手无遥测。ChatGPT 原包从 OpenAI 下载并在本机验签。助手自身查版使用 installer.zktww.cn 和 GitHub Releases，可在设置中关闭。网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机链接使用通用来源标记，统计指南点击、分享操作、链接打开和下载点击，不记录分享对象或消息内容。
+- 桌面助手无遥测。ChatGPT 原包直连 OpenAI 官方 CDN 或 Microsoft Store 官方分发服务下载并在本机验签（商店包额外核对官方目录 SHA-256，且绝不记录临时签名查询参数）。助手自身查版使用 installer.zktww.cn 和 GitHub Releases，可在设置中关闭。网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机链接使用通用来源标记，统计指南点击、分享操作、链接打开和下载点击，不记录分享对象或消息内容。
 - 独立开源项目，基于 MIT 协议发布，与 OpenAI 及 Microsoft 无任何隶属或官方背书关系。ChatGPT 为 OpenAI 的商标。
 
 ## 安装指南 / Guides

@@ -654,3 +654,226 @@ fn download_only_space_credits_matching_progress_and_never_sparse_reservations()
     fs::write(dest.with_extension("etag"), "\"old\"").unwrap();
     assert_eq!(download_space(&dest, Some(&head)), DOWNLOAD_DRIVE_BYTES);
 }
+
+fn sha256_bytes(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(data);
+    let mut hex = String::with_capacity(64);
+    for b in h.finalize() {
+        use std::fmt::Write;
+        let _ = write!(hex, "{b:02x}");
+    }
+    hex
+}
+
+fn make_store_plan(url: String, version: &str, data: &[u8]) -> crate::store::StoreDownloadPlan {
+    let sha256_hex = sha256_bytes(data);
+    let display_url = url.split('?').next().unwrap_or(&url).to_string();
+    crate::store::StoreDownloadPlan {
+        catalog: crate::store::StoreCatalogEntry {
+            package_full_name: format!("OpenAI.Codex_{version}_x64__2p2nqsd0c76g0"),
+            version: version.to_string(),
+            arch: "x64",
+            wu_category_id: "fdf7dba1-a7bc-4592-ad8e-04aa3b974675".into(),
+            sha256_hex,
+            max_download_bytes: data.len() as u64,
+        },
+        size: data.len() as u64,
+        url,
+        display_url,
+    }
+}
+
+#[test]
+fn store_parallel_download_verifies_sha256_writes_sidecar_and_redacts_query_from_logs() {
+    let payload: Arc<Vec<u8>> = Arc::new((0..200_000u32).map(|i| ((i * 7) % 251) as u8).collect());
+    let base_url = spawn_test_server(Arc::clone(&payload), true);
+    let signed_url = format!("{base_url}?P1=1797840000&P4=topSecretSigToken999");
+    let plan = make_store_plan(signed_url, "26.1215.5372.0", &payload);
+    let expected_sha = plan.catalog.sha256_hex.clone();
+    let expected_ckpt = plan.checkpoint_prefix();
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("ChatGPT-x64.msix");
+    let logs = Mutex::new(String::new());
+    let hooks = DownloadHooks {
+        state: &DownloadState::default(),
+        on_progress: &|p| assert_eq!(p.source, Some("store")),
+        on_status: &|_| {},
+        on_log: &|line| {
+            let mut buf = logs.lock().unwrap();
+            buf.push_str(line);
+            buf.push('\n');
+        },
+    };
+    let n = run_store_download_inner(
+        plan,
+        &|| panic!("unexpected SFS URL refresh"),
+        &dest,
+        &hooks,
+        ParallelConfig {
+            connections: 4,
+            min_parallel_bytes: 32 * 1024,
+        },
+    )
+    .unwrap();
+    assert_eq!(n, payload.len() as u64);
+    assert_eq!(fs::read(&dest).unwrap(), *payload);
+    assert_eq!(
+        fs::read_to_string(dest.with_extension("sha256")).unwrap(),
+        expected_sha
+    );
+    assert_eq!(
+        read_etag(&dest.with_extension("etag")).as_deref(),
+        Some(expected_ckpt.as_str())
+    );
+    let log_text = logs.lock().unwrap();
+    assert!(!log_text.contains("topSecretSigToken999"));
+}
+
+#[test]
+fn store_expired_url_refreshes_and_resumes_same_package_or_restarts_on_version_change() {
+    // Part A: Same package + hash -> refreshes expired 403 URL and resumes remaining bytes only
+    let payload = b"0123456789abcdef".to_vec();
+    let (expired_url, srv1) = scripted_server(vec![
+        ("range: bytes=8-", "403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+    ]);
+    let (fresh_url, srv2) = scripted_server(vec![
+        (
+            "range: bytes=8-",
+            "206 Partial Content\r\nContent-Length: 8\r\nContent-Range: bytes 8-15/16\r\nConnection: close\r\n\r\n89abcdef",
+        ),
+    ]);
+    let initial_plan = make_store_plan(
+        format!("{expired_url}?P4=expiredSig"),
+        "26.1215.5372.0",
+        &payload,
+    );
+    let refreshed_plan = make_store_plan(
+        format!("{fresh_url}?P4=freshSig"),
+        "26.1215.5372.0",
+        &payload,
+    );
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("ChatGPT-x64.msix");
+    fs::write(dest.with_extension("part"), &payload[..8]).unwrap();
+    fs::write(
+        dest.with_extension("part.etag"),
+        initial_plan.checkpoint_prefix(),
+    )
+    .unwrap();
+
+    let refresh_calls = AtomicUsize::new(0);
+    let phases = Mutex::new(Vec::new());
+    let hooks = DownloadHooks {
+        state: &DownloadState::default(),
+        on_progress: &|_| {},
+        on_status: &|ev| phases.lock().unwrap().push((ev.phase, ev.saved)),
+        on_log: &|_| {},
+    };
+    let done = run_store_download_inner(
+        initial_plan,
+        &|| {
+            refresh_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(refreshed_plan.clone())
+        },
+        &dest,
+        &hooks,
+        ParallelConfig {
+            connections: 1,
+            min_parallel_bytes: 1024,
+        },
+    )
+    .unwrap();
+    assert_eq!(done, 16);
+    assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(fs::read(&dest).unwrap(), payload);
+    assert_eq!(phases.lock().unwrap()[0], (DownloadPhase::Retrying, 8));
+    srv1.join().unwrap();
+    srv2.join().unwrap();
+
+    // Part B: Newer version published during URL refresh -> discards old .part and restarts cleanly
+    let new_payload = b"NEW_VERSION_DATA_20B".to_vec();
+    let (expired_url_b, srv_b1) = scripted_server(vec![
+        ("range: bytes=8-", "401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+    ]);
+    let (fresh_url_b, srv_b2) = scripted_server(vec![
+        (
+            "get ",
+            "200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nNEW_VERSION_DATA_20B",
+        ),
+    ]);
+    let old_plan = make_store_plan(expired_url_b, "26.1215.5372.0", &payload);
+    let newer_plan = make_store_plan(fresh_url_b, "26.1220.100.0", &new_payload);
+    let dest_b = tmp.path().join("ChatGPT-arm64.msix");
+    fs::write(dest_b.with_extension("part"), &payload[..8]).unwrap();
+    fs::write(
+        dest_b.with_extension("part.etag"),
+        old_plan.checkpoint_prefix(),
+    )
+    .unwrap();
+    let phases_b = Mutex::new(Vec::new());
+    let hooks_b = DownloadHooks {
+        state: &DownloadState::default(),
+        on_progress: &|_| {},
+        on_status: &|ev| phases_b.lock().unwrap().push((ev.phase, ev.saved)),
+        on_log: &|_| {},
+    };
+    let done_b = run_store_download_inner(
+        old_plan,
+        &|| Ok(newer_plan.clone()),
+        &dest_b,
+        &hooks_b,
+        ParallelConfig {
+            connections: 1,
+            min_parallel_bytes: 1024,
+        },
+    )
+    .unwrap();
+    assert_eq!(done_b, 20);
+    assert_eq!(fs::read(&dest_b).unwrap(), new_payload);
+    assert_eq!(
+        fs::read_to_string(dest_b.with_extension("sha256")).unwrap(),
+        newer_plan.catalog.sha256_hex
+    );
+    assert_eq!(phases_b.lock().unwrap()[0], (DownloadPhase::Restarting, 0));
+    srv_b1.join().unwrap();
+    srv_b2.join().unwrap();
+}
+
+#[test]
+fn store_sha256_mismatch_removes_corrupt_part_and_preserves_existing_package() {
+    let expected = vec![0xAAu8; 4096];
+    let tampered = Arc::new(vec![0xBBu8; 4096]);
+    let url = spawn_test_server(Arc::clone(&tampered), true);
+    let plan = make_store_plan(url, "26.1215.5372.0", &expected);
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("ChatGPT-x64.msix");
+    fs::write(&dest, b"previous-good-msix").unwrap();
+
+    let hooks = DownloadHooks {
+        state: &DownloadState::default(),
+        on_progress: &|_| {},
+        on_status: &|_| {},
+        on_log: &|_| {},
+    };
+    let err = run_store_download_inner(
+        plan,
+        &|| panic!("unexpected refresh"),
+        &dest,
+        &hooks,
+        ParallelConfig {
+            connections: 2,
+            min_parallel_bytes: 1024,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "HASH_MISMATCH");
+    assert!(!dest.with_extension("part").exists());
+    assert!(!dest.with_extension("part.etag").exists());
+    assert!(!segments_meta_path(&dest).exists());
+    assert_eq!(fs::read(&dest).unwrap(), b"previous-good-msix");
+}

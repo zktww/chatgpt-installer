@@ -155,6 +155,7 @@
       parts.push((isEn ? 'File updated ' : '文件更新于 ') + pkg.updatedAt);
     }
     if (Number.isSafeInteger(pkg.sizeMb) && pkg.sizeMb > 0) parts.push(pkg.sizeMb + ' MiB');
+    if (typeof pkg.source === 'string' && pkg.source) parts.push(pkg.source);
     if (parts.length) {
       const meta = document.querySelector('[data-official-meta]');
       meta.textContent = parts.join(' · ');

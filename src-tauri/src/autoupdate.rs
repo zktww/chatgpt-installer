@@ -416,9 +416,7 @@ mod runner;
 impl runner::Scheduler for AppHandle {
     fn check(&self, fresh: bool) -> Result<crate::cmds::UpdateCheck, AppError> {
         if fresh {
-            if let Some(url) = crate::constants::msix_url_for_arch(crate::sys::native_arch()) {
-                crate::cdn::invalidate(url);
-            }
+            crate::store::invalidate_all_sources(crate::sys::native_arch());
         }
         run_check_update(self)
     }

@@ -43,9 +43,10 @@
 
 ## 我们解决了哪些问题？
 
-### 1. 直连 OpenAI 官方 CDN，第一时间更新官方最新版
-- **零中转直连**：直接从 OpenAI 官方分发源（`persistent.oaistatic.com/codex-app-prod/`，按 CPU 架构选择 x64 / ARM64 包）拉取最新安装包，不做任何二次打包、不经过任何第三方服务器。
-- **版本对比与原位更新**：打开软件即发送一次 `HEAD` 请求，读取官方写在下载源上的版本号（`x-ms-meta-package_version`），与本机已安装版本精确比对（版本号缺失时回退到 `ETag` 对比）。发现新版时一键覆盖升级（使用 `Add-AppxPackage`，不主动清理应用数据，更新后可能需要重新登录）。
+### 1. 双官方源直连（OpenAI CDN + Microsoft Store），第一时间更新官方最新版
+- **双源查版与自动择优**：同时查询 OpenAI 官方 CDN（`persistent.oaistatic.com/codex-app-prod/`）与 Microsoft Store 官方目录（`displaycatalog.mp.microsoft.com`，ProductId `9PLM9XGG6VKS`，严格过滤正式版 `OpenAI.Codex` 主包并排除 Beta 与框架依赖），按四段整数版本号自动选择更高版本（版本相同时优先 OpenAI CDN；单源超时或不可达时自动回退并标明核对范围）。
+- **零中转直连与 SHA-256 完整性核验**：商店源通过微软官方 SFS 接口解析临时分发地址并强制映射至 HTTPS 交付域名（`*.sf.tlu.dl.delivery.mp.microsoft.com`），落盘前严格核对目录与 SFS 双端一致的 SHA-256 摘要，不做任何二次打包、不经过任何第三方服务器。
+- **版本对比与原位更新**：与本机已安装版本精确比对，绝不自动降级。发现新版时一键覆盖升级（使用 `Add-AppxPackage`，不主动清理应用数据，更新后可能需要重新登录）。
 
 ### 2. 多线程分段并发加速 + 断点续传 + `If-Range` 防串包
 - **自适应并发下载**：根据包大小分配最多 8 个并发请求，空闲连接继续领取分片。遇到暂时性故障后降低并发，累计重试最多 8 次。单连接回退仅复用首个缺口之前的有效数据。
@@ -132,6 +133,7 @@
 
 ## main 开发版变化（尚未发布）
 
+- **双官方源查版与下载**。新增 Microsoft Store 官方正式版（`9PLM9XGG6VKS`）作为第二直接下载源，与 OpenAI CDN 并发比对四段版本号：更高版本优先，同版本优先 OpenAI CDN 并支持失败回退。商店源全程强制 HTTPS、校验交付域名白名单与官方 SHA-256 摘要，临时签名 URL 过期自动重取续传且绝不写入日志。单源不可达时明确标注已核对范围；双源均失败时绝不误报“已是最新版”。官网 `/api/latest` 同步支持双源版本展示。
 - **安装范围**。普通权限仅为当前用户安装。同账户管理员可选择「仅当前用户」或「确认整机预置」。借用其他管理员账户时只能明确确认整机预置或取消。预置后请用目标账户登录 Windows 验证。完成页会注明实际范围及是否跳过了同版本安装。
 - **脚本兼容性**。省略 `--scope` 将不再自动预置。需要整机部署时请在管理员会话显式指定 `--scope=machine`。当前用户的重复部署建议指定 `--scope=user`。
 - **本地文件**。选择、拖放和校验串行处理，先完成当前校验再更换文件。离开校验页后，旧结果不会覆盖新页面。
@@ -204,8 +206,9 @@ chatgpt-installer/
     │   ├── cmds/             # 诊断日志和更新检查
     │   ├── i18n.rs           # 后端系统界面语言识别与双语辅助
     │   ├── constants.rs      # OpenAI 官方 CDN 地址与签名证书常量
-    │   ├── env_check.rs      # 系统版本、原生架构、双盘空间与网络检测
-    │   ├── cdn.rs            # 共享连接池与短期 HEAD 缓存
+    │   ├── env_check.rs      # 系统版本、原生架构、双盘空间与双源网络检测
+    │   ├── cdn.rs            # OpenAI CDN 连接池与短期 HEAD 缓存
+    │   ├── store.rs          # Microsoft Store 官方目录/SFS 解析与双源选版
     │   ├── transfer.rs       # 图形界面、命令行、计划任务共用的下载流程
     │   ├── deployment.rs     # 安装检查、系统修复确认、提权暂存与清理
     │   ├── maintenance.rs    # 任务恢复、缓存清理、离线导出与历史记录
@@ -258,7 +261,7 @@ Windows 部署错误码的完整说明见 [Microsoft Learn](https://learn.micros
 
 - **桌面助手**不含统计埋点，不上传安装历史和诊断日志。将日志贴到公开问题前请检查路径及环境信息。
 - **项目网站**使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机链接只附带通用来源标记。我们统计指南点击、分享操作、链接打开和下载点击，不记录分享对象或消息内容。下载点击数不能代表安装成功数。
-- **网络请求完全透明**：程序在启动查版、环境诊断、下载或导出离线套件时，直接连接 OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置或导出时按需获取 `ChatGPT-License.xml`）；开启「ChatGPT 自动更新」后，计划任务按所选间隔查版。此外，窗口启动时会请求本项目官网公开版本接口（`https://installer.zktww.cn/api/latest?installer=1`，失败时回退 GitHub Releases `HEAD`）以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。主动升级助手时会从 GitHub Releases 获取指定版本的文件和校验清单。
+- **网络请求完全透明**：程序在启动查版、环境诊断、下载或导出离线套件时，仅直连两类官方源：① OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置或导出时按需获取 `ChatGPT-License.xml`）；② Microsoft Store 官方目录与分发服务（`https://displaycatalog.mp.microsoft.com`、`https://storeapps.api.cdp.microsoft.com` 及微软 HTTPS 交付节点 `https://*.dl.delivery.mp.microsoft.com`，临时签名查询串仅驻留内存且导出日志自动脱敏）。开启「ChatGPT 自动更新」后，计划任务按所选间隔查版。此外，窗口启动时会请求本项目官网公开版本接口（`https://installer.zktww.cn/api/latest?installer=1`，失败时回退 GitHub Releases `HEAD`）以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。主动升级助手时会从 GitHub Releases 获取指定版本的文件和校验清单。
 - **非官方声明**：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属关系；安装完成后使用 ChatGPT 仍需登录你自己的 OpenAI 账号。
 
 ---

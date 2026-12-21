@@ -59,10 +59,13 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
     let (tx, rx) = std::sync::mpsc::channel();
     let start = std::time::Instant::now();
     std::thread::spawn(move || {
-        let ok = ("persistent.oaistatic.com", 443)
+        let oa = ("persistent.oaistatic.com", 443)
             .to_socket_addrs()
             .is_ok_and(|mut v| v.next().is_some());
-        let _ = tx.send((ok, start.elapsed().as_millis()));
+        let st = ("displaycatalog.mp.microsoft.com", 443)
+            .to_socket_addrs()
+            .is_ok_and(|mut v| v.next().is_some());
+        let _ = tx.send((oa || st, start.elapsed().as_millis()));
     });
     // PowerShell can take seconds to cold-start. Overlap it with the CDN probe.
     let admin = sys::is_admin();
@@ -156,7 +159,7 @@ fn assemble(
             "dns",
             "DNS",
             "ok",
-            format!("persistent.oaistatic.com · {ms} ms"),
+            format!("persistent.oaistatic.com / displaycatalog.mp.microsoft.com · {ms} ms"),
         ),
         _ => add(
             "dns",

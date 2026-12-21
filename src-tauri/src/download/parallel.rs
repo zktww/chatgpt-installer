@@ -67,9 +67,116 @@ fn save_segments_checkpoint(
     Ok(())
 }
 
+struct ParallelProbe {
+    total: u64,
+    checkpoint_tag: String,
+    wire_etag: Option<String>,
+}
+
+fn probe_parallel_target(
+    client: &reqwest::blocking::Client,
+    target: ActiveTarget<'_>,
+    cfg: ParallelConfig,
+    retry_probe: impl Fn() -> bool,
+) -> Result<ParallelProbe, ParallelOutcome> {
+    match target {
+        ActiveTarget::OpenAi { url } => {
+            let head = match crate::cdn::probe(url) {
+                Ok(head)
+                    if head.success() && head.ranges && head.length >= cfg.min_parallel_bytes =>
+                {
+                    head
+                }
+                Err(err) if retry_probe() => {
+                    return Err(ParallelOutcome::Failed(AttemptFailure::Transient(err)))
+                }
+                Ok(head)
+                    if !head.head_unsupported()
+                        && is_retryable_http_status(head.status)
+                        && retry_probe() =>
+                {
+                    return Err(ParallelOutcome::Failed(AttemptFailure::Transient(
+                        AppError::network(format!("HEAD HTTP {}", head.status)),
+                    )))
+                }
+                _ => return Err(ParallelOutcome::FallbackSingle),
+            };
+            let Some(etag) = head.etag.filter(|v| !v.starts_with("W/")) else {
+                return Err(ParallelOutcome::FallbackSingle);
+            };
+            Ok(ParallelProbe {
+                total: head.length,
+                checkpoint_tag: etag.clone(),
+                wire_etag: Some(etag),
+            })
+        }
+        ActiveTarget::Store { plan } => {
+            if plan.size < cfg.min_parallel_bytes {
+                return Err(ParallelOutcome::FallbackSingle);
+            }
+            let resp = match client
+                .get(&plan.url)
+                .header(reqwest::header::RANGE, "bytes=0-0")
+                .send()
+            {
+                Ok(r) => r,
+                Err(e) if retry_probe() => {
+                    return Err(ParallelOutcome::Failed(AttemptFailure::Transient(
+                        AppError::network(e.to_string()),
+                    )))
+                }
+                Err(_) => return Err(ParallelOutcome::FallbackSingle),
+            };
+            let status = resp.status().as_u16();
+            if matches!(status, 401 | 403) {
+                return Err(ParallelOutcome::Failed(AttemptFailure::AuthExpired(
+                    AppError::network(format!("Store probe HTTP {status}")),
+                )));
+            }
+            if status == 206 {
+                match content_range_total(&resp, 0) {
+                    Some(total) if total == plan.size => {
+                        let wire_etag = resp
+                            .headers()
+                            .get(reqwest::header::ETAG)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::trim)
+                            .filter(|v| !v.is_empty() && !v.starts_with("W/"))
+                            .map(str::to_owned);
+                        return Ok(ParallelProbe {
+                            total: plan.size,
+                            checkpoint_tag: plan.checkpoint_prefix(),
+                            wire_etag,
+                        });
+                    }
+                    Some(other) => {
+                        return Err(ParallelOutcome::Failed(AttemptFailure::Terminal(
+                            AppError::new(
+                                "STORE_BAD_SIZE",
+                                pick(
+                                    "微软分发文件大小与目录不一致",
+                                    "Microsoft Store delivery size mismatch",
+                                ),
+                                format!("expected {}, got {other}", plan.size),
+                            ),
+                        )));
+                    }
+                    None => return Err(ParallelOutcome::FallbackSingle),
+                }
+            }
+            if is_retryable_http_status(status) && retry_probe() {
+                return Err(ParallelOutcome::Failed(AttemptFailure::Transient(
+                    AppError::network(format!("Store probe HTTP {status}")),
+                )));
+            }
+            Err(ParallelOutcome::FallbackSingle)
+        }
+    }
+}
+
 pub(super) fn run_parallel_or_fallback(
     client: &reqwest::blocking::Client,
-    url: &str,
+    target: ActiveTarget<'_>,
     dest: &Path,
     attempt: &Attempt<'_>,
     cfg: ParallelConfig,
@@ -80,26 +187,13 @@ pub(super) fn run_parallel_or_fallback(
     // checkpoint first, but still allow GET-only hosts on the last attempt.
     let retry_probe =
         || attempt.before > 0 && attempt.retry < MAX_CONSECUTIVE_RETRIES && meta_path.is_file();
-    let head = match crate::cdn::probe(url) {
-        Ok(head) if head.success() && head.ranges && head.length >= cfg.min_parallel_bytes => head,
-        Err(err) if retry_probe() => {
-            return ParallelOutcome::Failed(AttemptFailure::Transient(err))
-        }
-        Ok(head)
-            if !head.head_unsupported()
-                && is_retryable_http_status(head.status)
-                && retry_probe() =>
-        {
-            return ParallelOutcome::Failed(AttemptFailure::Transient(AppError::network(format!(
-                "HEAD HTTP {}",
-                head.status
-            ))))
-        }
-        _ => return ParallelOutcome::FallbackSingle,
-    };
-    let total = head.length;
-    let Some(etag) = head.etag.filter(|v| !v.starts_with("W/")) else {
-        return ParallelOutcome::FallbackSingle;
+    let ParallelProbe {
+        total,
+        checkpoint_tag: etag,
+        wire_etag,
+    } = match probe_parallel_target(client, target, cfg, retry_probe) {
+        Ok(p) => p,
+        Err(outcome) => return outcome,
     };
     // Queue smaller ranges so a slow connection cannot hold up a quarter of a large package.
     let lanes = cfg
@@ -179,6 +273,7 @@ pub(super) fn run_parallel_or_fallback(
     let progress_gate = Mutex::new(Instant::now() - Duration::from_secs(1));
     let checkpoint_gate = Mutex::new(Instant::now());
 
+    let source_id = Some(target.source_id());
     let emit_now = |dl: u64| {
         let percent = if total > 0 {
             (dl as f64 / total as f64 * 100.0).min(100.0)
@@ -189,6 +284,7 @@ pub(super) fn run_parallel_or_fallback(
             downloaded: dl,
             total,
             percent,
+            source: source_id,
         });
     };
     emit_now(initial_downloaded);
@@ -225,8 +321,9 @@ pub(super) fn run_parallel_or_fallback(
             let result = download_segment_once(
                 seg,
                 client,
-                url,
+                target,
                 &etag,
+                wire_etag.as_deref(),
                 total,
                 &file,
                 &segments,
@@ -305,7 +402,7 @@ pub(super) fn run_parallel_or_fallback(
         )));
     }
 
-    match finalize(dest) {
+    match finalize(dest, target.store_plan()) {
         Ok(()) => ParallelOutcome::Done(total),
         Err(e) => ParallelOutcome::Failed(e),
     }
@@ -315,8 +412,9 @@ pub(super) fn run_parallel_or_fallback(
 fn download_segment_once(
     seg: &AtomicSegment,
     client: &reqwest::blocking::Client,
-    url: &str,
-    expected_etag: &str,
+    target: ActiveTarget<'_>,
+    checkpoint_tag: &str,
+    wire_etag: Option<&str>,
     total: u64,
     file: &File,
     all_segments: &[AtomicSegment],
@@ -334,12 +432,13 @@ fn download_segment_once(
     }
 
     let range_hdr = format!("bytes={}-{}", cursor, seg.end - 1);
-    let resp = match client
-        .get(url)
-        .header(reqwest::header::RANGE, range_hdr)
-        .header("If-Range", expected_etag)
-        .send()
-    {
+    let mut req = client
+        .get(target.url())
+        .header(reqwest::header::RANGE, range_hdr);
+    if let Some(etag) = wire_etag {
+        req = req.header("If-Range", etag);
+    }
+    let resp = match req.send() {
         Ok(r) => r,
         Err(e) => {
             return WorkerOutcome::Failed(AttemptFailure::Transient(AppError::network(
@@ -349,6 +448,11 @@ fn download_segment_once(
     };
 
     let status = resp.status().as_u16();
+    if target.is_store() && matches!(status, 401 | 403) {
+        return WorkerOutcome::Failed(AttemptFailure::AuthExpired(AppError::network(format!(
+            "Store HTTP {status}"
+        ))));
+    }
     let resp_etag = resp
         .headers()
         .get(reqwest::header::ETAG)
@@ -357,7 +461,7 @@ fn download_segment_once(
 
     if status == 200 {
         // If-Range 未命中说明云端版本已更新；若 ETag 仍相同则说明服务端/代理忽略了 Range 头
-        return if resp_etag.is_some_and(|e| e != expected_etag) {
+        return if wire_etag.zip(resp_etag).is_some_and(|(exp, got)| exp != got) {
             WorkerOutcome::VersionChanged
         } else {
             WorkerOutcome::FallbackSingle
@@ -375,7 +479,7 @@ fn download_segment_once(
         });
     }
 
-    if resp_etag.is_some_and(|e| e != expected_etag) {
+    if wire_etag.zip(resp_etag).is_some_and(|(exp, got)| exp != got) {
         return WorkerOutcome::VersionChanged;
     }
     if content_range_total(&resp, cursor) != Some(total) {
@@ -426,13 +530,14 @@ fn download_segment_once(
                     downloaded: dl,
                     total,
                     percent,
+                    source: Some(target.source_id()),
                 });
                 *last = Instant::now();
             }
         }
         if let Ok(mut last_ckpt) = checkpoint_gate.try_lock() {
             if last_ckpt.elapsed() >= CHECKPOINT_INTERVAL {
-                let _ = save_segments_checkpoint(meta_path, total, expected_etag, all_segments);
+                let _ = save_segments_checkpoint(meta_path, total, checkpoint_tag, all_segments);
                 *last_ckpt = Instant::now();
             }
         }

@@ -6,6 +6,14 @@ pub struct UpdateCheck {
     pub installed: bool,
     pub installed_version: Option<String>,
     pub latest_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degraded_source: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degraded_reason: Option<String>,
     pub has_update: bool,
     pub remote_confirmed: bool,
     pub note: String,
@@ -15,9 +23,7 @@ pub struct UpdateCheck {
 pub async fn check_update(app: AppHandle, fresh: Option<bool>) -> Result<UpdateCheck, AppError> {
     blocking(move || {
         let check = if fresh.unwrap_or(false) {
-            if let Some(url) = msix_url_for_arch(crate::sys::native_arch()) {
-                crate::cdn::invalidate(url);
-            }
+            crate::store::invalidate_all_sources(crate::sys::native_arch());
             run_confirmed_check(&app)
         } else {
             run_check_update(&app)
@@ -46,6 +52,7 @@ pub async fn check_update(app: AppHandle, fresh: Option<bool>) -> Result<UpdateC
     .await
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn evaluate_update_check(
     installed_version: Option<String>,
     record: Option<crate::settings::InstallRecord>,
@@ -81,6 +88,10 @@ pub(crate) fn evaluate_update_check(
             installed: false,
             installed_version: None,
             latest_version,
+            source: remote_confirmed.then_some("openai"),
+            source_label: remote_confirmed.then_some("OpenAI CDN"),
+            degraded_source: None,
+            degraded_reason: None,
             has_update: false,
             remote_confirmed,
             note,
@@ -106,6 +117,10 @@ pub(crate) fn evaluate_update_check(
             installed: true,
             installed_version: Some(ver.clone()),
             latest_version: None,
+            source: None,
+            source_label: None,
+            degraded_source: None,
+            degraded_reason: None,
             has_update: false,
             remote_confirmed: false,
             note: match lang {
@@ -152,6 +167,10 @@ pub(crate) fn evaluate_update_check(
             installed: true,
             installed_version: Some(ver),
             latest_version: Some(cdn_ver),
+            source: Some("openai"),
+            source_label: Some("OpenAI CDN"),
+            degraded_source: None,
+            degraded_reason: None,
             has_update,
             remote_confirmed: true,
             note,
@@ -200,9 +219,289 @@ pub(crate) fn evaluate_update_check(
         installed: true,
         installed_version: Some(ver),
         latest_version: None,
+        source: remote_confirmed.then_some("openai"),
+        source_label: remote_confirmed.then_some("OpenAI CDN"),
+        degraded_source: None,
+        degraded_reason: None,
         has_update: false,
         remote_confirmed,
         note,
+    }
+}
+
+pub(crate) fn evaluate_dual_update_check(
+    installed_version: Option<String>,
+    record: Option<crate::settings::InstallRecord>,
+    report: &crate::store::DualSourceReport,
+    lang: Lang,
+) -> UpdateCheck {
+    use crate::store::SelectedRemote;
+
+    let selected = crate::store::select_remote_source(report, lang);
+    let format_scope = |checked: crate::store::PackageSource,
+                        degraded: &Option<(crate::store::PackageSource, String)>|
+     -> (Option<&'static str>, Option<String>, String) {
+        match degraded {
+            Some((failed_src, reason)) => {
+                let text = match lang {
+                    Lang::Zh => format!(
+                        "（仅核对 {}；{} {}）",
+                        checked.label(),
+                        failed_src.label(),
+                        reason
+                    ),
+                    Lang::En => format!(
+                        " (checked {} only; {} {})",
+                        checked.label(),
+                        failed_src.label(),
+                        reason
+                    ),
+                };
+                (Some(failed_src.label()), Some(reason.clone()), text)
+            }
+            None => (None, None, String::new()),
+        }
+    };
+
+    let Some(ver) = installed_version else {
+        return match selected {
+            SelectedRemote::Versioned {
+                source,
+                version,
+                degraded,
+                ..
+            } => {
+                let (degraded_source, degraded_reason, scope_note) =
+                    format_scope(source, &degraded);
+                let note = match lang {
+                    Lang::Zh => format!(
+                        "官方最新可用版本 v{version}（{}）{scope_note} · 支持在线直装或拖入本地 .msix",
+                        source.label()
+                    ),
+                    Lang::En => format!(
+                        "Latest official release v{version} ({}){scope_note} · Install online or drop a local .msix",
+                        source.label()
+                    ),
+                };
+                UpdateCheck {
+                    installed: false,
+                    installed_version: None,
+                    latest_version: Some(version),
+                    source: Some(source.id()),
+                    source_label: Some(source.label()),
+                    degraded_source,
+                    degraded_reason,
+                    has_update: false,
+                    remote_confirmed: true,
+                    note,
+                }
+            }
+            SelectedRemote::EtagOnly { degraded, .. } => {
+                let (degraded_source, degraded_reason, scope_note) =
+                    format_scope(crate::store::PackageSource::OpenAi, &degraded);
+                let base = crate::i18n::tr(
+                    lang,
+                    "本机尚未安装 ChatGPT",
+                    "ChatGPT is not installed on this PC",
+                );
+                UpdateCheck {
+                    installed: false,
+                    installed_version: None,
+                    latest_version: None,
+                    source: Some("openai"),
+                    source_label: Some("OpenAI CDN"),
+                    degraded_source,
+                    degraded_reason,
+                    has_update: false,
+                    remote_confirmed: true,
+                    note: format!("{base}{scope_note}"),
+                }
+            }
+            SelectedRemote::Unavailable { .. } => UpdateCheck {
+                installed: false,
+                installed_version: None,
+                latest_version: None,
+                source: None,
+                source_label: None,
+                degraded_source: None,
+                degraded_reason: None,
+                has_update: false,
+                remote_confirmed: false,
+                note: String::from(crate::i18n::tr(
+                    lang,
+                    "本机尚未安装 ChatGPT",
+                    "ChatGPT is not installed on this PC",
+                )),
+            },
+        };
+    };
+
+    let record_ver = record.as_ref().and_then(|r| r.version.as_deref());
+    let same_install = record_ver
+        .and_then(|rv| cmp_versions(rv, &ver))
+        .is_some_and(|ord| ord.is_eq());
+    let suffix = match (record_ver.filter(|_| !same_install), lang) {
+        (Some(rv), Lang::Zh) => {
+            format!("（本工具上次安装的是 v{rv}，可能已通过其他渠道更新）")
+        }
+        (Some(rv), Lang::En) => {
+            format!(" (last installed v{rv} via this tool; updated elsewhere)")
+        }
+        (None, _) => String::new(),
+    };
+
+    match selected {
+        SelectedRemote::Unavailable {
+            openai_err,
+            store_err,
+        } => UpdateCheck {
+            installed: true,
+            installed_version: Some(ver.clone()),
+            latest_version: None,
+            source: None,
+            source_label: None,
+            degraded_source: None,
+            degraded_reason: None,
+            has_update: false,
+            remote_confirmed: false,
+            note: match lang {
+                Lang::Zh => format!(
+                    "本机已安装 v{ver}，暂时无法确认云端版本（OpenAI CDN {openai_err}；Microsoft Store {store_err}）{suffix}"
+                ),
+                Lang::En => format!(
+                    "Installed v{ver}; unable to confirm latest version (OpenAI CDN {openai_err}; Microsoft Store {store_err}){suffix}"
+                ),
+            },
+        },
+        SelectedRemote::Versioned {
+            source,
+            version: remote_ver,
+            degraded,
+            ..
+        } => {
+            let (degraded_source, degraded_reason, scope_note) = format_scope(source, &degraded);
+            let Some(ord) = cmp_versions(&remote_ver, &ver) else {
+                return UpdateCheck {
+                    installed: true,
+                    installed_version: Some(ver.clone()),
+                    latest_version: Some(remote_ver),
+                    source: Some(source.id()),
+                    source_label: Some(source.label()),
+                    degraded_source,
+                    degraded_reason,
+                    has_update: false,
+                    remote_confirmed: false,
+                    note: match lang {
+                        Lang::Zh => {
+                            format!("本机版本格式异常（v{ver}），请重新检查或覆盖安装{suffix}")
+                        }
+                        Lang::En => format!(
+                            "Installed version format is unrecognized (v{ver}); re-check or reinstall{suffix}"
+                        ),
+                    },
+                };
+            };
+            let (has_update, note) = match ord {
+                std::cmp::Ordering::Greater => (
+                    true,
+                    match lang {
+                        Lang::Zh => format!(
+                            "发现新版本 v{remote_ver}（{}，本机 v{ver}）{scope_note}{suffix}",
+                            source.label()
+                        ),
+                        Lang::En => format!(
+                            "Update available: v{remote_ver} via {} (installed v{ver}){scope_note}{suffix}",
+                            source.label()
+                        ),
+                    },
+                ),
+                std::cmp::Ordering::Less => (
+                    false,
+                    match lang {
+                        Lang::Zh => format!(
+                            "本机 v{ver} 高于当前官方下载源 v{remote_ver}（{}），保留当前版本{scope_note}{suffix}",
+                            source.label()
+                        ),
+                        Lang::En => format!(
+                            "Keeping installed v{ver}, newer than {} v{remote_ver}{scope_note}{suffix}",
+                            source.label()
+                        ),
+                    },
+                ),
+                std::cmp::Ordering::Equal => (
+                    false,
+                    match lang {
+                        Lang::Zh => format!("本机 v{ver} 已是最新{scope_note}{suffix}"),
+                        Lang::En => format!("Installed v{ver} is up to date{scope_note}{suffix}"),
+                    },
+                ),
+            };
+            UpdateCheck {
+                installed: true,
+                installed_version: Some(ver),
+                latest_version: Some(remote_ver),
+                source: Some(source.id()),
+                source_label: Some(source.label()),
+                degraded_source,
+                degraded_reason,
+                has_update,
+                remote_confirmed: true,
+                note,
+            }
+        }
+        SelectedRemote::EtagOnly { etag, degraded } => {
+            let (degraded_source, degraded_reason, scope_note) =
+                format_scope(crate::store::PackageSource::OpenAi, &degraded);
+            let stored_etag = record
+                .filter(|_| same_install)
+                .and_then(|r| r.etag)
+                .filter(|tag| !tag.trim().is_empty());
+            let (remote_confirmed, note) = match (etag, stored_etag) {
+                (Some(cur), Some(stored)) if cur == stored => (
+                    true,
+                    match lang {
+                        Lang::Zh => format!("本机 v{ver} 已是最新{scope_note}{suffix}"),
+                        Lang::En => {
+                            format!("Installed v{ver} is up to date{scope_note}{suffix}")
+                        }
+                    },
+                ),
+                (Some(_), Some(_)) => (
+                    false,
+                    match lang {
+                        Lang::Zh => format!(
+                            "官方下载包有变化，暂时无法确认新版（本机 v{ver}）{scope_note}，请稍后重新检查{suffix}"
+                        ),
+                        Lang::En => format!(
+                            "CDN package changed. Version unknown (installed v{ver}){scope_note}. Check again later{suffix}"
+                        ),
+                    },
+                ),
+                _ => (
+                    false,
+                    match lang {
+                        Lang::Zh => format!(
+                            "本机已安装 v{ver}，暂时无法确认新版{scope_note}，请稍后重新检查{suffix}"
+                        ),
+                        Lang::En => format!(
+                            "Installed v{ver}. Cannot confirm the latest version{scope_note}. Check again later{suffix}"
+                        ),
+                    },
+                ),
+            };
+            UpdateCheck {
+                installed: true,
+                installed_version: Some(ver),
+                latest_version: None,
+                source: remote_confirmed.then_some("openai"),
+                source_label: remote_confirmed.then_some("OpenAI CDN"),
+                degraded_source,
+                degraded_reason,
+                has_update: false,
+                remote_confirmed,
+                note,
+            }
+        }
     }
 }
 
@@ -220,27 +519,37 @@ fn check_for_installation(
     installed_version: Option<String>,
 ) -> Result<UpdateCheck, AppError> {
     let lang = current_lang();
-    let url = msix_url_for_arch(crate::sys::native_arch()).ok_or_else(|| {
-        AppError::new(
+    let arch = crate::sys::native_arch();
+    if msix_url_for_arch(arch).is_none() {
+        return Err(AppError::new(
             "NO_PACKAGE",
             pick("不支持的 CPU 架构", "Unsupported CPU architecture"),
             pick(
                 "当前架构没有对应的官方安装包。",
                 "No official package is available for this CPU architecture.",
             ),
-        )
-    })?;
+        ));
+    }
     let record = if installed_version.is_some() {
         crate::settings::load_install_record(app)
     } else {
         None
     };
-    let cdn = if installed_version.is_none() && crate::autoupdate::is_running() {
-        None
-    } else {
-        head_cdn_info(url)
-    };
-    Ok(evaluate_update_check(installed_version, record, cdn, lang))
+    if installed_version.is_none() && crate::autoupdate::is_running() {
+        let skipped = crate::store::DualSourceReport {
+            openai: Err("skipped".into()),
+            store: Err("skipped".into()),
+            store_latency_ms: 0,
+        };
+        return Ok(evaluate_dual_update_check(None, record, &skipped, lang));
+    }
+    let report = crate::store::probe_dual_sources(arch)?;
+    Ok(evaluate_dual_update_check(
+        installed_version,
+        record,
+        &report,
+        lang,
+    ))
 }
 
 /* ---------------- 定时自动更新 ---------------- */
@@ -476,6 +785,109 @@ mod check_tests {
             assert!(!check.installed);
             assert!(check.latest_version.is_none());
             assert!(!check.note.contains("Latest official"));
+        }
+    }
+
+    #[test]
+    fn dual_update_check_picks_higher_source_never_downgrades_and_discloses_single_source_scope() {
+        use crate::store::{DualSourceReport, OpenAiSourceInfo, StoreCatalogEntry};
+
+        let mk_oa = |ver: &str| {
+            Ok(OpenAiSourceInfo {
+                version: Some(ver.into()),
+                etag: Some("\"oa\"".into()),
+                latency_ms: 42,
+            })
+        };
+        let mk_st = |ver: &str| {
+            Ok(StoreCatalogEntry {
+                package_full_name: format!("OpenAI.Codex_{ver}_x64__2p2nqsd0c76g0"),
+                version: ver.into(),
+                arch: "x64",
+                wu_category_id: "fdf7dba1-a7bc-4592-ad8e-04aa3b974675".into(),
+                sha256_hex: "94e91e1f0d3318642286d84720d126df787ae108da14a0a96cb6b9d44c8229f0"
+                    .into(),
+                max_download_bytes: 855_617_695,
+            })
+        };
+
+        // 1. Installed matches OpenAI (26.1215.2850.0) while Store is newer (26.1215.5372.0) -> upgrade via Store!
+        let r_store_newer = DualSourceReport {
+            openai: mk_oa("26.1215.2850.0"),
+            store: mk_st("26.1215.5372.0"),
+            store_latency_ms: 95,
+        };
+        for lang in [Lang::Zh, Lang::En] {
+            let check = evaluate_dual_update_check(
+                Some("26.1215.2850.0".into()),
+                None,
+                &r_store_newer,
+                lang,
+            );
+            assert!(check.has_update);
+            assert!(check.remote_confirmed);
+            assert_eq!(check.latest_version.as_deref(), Some("26.1215.5372.0"));
+            assert_eq!(check.source, Some("store"));
+            assert_eq!(check.source_label, Some("Microsoft Store"));
+            assert!(check.degraded_source.is_none());
+            assert!(check.note.contains("Microsoft Store"));
+        }
+
+        // 2. Same version on both sources -> prefers OpenAI CDN
+        let r_tie = DualSourceReport {
+            openai: mk_oa("26.1215.5372.0"),
+            store: mk_st("26.1215.5372.0"),
+            store_latency_ms: 95,
+        };
+        let tie_check =
+            evaluate_dual_update_check(Some("26.1215.2850.0".into()), None, &r_tie, Lang::Zh);
+        assert!(tie_check.has_update);
+        assert_eq!(tie_check.source, Some("openai"));
+        assert_eq!(tie_check.source_label, Some("OpenAI CDN"));
+
+        // 3. Installed version newer than BOTH sources -> never downgrades!
+        let no_downgrade = evaluate_dual_update_check(
+            Some("26.1230.100.0".into()),
+            None,
+            &r_store_newer,
+            Lang::En,
+        );
+        assert!(!no_downgrade.has_update);
+        assert!(no_downgrade.remote_confirmed);
+        assert!(no_downgrade.note.contains("Keeping installed"));
+
+        // 4. Single-source failure (Store timed out) -> clearly discloses checked scope!
+        let r_store_timeout = DualSourceReport {
+            openai: mk_oa("26.1215.2850.0"),
+            store: Err("request timed out".into()),
+            store_latency_ms: 0,
+        };
+        let single_scope = evaluate_dual_update_check(
+            Some("26.1215.2850.0".into()),
+            None,
+            &r_store_timeout,
+            Lang::Zh,
+        );
+        assert!(!single_scope.has_update);
+        assert!(single_scope.remote_confirmed);
+        assert_eq!(single_scope.source, Some("openai"));
+        assert_eq!(single_scope.degraded_source, Some("Microsoft Store"));
+        assert!(single_scope.note.contains("仅核对 OpenAI CDN"));
+        assert!(single_scope.note.contains("Microsoft Store"));
+
+        // 5. Both sources fail -> remote_confirmed MUST be false and never claim up to date!
+        let r_both_down = DualSourceReport {
+            openai: Err("HTTP 503".into()),
+            store: Err("timed out".into()),
+            store_latency_ms: 0,
+        };
+        for lang in [Lang::Zh, Lang::En] {
+            let down =
+                evaluate_dual_update_check(Some("26.1215.2850.0".into()), None, &r_both_down, lang);
+            assert!(!down.remote_confirmed);
+            assert!(!down.has_update);
+            assert!(!down.note.contains("已是最新"));
+            assert!(!down.note.contains("up to date"));
         }
     }
 }

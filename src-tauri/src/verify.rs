@@ -117,6 +117,9 @@ fn verify_content(
         ));
     }
 
+    // 0. 若存在商店下载写入的 `.sha256` 侧车文件，先做本地 SHA-256 完整性核验
+    verify_sidecar_sha256(msix_path)?;
+
     // 1. 先读清单（纯本地、毫秒级）：格式/身份/架构不对就不必再启动 PowerShell
     let manifest = read_manifest(msix_path)?;
     if manifest.name != EXPECTED_IDENTITY {
@@ -218,6 +221,57 @@ fn verify_content(
         version: manifest.version,
         size,
     })
+}
+
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn verify_sidecar_sha256(msix_path: &Path) -> Result<(), AppError> {
+    let sidecar = msix_path.with_extension("sha256");
+    let raw = match std::fs::read_to_string(&sidecar) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(AppError::new(
+                "IO_ERROR",
+                pick(
+                    "无法读取安装包校验文件",
+                    "Unable to read package checksum file",
+                ),
+                e.to_string(),
+            ))
+        }
+    };
+    let expected = raw
+        .split_whitespace()
+        .next()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or_else(|| {
+            AppError::new(
+                "HASH_MISMATCH",
+                pick(
+                    "安装包 SHA-256 校验记录异常",
+                    "Invalid package SHA-256 sidecar",
+                ),
+                pick(
+                    "请删除缓存包后重新下载。",
+                    "Please delete the cached package and re-download.",
+                ),
+            )
+        })?;
+    let actual = crate::maintenance::sha256(msix_path)?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err(AppError::new(
+            "HASH_MISMATCH",
+            pick(
+                "安装包 SHA-256 校验未通过",
+                "Package SHA-256 verification failed",
+            ),
+            pick(
+                "本地文件哈希与微软商店官方摘要不一致，已阻止安装，请重新下载。",
+                "Local file digest does not match the official Microsoft Store SHA-256. Installation blocked; please re-download.",
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// 取颁发者 DN 里的 CN 部分用于展示（取不到就原样返回）。
@@ -601,6 +655,38 @@ mod tests {
             assert_eq!(result.publisher, EXPECTED_PUBLISHER_CN);
             assert_eq!(result.size, PACKAGE_BYTES);
         }
+    }
+
+    #[test]
+    fn sidecar_sha256_mismatch_is_rejected_before_powershell() {
+        let file = archive("AppxManifest.xml", IDENTITY.as_bytes());
+        let dir = tempfile::tempdir().unwrap();
+        let msix = dir.path().join("ChatGPT-x64.msix");
+        std::fs::copy(file.path(), &msix).unwrap();
+        let real_sha = crate::maintenance::sha256(&msix).unwrap();
+
+        // Wrong SHA-256 sidecar must fail with HASH_MISMATCH without calling PowerShell
+        std::fs::write(
+            msix.with_extension("sha256"),
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        )
+        .unwrap();
+        let err = verify_content(&msix, PACKAGE_BYTES, "x64", Lang::Zh, |_, _| {
+            panic!("unexpected signature query on hash mismatch")
+        })
+        .unwrap_err();
+        assert_eq!(err.code, "HASH_MISMATCH");
+
+        // Matching SHA-256 sidecar proceeds to Authenticode verification
+        std::fs::write(msix.with_extension("sha256"), &real_sha).unwrap();
+        let subject = format!("CN={EXPECTED_PUBLISHER_CN}");
+        let issuer = format!("CN=Marketplace CA, {EXPECTED_ISSUER_O}");
+        let ok = verify_content(&msix, PACKAGE_BYTES, "x64", Lang::En, |_, locale| {
+            let out = serde_json::json!({ "Status": "Valid", "Subject": subject, "Issuer": issuer });
+            parse_and_validate_sig_output(true, &out.to_string(), "", locale)
+        })
+        .unwrap();
+        assert_eq!(ok.version, "26.1.2.0");
     }
 
     #[test]

@@ -155,9 +155,74 @@ test('the x64 source can report its own metadata without an installer release', 
     } });
   });
   const data = await (await latest(request('/api/latest'))).json();
-  assert.deepEqual(data.official, { version: '26.1.2.3', updatedAt: '2026-01-05', sizeMb: 700 });
+  assert.deepEqual(data.official, { version: '26.1.2.3', updatedAt: '2026-01-05', sizeMb: 700, source: 'OpenAI CDN' });
   assert.equal(data.tag, undefined);
   assert.equal(data.portableUrl, '/dl/chatgpt-installer.exe');
+});
+
+test('latest compares OpenAI CDN and Microsoft Store 4-part versions, preferring higher and OpenAI on ties', async t => {
+  let oaVer = '26.1215.2850.0';
+  let stVer = '26.1215.5372.0';
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('github.com')) {
+      return new Response(null, { status: 302, headers: { location: '/releases/tag/v1.8.1' } });
+    }
+    if (url.endsWith('/ChatGPT-x64.msix')) {
+      return new Response(null, {
+        headers: {
+          'x-ms-meta-package_version': oaVer,
+          'last-modified': 'Mon, 15 Dec 2026 00:00:00 GMT',
+          'content-length': String(745 * 1024 * 1024),
+        },
+      });
+    }
+    return Response.json({
+      Product: {
+        ProductId: '9PLM9XGG6VKS',
+        DisplaySkuAvailabilities: [{
+          Sku: {
+            LastModifiedDate: '2026-12-19T10:05:04Z',
+            Properties: {
+              Packages: [
+                {
+                  PackageFullName: 'OpenAI.CodexBeta_99.0.0.0_x64__2p2nqsd0c76g0',
+                  PackageFormat: 'Msix',
+                  Architectures: ['x64'],
+                  MaxDownloadSizeInBytes: 900 * 1024 * 1024,
+                },
+                {
+                  PackageFullName: `OpenAI.Codex_${stVer}_x64__2p2nqsd0c76g0`,
+                  PackageFormat: 'Msix',
+                  Architectures: ['x64'],
+                  PlatformDependencies: [{ PlatformName: 'Windows.Desktop' }],
+                  MaxDownloadSizeInBytes: 816 * 1024 * 1024,
+                },
+              ],
+            },
+          },
+        }],
+      },
+    });
+  });
+
+  // 1. Store newer -> reports Microsoft Store
+  const storeWins = await (await latest(request('/api/latest'))).json();
+  assert.deepEqual(storeWins.official, {
+    version: '26.1215.5372.0',
+    updatedAt: '2026-12-19',
+    sizeMb: 816,
+    source: 'Microsoft Store',
+  });
+
+  // 2. Equal 4-part version -> prefers OpenAI CDN
+  oaVer = '26.1215.5372.0';
+  const tieWins = await (await latest(request('/api/latest'))).json();
+  assert.deepEqual(tieWins.official, {
+    version: '26.1215.5372.0',
+    updatedAt: '2026-12-15',
+    sizeMb: 745,
+    source: 'OpenAI CDN',
+  });
 });
 
 test('a missing package version stays unknown even when installer downloads are available', async t => {
