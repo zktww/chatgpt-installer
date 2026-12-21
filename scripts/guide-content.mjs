@@ -1,3 +1,5 @@
+import { signing } from './published-release.mjs';
+
 // Each guide has a short directory label, summary, heading, introduction and
 // sections. A third section field, when present, is a literal PowerShell example.
 const smartScreen = 'https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/';
@@ -23,7 +25,7 @@ export const guides = [
       sections: [
         ['检查电脑', '按 Win + R，输入 winver，确认 Windows 10 的内部版本号至少为 19041，或使用 Windows 11。下载和安装都在系统盘时，建议至少留出 4 GB。两种助手 EXE 都是 x64 程序，ARM64 电脑需要能运行 x64 应用。'],
         ['选择便携版或安装向导', '便携版可以直接打开。需要把助手安装到电脑上、以后从开始菜单启动时，选安装向导。两者都需要另行下载 ChatGPT，向导完成后还要打开助手。'],
-        ['核对助手文件', '从项目发布页找到同版本的 SHA256SUMS.txt。在下载目录打开 PowerShell，运行下方命令，将 Hash 与便携版文件名所在行比较。若使用向导，请换成实际文件名。v1.8.1 的助手 EXE 未签名，来源不明或摘要不符时请勿运行。', verify],
+        ['核对助手文件', '从项目发布页找到同版本的 SHA256SUMS.txt。在下载目录打开 PowerShell，运行下方命令，将 Hash 与便携版文件名所在行比较。若使用向导，请换成实际文件名。' + signing.zh + '来源不明或摘要不符时请勿运行。', verify],
         ['安装并验证', '在目标账户下打开助手，选择「一键安装」。助手会下载通常超过 700 MB 的官方 MSIX 并在本机验签。想逐项查看结果可选「分步安装」。完成后从开始菜单打开 ChatGPT，用自己的账户登录。']
       ],
       sources: [['项目发布文件及校验清单', releases], ['OpenAI 的 Windows 应用说明', openai]]
@@ -35,7 +37,7 @@ export const guides = [
       sections: [
         ['Check your PC', 'Press Win + R and enter winver. The helper requires Windows 10 build 19041 or later, or Windows 11. Allow 4 GB if you download and install on the system drive. Both helper builds are x64 and need x64 emulation on ARM64 PCs.'],
         ['Choose portable or setup', 'The portable EXE runs directly. Choose the setup wizard to keep the helper in your Start menu. After setup, open the helper to install ChatGPT itself.'],
-        ['Check the helper file', 'Find SHA256SUMS.txt for the same release on GitHub. Open PowerShell in the download folder and compare the Hash below with the portable filename entry. For setup, substitute the actual filename. The v1.8.1 helper EXEs are unsigned. Stop if the source is unknown or the hash differs.', verify],
+        ['Check the helper file', 'Find SHA256SUMS.txt for the same release on GitHub. Open PowerShell in the download folder and compare the Hash below with the portable filename entry. For setup, substitute the actual filename. ' + signing.en + ' Stop if the source is unknown or the hash differs.', verify],
         ['Install and check the result', 'Open the helper as the intended Windows user. Choose Install Now to download and verify the official MSIX, typically over 700 MB. Use Step by step to review each stage. Once complete, open ChatGPT from Start and sign in with your own account.']
       ],
       sources: [['Release files and checksums', releases], ['OpenAI Windows app guide', openai]]
@@ -214,7 +216,7 @@ export const guides = [
     zh: {
       label: 'SmartScreen 提示', summary: '核对助手来源、文件名和 SHA-256',
       title: '下载 ChatGPT 安装助手时，Windows 提示未知发布者怎么办？',
-      intro: '先不要运行文件。SmartScreen 会参考应用信誉等信息。当前 v1.8.1 的两个助手 EXE 均未附带发布者签名，核对下载来源和文件摘要后再决定是否继续。',
+      intro: '先不要运行文件。SmartScreen 会参考应用信誉等信息。' + signing.zh + '核对下载来源和文件摘要后再决定是否继续。',
       sections: [
         ['核对来源和版本', '从项目官网或 zktww/chatgpt-installer 的 GitHub Releases 下载。找到同一版本的 SHA256SUMS.txt。若安装包来自转发链接，请先在项目发布页核对来源。'],
         ['计算文件摘要', '在下载目录打开 PowerShell，运行下方命令。若下载的是安装向导，将文件名替换为该版本实际的 _x64-setup.exe 文件名。', verify],
@@ -226,7 +228,7 @@ export const guides = [
     en: {
       label: 'SmartScreen warnings', summary: 'Check the source, filename and SHA-256 hash',
       title: 'Why does Windows show an unknown publisher for ChatGPT Installer?',
-      intro: 'Pause before running the file. SmartScreen considers application reputation. Both v1.8.1 helper EXEs are unsigned. Check the source and checksum before deciding whether to proceed.',
+      intro: 'Pause before running the file. SmartScreen considers application reputation. ' + signing.en + ' Check the source and checksum before deciding whether to proceed.',
       sections: [
         ['Find the original release', 'Use the project website or the zktww/chatgpt-installer GitHub Releases page. Find SHA256SUMS.txt for the exact version you downloaded. Check forwarded links against the project release page.'],
         ['Calculate the checksum', 'Open PowerShell in the download folder. For the setup wizard, substitute the actual filename ending in _x64-setup.exe.', verify],

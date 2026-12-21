@@ -1047,3 +1047,77 @@ test('only an eligible signed portable build can request the checked in-place up
     }
   }
 });
+
+test('switching to machine scope after elevation asks for new close consent', async () => {
+  for (const cross of [false, true]) {
+    const { installer, calls } = createMockHarness({
+      take_resume_action: () => 'install-force',
+      install_package: ({ forceShutdown }) => {
+        if (!forceShutdown) throw { code: 'CHATGPT_RUNNING', message: 'Running' };
+        return { version: '2.0.0.0', provisioned_only: true, already_current: false };
+      },
+    }, { admin: true, cross_account_admin: cross, resume_update: '2.0.0.0' });
+    await installer.start();
+    if (cross) await installer.elevate();
+    else await installer.chooseScope('machine');
+    const prompt = installer.getSnapshot().screen;
+    assert.ok(prompt.step === 'install' && prompt.confirmClose && prompt.scope === 'machine');
+    installer.confirmCloseAndInstall();
+    await tick();
+    assert.deepEqual(calls.filter(c => c.name === 'install_package').map(c => c.args),
+      [false, true].map(forceShutdown => ({ forceShutdown, machineConfirmed: true, expectedUpdate: '2.0.0.0' })));
+  }
+});
+
+test('manual helper checks recover offline without enabling startup checks', async () => {
+  let attempt = 0;
+  const { installer, calls } = createMockHarness({
+    check_self_update: ({ manual }) => {
+      assert.equal(manual, true);
+      if (++attempt === 1) throw new Error('timeout');
+      return { enabled: false, current_version: '1.8.1', latest_version: attempt === 2 ? null : '1.8.2',
+        has_update: attempt === 3, build_kind: 'scheduled', task_source: 'portable', signature_status: 'valid' };
+    },
+  }, { check_self_update: false });
+  await installer.start();
+  await installer.checkSelfUpdate();
+  assert.equal(attempt, 0);
+  for (const status of ['failed', 'failed', 'checked']) {
+    const checking = installer.checkSelfUpdate(true);
+    assert.equal(installer.getSnapshot().selfUpdate?.status, 'checking');
+    await Promise.all([checking, installer.checkSelfUpdate(true)]);
+    assert.equal(installer.getSnapshot().selfUpdate?.status, status);
+    assert.ok(installer.getSnapshot().selfUpdate?.checkedAt);
+  }
+  assert.equal(installer.getSnapshot().selfUpdate?.enabled, false);
+  await installer.updateInstaller('1.8.2');
+  assert.ok(!calls.some(c => c.name === 'update_installer' || c.name === 'set_self_update_check'));
+});
+
+test('disabling alerts discards a late helper check', async () => {
+  let finish!: () => void;
+  const { installer } = createMockHarness({ check_self_update: () => new Promise(resolve => {
+    finish = () => resolve({ enabled: true, current_version: '1.8.1', latest_version: '1.8.2', has_update: true });
+  }) });
+  await installer.start();
+  await installer.toggleSelfUpdateCheck(false);
+  finish();
+  await tick();
+  assert.equal(installer.getSnapshot().selfUpdate?.enabled, false);
+  assert.equal(installer.getSnapshot().selfUpdate?.has_update, false);
+});
+
+test('feedback includes scope, account and signature but excludes untrusted history text', async () => {
+  const { installer } = createMockHarness();
+  await installer.start();
+  const report = { ok: true, checks: [], suggestion: null, os: 'Windows 11', installer: '1.8.1',
+    architecture: 'x64', installer_kind: 'scheduled', task_source: 'portable', signature_status: 'valid',
+    account: 'cross_admin', provisioning: 'provisioned', provisioned_version: '2.0.0.0', installed_version: null,
+    history: { last_scope: 'machine', last_failure: { stage: 'verify', code: 'BAD_SIGNATURE' } } } as const;
+  const summary = feedbackSummary(installer.getSnapshot(), { ...report, checks: [] });
+  for (const value of ['签名有效', '跨账户提权', '整机预置', '2.0.0.0', 'BAD_SIGNATURE']) assert.ok(summary.includes(value));
+  assert.doesNotMatch(summary, /1\.2025\.301/);
+  const bad = feedbackSummary(installer.getSnapshot(), { ...report, checks: [],
+    history: { last_scope: null, last_failure: { stage: 'verify', code: 'private/path' } } });
+  assert.doesNotMatch(bad, /private/);
+});

@@ -61,7 +61,7 @@
         </section>
         <section id="step-3">
           <h2><span class="guide-number">03</span>核对助手文件</h2>
-          <p>从项目发布页找到同版本的 SHA256SUMS.txt。在下载目录打开 PowerShell，运行下方命令，将 Hash 与便携版文件名所在行比较。若使用向导，请换成实际文件名。v1.8.1 的助手 EXE 未签名，来源不明或摘要不符时请勿运行。</p>
+          <p>从项目发布页找到同版本的 SHA256SUMS.txt。在下载目录打开 PowerShell，运行下方命令，将 Hash 与便携版文件名所在行比较。若使用向导，请换成实际文件名。v1.8.1 的两个助手 EXE 均未附带 Windows 发布者签名。来源不明或摘要不符时请勿运行。</p>
           <pre><code>Get-FileHash .\chatgpt-installer.exe -Algorithm SHA256</code></pre>
         </section>
         <section id="step-4">

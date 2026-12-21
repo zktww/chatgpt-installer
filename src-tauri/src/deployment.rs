@@ -287,6 +287,13 @@ fn provision_machine(
 
     prepare_services(app, allow_repair)?;
     if force_shutdown {
+        // The license request or repair may have taken long enough for another deployment.
+        if provisioned(&staged_info.version)? {
+            return Ok(InstallResult {
+                version: staged_info.version,
+                already_current: true,
+            });
+        }
         stop_package_processes()?;
     }
     deploy_with_repair(app, allow_repair, || {
@@ -308,21 +315,32 @@ fn provision_machine(
     })
 }
 
-fn provisioned(expected: &str) -> Result<bool, AppError> {
+pub(crate) fn provisioned(expected: &str) -> Result<bool, AppError> {
+    provisioning_state(provisioned_version()?, expected)
+}
+
+pub(crate) fn provisioned_version() -> Result<Option<String>, AppError> {
     let out = crate::ps::run(
         r#"$ErrorActionPreference='Stop'
         $packages = @(Get-AppxProvisionedPackage -Online | Where-Object { $_.PackageName -like 'OpenAI.Codex_*_2p2nqsd0c76g0' })
         if (!$packages.Count) { Write-Output 'ABSENT' }
         else { foreach ($pkg in $packages) { Write-Output ([string]$pkg.Version) } }"#,
     )?;
-    provisioning_state(
-        out.status.success(),
-        &String::from_utf8_lossy(&out.stdout),
-        expected,
-    )
+    parse_provisioning(out.status.success(), &String::from_utf8_lossy(&out.stdout))
 }
 
-fn provisioning_state(success: bool, output: &str, expected: &str) -> Result<bool, AppError> {
+fn provisioning_state(version: Option<String>, expected: &str) -> Result<bool, AppError> {
+    let Some(version) = version else {
+        return Ok(false);
+    };
+    match download::cmp_versions(&version, expected) {
+        Some(std::cmp::Ordering::Greater) => Err(AppError::from_deploy_output("0x80073D06")),
+        Some(order) => Ok(order.is_eq()),
+        None => Err(crate::install::unknown_registration()),
+    }
+}
+
+fn parse_provisioning(success: bool, output: &str) -> Result<Option<String>, AppError> {
     let unknown = || {
         AppError::new(
             "PROVISION_CHECK",
@@ -337,20 +355,19 @@ fn provisioning_state(success: bool, output: &str, expected: &str) -> Result<boo
         return Err(unknown());
     }
     if output.trim() == "ABSENT" {
-        return Ok(false);
+        return Ok(None);
     }
-    let mut current = false;
+    let mut highest: Option<&str> = None;
     for version in output.trim().lines() {
         if !crate::verify::valid_package_version(version) {
             return Err(unknown());
         }
-        match download::cmp_versions(version, expected).ok_or_else(unknown)? {
-            std::cmp::Ordering::Equal => current = true,
-            std::cmp::Ordering::Greater => return Err(AppError::from_deploy_output("0x80073D06")),
-            std::cmp::Ordering::Less => {}
+        if highest.is_none_or(|old| download::cmp_versions(version, old).is_some_and(|o| o.is_gt()))
+        {
+            highest = Some(version);
         }
     }
-    Ok(current)
+    Ok(highest.map(str::to_owned))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -575,9 +592,8 @@ fn install(
         &info.version,
         force_shutdown,
         can_repair && allow_repair,
-        // Also recheck immediately before registration for ordinary upgrades.
-        // The guarded script intentionally never force-closes a running app.
-        expected.is_some() && !force_shutdown,
+        // Consent to close the app never authorizes reinstalling a removed or current version.
+        expected.is_some(),
     )
     .map_err(|e| {
         if !admin
@@ -692,7 +708,8 @@ mod tests {
 
     #[test]
     fn machine_deployment_requires_explicit_absence_or_consistent_versions() {
-        let probe = |ok, text| provisioning_state(ok, text, "2.0.0.0");
+        let probe =
+            |ok, text| parse_provisioning(ok, text).and_then(|v| provisioning_state(v, "2.0.0.0"));
         assert!(!probe(true, "ABSENT\r\n").unwrap());
         assert!(!probe(true, "1.0.0.0").unwrap());
         assert!(probe(true, "1.0.0.0\r\n2.0.0.0\r\n").unwrap());

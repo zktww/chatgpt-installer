@@ -69,6 +69,8 @@ try {
   assert.equal(await results.locator('li').count(), 10);
   assert.equal(await results.locator('li strong').first().textContent(), '管理员权限');
   await capture('diagnostics');
+  await dialog.getByText('助手版本与部署记录').click();
+  await dialog.getByText('便携版 · 未签名').waitFor();
   await button('预览反馈内容').click();
   const scope = dialog.locator('select');
   const draft = dialog.locator('textarea');
@@ -129,7 +131,7 @@ try {
   assert.deepEqual(await results.locator('.diagnostics-issues li').evaluateAll(rows => rows.map(row => row.dataset.status)),
     ['fail', 'fail', 'warn', 'warn']);
   await capture('diagnostics-blocked');
-  const disclosure = results.locator('summary');
+  const disclosure = results.locator('summary').filter({ hasText: 'Passed checks' });
   const passedChecks = results.locator('details ul');
   assert.ok(!await passedChecks.isVisible());
   await disclosure.focus();
@@ -221,6 +223,28 @@ try {
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), profile);
     if (profile === 'setup') await capture('setup-update');
   }
+  await scenario('helper-offline');
+  await button('设置').click();
+  await dialog.getByText('检查失败', { exact: true }).waitFor();
+  await button('助手更新').click();
+  await dialog.getByText(/暂时无法确认新版/).waitFor();
+  await button('检查更新').click();
+  await dialog.getByText('已是最新版', { exact: true }).waitFor();
+  await button('校验清单').waitFor();
+  await capture('helper-current');
+  await page.goto(url + '/?lang=zh&scenario=scheduled');
+  await page.locator('.update-pill-cta').click();
+  await dialog.getByText(/这是计划任务副本/).waitFor();
+  await button('下载新版便携版').waitFor();
+  assert.equal(await button('验证并升级').count(), 0);
+  await page.goto(url + '/?lang=zh&scenario=admin&running=1');
+  await button('安装本地包…').click();
+  await button('安装').click();
+  await button('确认整机预置').click();
+  await page.getByText(/各登录账户/).waitFor();
+  await capture('machine-close');
+  await button('取消').click();
+  await button('安装').waitFor();
   await scenario('admin', 'en');
   await button('Update Now').click();
   await button('Current user only').waitFor();

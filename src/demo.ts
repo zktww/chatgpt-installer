@@ -31,6 +31,7 @@ export function createDemoBackend(): InstallerBackend {
   let uninstallNeedsAdmin = scenario === 'uninstall-uac';
   let autoMode: AutoMode = 'off';
   let selfUpdateEnabled = true;
+  let updateOffline = scenario === 'helper-offline';
   let simulateRecovery = ['retry', 'fallback', 'restart', 'stall'].includes(scenario ?? '');
   let demoRunningOnce = params.get('running') === '1';
 
@@ -94,6 +95,10 @@ export function createDemoBackend(): InstallerBackend {
         detail: installedVersion ?? tr('未检测到已注册版本', 'No registration detected'), status: 'ok' },
     );
     return {
+      installer_kind: 'portable' as const, signature_status: 'unsigned' as const,
+      account: scenario === 'diagnosis-ok' ? 'admin' as const : 'user' as const,
+      provisioning: scenario === 'diagnosis-ok' ? 'absent' as const : 'not_checked' as const,
+      installed_version: installedVersion, history: { last_scope: null, last_failure: null },
       ok: !checks.some(check => check.status === 'fail'), checks,
       suggestion: lowSpace ? overview().suggestion : null,
       os: 'Windows 11 24H2 (Build 26100)', architecture: 'x64', installer: import.meta.env.PACKAGE_VERSION,
@@ -315,18 +320,21 @@ export function createDemoBackend(): InstallerBackend {
       autoMode = mode;
       return { mode, days, task_ok: mode !== 'off' };
     },
-    check_self_update: async () => {
+    check_self_update: async ({ manual }) => {
+      if (updateOffline) { updateOffline = false; throw new Error('Offline'); }
       await wait(180);
       const current = import.meta.env.PACKAGE_VERSION;
       const [major = '1', minor = '0'] = current.split('.');
       const nextMinor = `${major}.${Number(minor) + 1}.0`;
       const demoLatest = params.get('self_update') === '0' ? current : nextMinor;
       return {
-        build_kind: scenario === 'setup' ? 'setup' : scenario === 'signed' ? 'signed' : 'portable',
+        signature_status: scenario === 'signed' ? 'valid' : 'unsigned',
+        task_source: scenario === 'scheduled' ? 'portable' : null,
+        build_kind: scenario === 'scheduled' ? 'scheduled' : scenario === 'setup' ? 'setup' : scenario === 'signed' ? 'signed' : 'portable',
         enabled: selfUpdateEnabled,
         current_version: current,
-        latest_version: selfUpdateEnabled ? demoLatest : null,
-        has_update: selfUpdateEnabled && demoLatest !== current,
+        latest_version: selfUpdateEnabled || manual ? demoLatest : null,
+        has_update: (selfUpdateEnabled || manual) && demoLatest !== current,
       };
     },
     set_self_update_check: ({ enabled }) => {

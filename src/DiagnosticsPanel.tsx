@@ -10,6 +10,7 @@ import { appError } from './backend';
 import type { Diagnostics, EnvironmentCheck } from './backend';
 import { t } from './i18n';
 import type { Installer, InstallerState } from './installer';
+import { diagnosticContext } from './feedback';
 import './diagnostics.css';
 
 type Props = {
@@ -136,6 +137,13 @@ export function DiagnosticsPanel({
             {passedList}
           </details>
         ) : passedList)}
+        {report?.installer_kind && <details className="diagnostics-passed">
+          <summary>{state.locale === 'zh' ? '助手版本与部署记录' : 'Helper and deployment details'}<ChevronDown16Regular aria-hidden="true" /></summary>
+          <div className="diagnostics-context selectable">
+            <strong>ChatGPT Installer v{report.installer}</strong>
+            {diagnosticContext(state.locale === 'zh', report).map(line => <div key={line}>{line}</div>)}
+          </div>
+        </details>}
       </DialogContent>
       <DialogActions className="diagnostics-actions" fluid>
         <Button disabled={busy || !report} onClick={() => report && onPreview(report)}>{msg.feedbackPreview.title}</Button>

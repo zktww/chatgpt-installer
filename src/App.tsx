@@ -448,13 +448,13 @@ export function App({ installer }: { installer: Installer }) {
             onClose={() => setDialog((current) => ({ ...current, open: false }))} />
         </Suspense>
       )}
-      <ConfirmCloseDialog open={state.screen.step === 'install' && state.screen.confirmClose}
+      <ConfirmCloseDialog machine={state.screen.step === 'install' && state.screen.scope === 'machine'} open={state.screen.step === 'install' && state.screen.confirmClose}
         installer={installer} locale={state.locale} />
     </FluentProvider>
   );
 }
 
-function ConfirmCloseDialog({ open, installer, locale }: { open: boolean; installer: Installer; locale: Locale }) {
+function ConfirmCloseDialog({ open, machine, installer, locale }: { open: boolean; machine: boolean; installer: Installer; locale: Locale }) {
   const msg = t(locale).confirmClose;
   return (
     <Dialog open={open} modalType="alert" onOpenChange={(_, data) => {
@@ -471,7 +471,7 @@ function ConfirmCloseDialog({ open, installer, locale }: { open: boolean; instal
             </span>
           </DialogTitle>
           <DialogContent className="confirm-content">
-            <p>{msg.body}</p>
+            <p>{machine ? msg.machineBody : msg.body}</p>
           </DialogContent>
           <DialogActions>
             <Button appearance="secondary" onClick={() => installer.cancelCloseConfirm()}>{msg.cancel}</Button>

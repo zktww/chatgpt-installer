@@ -112,6 +112,32 @@ mod win_cli {
     }
 
     #[test]
+    fn scheduled_copy_reports_origin_without_claiming_setup_or_updating() {
+        let tmp = TempDir::new("scheduled");
+        let app = tmp.0.join("com.github.chatgpt-installer");
+        let bin = app.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let copy = bin.join("chatgpt-installer.exe");
+        std::fs::copy(BIN, &copy).unwrap();
+        let settings = serde_json::json!({"task_origin":{"version":env!("CARGO_PKG_VERSION"),"kind":"portable"}});
+        std::fs::write(app.join("settings.json"), settings.to_string()).unwrap();
+        let out = Command::new(copy)
+            .args(["--diagnose", "--json"])
+            .arg(format!("--data-dir={}", tmp.0.display()))
+            .env("HTTPS_PROXY", "http://127.0.0.1:1")
+            .env_remove("NO_PROXY")
+            .output()
+            .unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data["installer_kind"], "scheduled");
+        assert_eq!(data["task_source"], "portable");
+        assert!(data["signature_status"].is_string());
+        assert!(data["history"].is_object());
+        assert!(data["provisioning"].is_string());
+        assert!(data["account"].is_string());
+    }
+
+    #[test]
     fn invalid_or_incomplete_commands_fail_headlessly_and_produce_json_lines() {
         let tmp = TempDir::new("bad-scope");
         let log = tmp.0.join("result with spaces.jsonl");

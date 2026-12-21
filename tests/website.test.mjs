@@ -1,6 +1,7 @@
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { published, signing } from '../scripts/published-release.mjs';
 import { guides } from '../scripts/guide-content.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -171,12 +172,23 @@ test('a missing package version stays unknown even when installer downloads are 
 
 test('both site translations keep release sync markers without claiming live data before a lookup', () => {
   const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
-  const { version } = JSON.parse(read('package.json'));
+  const { version } = published;
   for (const path of ['website/index.html', 'website/en/index.html']) {
     const html = read(path);
     const metadata = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
     const [app, faq] = metadata['@graph'];
     assert.equal(app.softwareVersion, version);
+    const lang = path.includes('/en/') ? 'en' : 'zh';
+    assert.equal(html.split(signing[lang]).length - 1, 2, 'Check visible FAQ and structured metadata');
+    for (const article of ['install', 'smartscreen']) {
+      assert.ok(read(path.replace('index.html', 'guides/' + article + '/index.html')).includes(signing[lang]));
+    }
+    assert.ok(read('website/llms.txt').includes('- Current Version: v' + version + '\n') ||
+      read('website/llms.txt').includes('- Current Version: v' + version + '\r\n'));
+    const pins = [...html.matchAll(/\/dl\/([\w.-]+)\?version=([\d.]+)/g)];
+    assert.deepEqual(new Set(pins.map(m => m[1])), new Set(['chatgpt-installer.exe', 'chatgpt-installer-setup.exe', 'SHA256SUMS.txt']));
+    assert.ok(pins.every(m => m[2] === version));
+    assert.ok(html.includes('/releases/download/v' + version + '/chatgpt-installer.exe'));
     const labels = [...html.matchAll(/<span hidden data-release-tag>(v[\d.]+)<\/span>/g)];
     assert.deepEqual(labels.map(m => m[1]), ['v' + version, 'v' + version]);
     assert.doesNotMatch(html, /data-official-ver>v\d/);
@@ -248,7 +260,19 @@ test('README links and website images match the release and language', () => {
   const bytes = path => readFileSync(new URL('../' + path, import.meta.url));
   const { version } = JSON.parse(bytes('package.json'));
   const notes = `docs/release-notes-v${version}.md`;
-  assert.ok(bytes(notes).length > 0);
+  const parts = bytes(notes).toString().split(/^## English\s*$/m);
+  assert.equal(parts.length, 2, 'Missing bilingual release notes');
+  for (const part of parts) {
+    for (const file of ['chatgpt-installer.exe', 'chatgpt-installer_' + version + '_x64-setup.exe', 'SHA256SUMS.txt']) {
+      assert.ok(part.includes('/releases/download/v' + version + '/' + file + ')'), 'Check release link for ' + file);
+    }
+  }
+  const lock = JSON.parse(bytes('package-lock.json'));
+  for (const value of [lock.version, lock.packages[''].version, JSON.parse(bytes('src-tauri/tauri.conf.json')).version,
+    bytes('src-tauri/Cargo.toml').toString().match(/^version\s*=\s*"([^"]+)"/m)?.[1],
+    bytes('src-tauri/Cargo.lock').toString().match(/name = "chatgpt-installer"\r?\nversion = "([^"]+)"/)?.[1]]) {
+    assert.equal(value, version, 'Sync package, lockfile, Tauri and Cargo versions');
+  }
   for (const lang of ['zh', 'en']) {
     const zh = lang === 'zh';
     const suffix = zh ? '' : '-en';

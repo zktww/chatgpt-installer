@@ -16,9 +16,18 @@ export type CacheEntry = { arch: Architecture; file: string; version: string | n
 export type HistoryEntry = { time: number; source: string; status: string; version: string | null; code: string | null };
 export type Overview = {
   entries: CacheEntry[]; suggestion: string | null; pending: Pending | null; directory: string; limit: number;
-  history: HistoryEntry[]; last_install: number | null; last_check: number | null;
+  history: HistoryEntry[]; last_install: number | null; last_provision?: number | null; last_check: number | null;
 };
-export type Diagnostics = { checks: EnvironmentCheck[]; suggestion: string | null; ok: boolean; os: string; installer: string; architecture: string };
+export type BuildKind = 'portable' | 'signed' | 'setup' | 'scheduled' | 'unknown';
+type Profile = { signature_status?: 'valid' | 'unsigned' | 'unknown'; task_source?: 'setup' | 'portable' | null };
+export type Diagnostics = Profile & {
+  installer_kind?: BuildKind;
+  account?: 'admin' | 'cross_admin' | 'user';
+  installed_version?: string | null;
+  provisioning?: 'provisioned' | 'absent' | 'unknown' | 'not_checked';
+  provisioned_version?: string | null;
+  history?: { last_scope: 'user' | 'machine' | null; last_failure: { stage: string; code: string } | null };
+  checks: EnvironmentCheck[]; suggestion: string | null; ok: boolean; os: string; installer: string; architecture: string };
 export type ToolResult = Overview | Diagnostics | VerifiedPackage | { path: string; verified: VerifiedPackage };
 export type AppInfo = {
   os?: string;
@@ -42,11 +51,13 @@ export type AppInfo = {
 export type ResumeAction = 'install' | 'install-force' | 'uninstall' | 'uninstall-data';
 export type AutoMode = 'off' | 'notify' | 'auto';
 export type AutoUpdateInfo = { mode: AutoMode; task_ok: boolean; days?: number };
-export type RepoTarget = 'website' | 'repo' | 'releases' | 'issues' | `download:${'setup' | 'portable'}:${string}`;
-export type SelfUpdateInfo = {
+export type RepoTarget = 'website' | 'repo' | 'releases' | 'issues' | `download:${'setup' | 'portable' | 'release' | 'checksums'}:${string}`;
+export type SelfUpdateInfo = Profile & {
+  status?: 'checking' | 'failed' | 'checked';
+  checkedAt?: number;
   enabled: boolean;
   current_version: string;
-  build_kind?: 'portable' | 'signed' | 'setup' | 'unknown' | null;
+  build_kind?: BuildKind | null;
   latest_version: string | null;
   has_update: boolean;
 };
@@ -126,7 +137,7 @@ type Commands = {
   uninstall_package_cmd: [string[], { removeData: boolean }];
   get_auto_update: [AutoUpdateInfo];
   set_auto_update: [AutoUpdateInfo, { mode: AutoMode; days: number }];
-  check_self_update: [SelfUpdateInfo];
+  check_self_update: [SelfUpdateInfo, { manual: boolean }];
   set_self_update_check: [void, { enabled: boolean }];
   open_repo_url: [void, { target: RepoTarget }];
   get_last_log: [string, { currentOnly: boolean }];

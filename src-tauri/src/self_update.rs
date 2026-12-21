@@ -25,19 +25,33 @@ fn checksum(list: &str) -> Option<String> {
     portable
 }
 
-fn newer_release(version: &str, current: &str) -> bool {
+fn release_version(version: &str) -> bool {
     version.split('.').count() == 3
         && version.split('.').all(|s| {
             (s == "0" || !s.starts_with('0'))
                 && s.bytes().all(|b| b.is_ascii_digit())
                 && s.parse::<u16>().is_ok()
         })
+}
+
+fn newer_release(version: &str, current: &str) -> bool {
+    release_version(version)
         && crate::download::cmp_versions(version, current).is_some_and(|o| o.is_gt())
 }
 
 // Manual downloads are pinned to the checked release. Never accept a URL from the UI.
 pub(crate) fn download_url(asset: &str, current: &str) -> Option<String> {
     let (kind, version) = asset.split_once(':')?;
+    if matches!(kind, "release" | "checksums") && release_version(version) {
+        return Some(if kind == "release" {
+            format!("{}/releases/tag/v{version}", crate::constants::REPO_URL)
+        } else {
+            format!(
+                "{}/dl/SHA256SUMS.txt?version={version}",
+                crate::constants::SITE_URL_ZH
+            )
+        });
+    }
     if !newer_release(version, current) {
         return None;
     }
@@ -52,36 +66,75 @@ pub(crate) fn download_url(asset: &str, current: &str) -> Option<String> {
     ))
 }
 
-#[cfg(windows)]
-fn setup_install(app: &AppHandle, exe: &std::path::Path) -> Result<bool, AppError> {
-    let parent = exe.parent().ok_or_else(blocked)?;
-    Ok(parent.join("uninstall.exe").exists()
-        || parent == crate::settings::default_data_dir(app)?.join("bin"))
+#[derive(Debug, serde::Serialize)]
+pub struct Profile {
+    pub build_kind: &'static str,
+    pub signature_status: &'static str,
+    pub task_source: Option<&'static str>,
 }
 
-// A UI hint only. Staging still checks both files and requires the same valid signer.
-#[cfg(windows)]
-pub(crate) fn build_kind(app: &AppHandle) -> &'static str {
-    let Ok(exe) = std::env::current_exe() else {
-        return "unknown";
-    };
-    match setup_install(app, &exe) {
-        Ok(true) => return "setup",
-        Err(_) => return "unknown",
-        Ok(false) => {}
-    }
-    let path = ps::quote_literal(&exe.to_string_lossy());
-    let script = format!("$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath {path}; if ($s.Status -eq 'Valid' -and $s.SignerCertificate) {{ 'VALID' }}");
-    if ps::run(&script).is_ok_and(|o| o.status.success() && o.stdout.trim_ascii() == b"VALID") {
+#[cfg(any(windows, test))]
+fn classify(scheduled: bool, setup: bool, signature: &str) -> &'static str {
+    if scheduled {
+        "scheduled"
+    } else if setup {
+        "setup"
+    } else if signature == "valid" {
         "signed"
     } else {
         "portable"
     }
 }
 
-#[cfg(not(windows))]
-pub(crate) fn build_kind(_app: &AppHandle) -> &'static str {
-    "unknown"
+// This is a hint for the UI only. Staging independently verifies both binaries.
+pub(crate) fn profile(app: &AppHandle) -> Profile {
+    #[cfg(windows)]
+    if let (Ok(exe), Ok(data)) = (
+        std::env::current_exe(),
+        crate::settings::default_data_dir(app),
+    ) {
+        if let Some(parent) = exe.parent() {
+            let path = ps::quote_literal(&exe.to_string_lossy());
+            let script = format!("$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath {path}; if ($s.Status -eq 'Valid' -and $s.SignerCertificate) {{ 'VALID' }} elseif ($s.Status -eq 'NotSigned') {{ 'UNSIGNED' }}");
+            let signature_status = match ps::run(&script) {
+                Ok(o) if o.status.success() && o.stdout.trim_ascii() == b"VALID" => "valid",
+                Ok(o) if o.status.success() && o.stdout.trim_ascii() == b"UNSIGNED" => "unsigned",
+                _ => "unknown",
+            };
+            let build_kind = classify(
+                parent == data.join("bin"),
+                parent.join("uninstall.exe").is_file(),
+                signature_status,
+            );
+            let task_source = if build_kind == "scheduled" {
+                let settings = crate::settings::read_settings(app);
+                let origin = &settings["task_origin"];
+                match (origin["version"].as_str(), origin["kind"].as_str()) {
+                    (Some(env!("CARGO_PKG_VERSION")), Some("setup")) => Some("setup"),
+                    (Some(env!("CARGO_PKG_VERSION")), Some("portable")) => Some("portable"),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            return Profile {
+                build_kind,
+                signature_status,
+                task_source,
+            };
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
+    unknown_profile()
+}
+
+pub(crate) fn unknown_profile() -> Profile {
+    Profile {
+        build_kind: "unknown",
+        signature_status: "unknown",
+        task_source: None,
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -134,7 +187,9 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     }
     let exe = std::env::current_exe().map_err(maintenance::io)?;
     let parent = exe.parent().ok_or_else(blocked)?;
-    if setup_install(app, &exe)? {
+    if parent.join("uninstall.exe").exists()
+        || parent == crate::settings::default_data_dir(app)?.join("bin")
+    {
         return Err(blocked());
     }
     let script = concat!(
@@ -260,6 +315,34 @@ mod tests {
                 format!("https://installer.zktww.cn/dl/{file}?version=1.8.2")
             );
         }
+    }
+
+    #[test]
+    fn scheduled_copy_is_never_the_original_or_an_update_target() {
+        for signature in ["valid", "unknown", "unsigned"] {
+            assert_eq!(super::classify(true, false, signature), "scheduled");
+            assert_eq!(super::classify(false, true, signature), "setup");
+        }
+        assert_eq!(super::classify(false, false, "valid"), "signed");
+        assert_eq!(super::classify(false, false, "unsigned"), "portable");
+    }
+
+    #[test]
+    fn manual_help_and_checksum_links_use_the_checked_tag() {
+        for invalid in [
+            "release:latest",
+            "checksums:1.2.3?x",
+            "release:1.2.3/other",
+            "checksums:1.2",
+        ] {
+            assert!(super::download_url(invalid, "1.8.1").is_none());
+        }
+        assert!(super::download_url("release:1.8.2", "1.8.1")
+            .unwrap()
+            .ends_with("/releases/tag/v1.8.2"));
+        assert!(super::download_url("checksums:1.8.2", "1.8.1")
+            .unwrap()
+            .ends_with("/dl/SHA256SUMS.txt?version=1.8.2"));
     }
 
     #[test]

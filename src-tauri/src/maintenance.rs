@@ -124,7 +124,34 @@ fn append_event(v: &mut Value, entry: Value) {
     }
     if entry["status"] == "installed" {
         v["last_install"] = entry["time"].clone();
+        v["last_scope"] = json!("user");
+    } else if entry["status"] == "provisioned" {
+        v["last_provision"] = entry["time"].clone();
+        v["last_scope"] = json!("machine");
+    } else if entry["status"] == "failed" {
+        v["last_failure"] = json!({"stage":entry["source"],"code":entry["code"]});
     }
+}
+
+// Only report known stages and short error identifiers, never a raw log or path.
+pub(crate) fn diagnostics_history(v: &Value) -> Value {
+    let failure = &v["last_failure"];
+    let stage = failure["stage"].as_str().filter(|s| {
+        matches!(
+            *s,
+            "check" | "scheduled" | "gui" | "cli" | "install" | "download" | "verify" | "uninstall"
+        )
+    });
+    let code = failure["code"].as_str().filter(|s| {
+        !s.is_empty()
+            && s.len() <= 48
+            && s.bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_' || b == b'x')
+    });
+    let scope = v["last_scope"]
+        .as_str()
+        .filter(|s| matches!(*s, "machine" | "user"));
+    json!({"last_scope":scope,"last_failure":stage.zip(code).map(|(stage,code)|json!({"stage":stage,"code":code}))})
 }
 
 fn regular(path: &Path) -> bool {
@@ -165,7 +192,7 @@ pub fn overview(app: &AppHandle) -> Result<Value, AppError> {
     Ok(
         json!({"entries":[inventory(&dir,"x64"),inventory(&dir,"arm64")],
         "directory":dir,"limit":limit_from(&v),"history":history(&v).collect::<Vec<_>>(),
-        "last_check":v["last_check"].as_u64(),"last_install":v["last_install"].as_u64(),"pending":pending_from(&v, &dir),
+        "last_check":v["last_check"].as_u64(),"last_install":v["last_install"].as_u64(),"last_provision":v["last_provision"].as_u64(),"pending":pending_from(&v, &dir),
         "suggestion":crate::diagnostics::recommend(&dir)}),
     )
 }
@@ -547,6 +574,26 @@ mod tests {
         assert_eq!(v["last_check"], 33);
         assert_eq!(v["last_install"], 1);
         assert_eq!(v["unrelated"], true);
+    }
+    #[test]
+    fn provisioning_does_not_overwrite_personal_install_history() {
+        let mut v = json!({"last_install":1});
+        append_event(
+            &mut v,
+            json!({"source":"install","status":"provisioned","time":2}),
+        );
+        append_event(
+            &mut v,
+            json!({"source":"verify","status":"failed","code":"BAD_SIGNATURE","time":3}),
+        );
+        assert_eq!(v["last_install"], 1);
+        assert_eq!(v["last_provision"], 2);
+        assert_eq!(
+            diagnostics_history(&v),
+            json!({"last_scope":"machine","last_failure":{"stage":"verify","code":"BAD_SIGNATURE"}})
+        );
+        v["last_failure"]["code"] = json!("private/path");
+        assert!(diagnostics_history(&v)["last_failure"].is_null());
     }
     #[test]
     fn cleanup_is_scoped_to_arch_and_kind() {

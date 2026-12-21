@@ -554,6 +554,7 @@ pub async fn start_download(
                 let _ = app.emit("download-paused", serde_json::json!({}));
             }
             Err(e) => {
+                crate::maintenance::record(&app, "download", "failed", None, Some(&e.code));
                 push_log(&app, &format!("[download] error: {} {}", e, e.hint));
                 let _ = app.emit("download-error", e);
             }
@@ -628,6 +629,7 @@ pub async fn verify_package(
                 Ok(info)
             }
             Err(e) => {
+                crate::maintenance::record(&app, "verify", "failed", None, Some(&e.code));
                 push_log(&app, &format!("[verify] failed: {} {}", e, e.hint));
                 Err(e)
             }
@@ -716,7 +718,7 @@ pub async fn install_package(
                 e.code.as_str(),
                 "NEED_ELEVATION" | "CHATGPT_RUNNING" | "REPAIR_REQUIRED"
             ) {
-                crate::maintenance::record(&app, "gui", "failed", None, Some(&e.code));
+                crate::maintenance::record(&app, "install", "failed", None, Some(&e.code));
             }
         }
         match &result {
@@ -807,6 +809,7 @@ pub async fn uninstall_package_cmd(
             &format!("[uninstall] begin (remove_data={})", remove_data),
         );
         let warnings = uninstall_package(&app, remove_data).inspect_err(|e| {
+            crate::maintenance::record(&app, "uninstall", "failed", None, Some(&e.code));
             push_log(&app, &format!("[uninstall] failed: {e} {}", e.hint));
         })?;
         for w in &warnings {

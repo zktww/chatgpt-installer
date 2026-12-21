@@ -23,6 +23,10 @@ function Test-InstallerApp([string]$Executable, [string]$ExpectedKind) {
     $report = $raw | ConvertFrom-Json -ErrorAction Stop
     if ($code -notin @(0, 1) -or $report.exit_code -ne $code -or
         $report.installer -ne $version -or $report.installer_kind -ne $ExpectedKind -or
+        $report.signature_status -notin @('valid','unsigned','unknown') -or
+        $report.account -notin @('user','admin','cross_admin') -or
+        $report.provisioning -notin @('not_checked','absent','unknown','provisioned') -or
+        $null -eq $report.history -or
         @($report.checks).Count -lt 1 -or $report.ok -ne ($code -eq 0)) {
         throw "Unexpected diagnostic result for $ExpectedKind (exit $code)"
     }

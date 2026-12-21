@@ -80,7 +80,9 @@ Update the bilingual release notes and both README summaries, including download
 
 Review both languages, then run `npm test` and `npm run test:gui`. Include the generated images from `docs/` and `website/assets/` with the HTML and Markdown updates.
 
-After verifying both EXEs and the checksum list on the published stable release, run `npm run sync-version -- --published` from the matching version on main. Review and commit the two HTML files together. This pins the fallback links used while release metadata loads or is unavailable. The normal version bump leaves them on the last published release.
+Run `npm run check:release` before tagging. CI runs these offline tests on every push. They compare build versions, lockfiles, bilingual release links, README summaries, screenshots, public metadata and fallback URLs. A normal version bump leaves the website's public version and downloads at the last published release.
+
+After verifying both EXEs, their signing status and the checksum list on the published stable release, run `npm run sync-version -- --published --unsigned` or `npm run sync-version -- --published --signed` from the matching version on main. Omitting the signing flag for a new release uses neutral wording. This command only updates local metadata and generated pages. Review `scripts/published-release.json`, both home pages, the guides and `llms.txt` together. Rerun `npm run check:release` before pushing.
 
 ## Website guides and mobile links
 

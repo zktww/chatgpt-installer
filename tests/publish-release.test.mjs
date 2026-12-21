@@ -143,24 +143,42 @@ test('verification entry point never publishes and checks the build version', t 
   assert.match(run('--verify-only').stderr, /matching setup/);
 });
 
-test('a published pin updates both languages and mirrors independently of version metadata', t => {
+test('a version bump leaves published metadata alone until the verified release is pinned', t => {
   const root = mkdtempSync(join(tmpdir(), 'published links '));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const pages = ['website/index.html', 'website/en/index.html'];
   mkdirSync(join(root, 'scripts'));
   mkdirSync(join(root, 'website/en'), { recursive: true });
-  for (const path of ['scripts/sync-version.mjs', ...pages]) {
+  mkdirSync(join(root, 'src-tauri'));
+  for (const path of ['scripts/sync-version.mjs', 'scripts/build-guides.mjs', 'scripts/guide-content.mjs',
+    'scripts/published-release.json', 'scripts/published-release.mjs', 'website/llms.txt', 'src-tauri/tauri.conf.json',
+    'src-tauri/Cargo.toml', 'package.json', ...pages]) {
     writeFileSync(join(root, path), readFileSync(new URL('../' + path, import.meta.url)));
   }
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '12.3.4' }));
-  const result = spawnSync(process.execPath, ['scripts/sync-version.mjs', '--published'], { cwd: root, encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr);
+  const run = (...args) => {
+    const result = spawnSync(process.execPath, ['scripts/sync-version.mjs', ...args], { cwd: root, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const read = path => readFileSync(join(root, path), 'utf8');
+  const stable = [...pages, 'website/llms.txt', 'scripts/published-release.json'];
+  const before = stable.map(read);
+  run('12.3.4');
+  assert.deepEqual(stable.map(read), before);
+  run('--published');
+  assert.ok(read('website/llms.txt').includes('Current Version: v12.3.4'));
+  assert.ok(read('website/en/guides/install/index.html').includes('Check the v12.3.4 release notes'));
+  run('--published', '--signed');
+  assert.ok(read('website/en/guides/smartscreen/index.html').includes('Both v12.3.4 helper EXEs are signed.'));
+  run('--published', '--unsigned');
+  assert.ok(read('website/guides/install/index.html').includes('v12.3.4 的两个助手 EXE 均未附带'));
+  assert.ok(read('website/en/index.html').includes('Both v12.3.4 helper EXEs are unsigned.'));
   for (const page of pages) {
     const html = readFileSync(join(root, page), 'utf8');
     const links = [...html.matchAll(/(?:href="|data-copy="https:\/\/installer\.zktww\.cn)\/dl\/([^"]+)"/g)];
     assert.ok(links.length >= 8);
     assert.ok(links.every(([, path]) => path.endsWith('?version=12.3.4')));
     assert.ok(html.includes('/releases/download/v12.3.4/chatgpt-installer.exe'));
-    assert.ok(!html.includes('data-release-tag>v12.3.4'));
+    assert.ok(html.includes('data-release-tag>v12.3.4'));
+    assert.ok(html.includes('"softwareVersion": "12.3.4"'));
   }
 });

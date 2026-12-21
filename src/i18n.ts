@@ -276,6 +276,7 @@ const zh = {
 
   confirmClose: {
     title: 'ChatGPT 正在运行',
+    machineBody: '整机预置会强制关闭本机各登录账户中正在运行的 ChatGPT。请先确认所有用户已保存工作，否则请取消。',
     body: '继续安装将自动关闭正在运行的 ChatGPT 客户端。请先确认未完成的对话或工作已妥善保存。',
     cancel: '取消',
     confirm: '关闭并安装',
@@ -302,7 +303,7 @@ const zh = {
     availableSuffix: (v: string) => `v${v} 可用`,
     selfOnDesc: (cur?: string) => `启动时静默检查官网与 GitHub 新版${cur ? `（当前 v${cur}）` : ''}`,
     selfOffDesc: '已关闭启动时的版本检查',
-    getUpdateBtn: '前往更新',
+    getUpdateBtn: '前往更新', checkHelper: '助手更新', checkFailed: '检查失败',
     langRowTitle: '界面语言',
     langRowDesc: '切换后立即生效',
     langAuto: '自动',
@@ -615,6 +616,7 @@ const en: Messages = {
 
   confirmClose: {
     title: 'ChatGPT Is Running',
+    machineBody: 'Provisioning will force-close ChatGPT across signed-in accounts on this PC. Cancel unless all users have saved their work.',
     body: 'Continuing will close the running ChatGPT desktop app. Please make sure any unsaved chats or work are saved first.',
     cancel: 'Cancel',
     confirm: 'Close & Install',
@@ -641,7 +643,7 @@ const en: Messages = {
     availableSuffix: (v: string) => `v${v} available`,
     selfOnDesc: (cur?: string) => `Check for new installer releases on launch${cur ? ` (v${cur})` : ''}`,
     selfOffDesc: 'Startup installer update checks disabled',
-    getUpdateBtn: 'Get Update',
+    getUpdateBtn: 'Get Update', checkHelper: 'Installer updates', checkFailed: 'Check failed',
     langRowTitle: 'Language',
     langRowDesc: 'Applies immediately',
     langAuto: 'Auto',

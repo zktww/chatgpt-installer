@@ -207,7 +207,7 @@ fn registration_script(
     version: &str,
     update_only: bool,
 ) -> String {
-    let shutdown_option = if force_shutdown && !update_only {
+    let shutdown_option = if force_shutdown {
         " -ForceTargetApplicationShutdown"
     } else {
         ""
@@ -611,13 +611,16 @@ mod tests {
     #[test]
     fn scheduled_updates_recheck_registration_before_applying_and_never_force_quit() {
         let file = Path::new(r"D:\My Files\ChatGPT.msix");
-        let scheduled = registration_script(file, true, "2.0.0.0", true);
+        let scheduled = registration_script(file, false, "2.0.0.0", true);
         let (before, after) = scheduled.split_once("Add-AppxPackage").unwrap();
         for expected in ["REGISTRATION_CHANGED", "CURRENT", "NEWER", PACKAGE_FAMILY] {
             assert!(before.contains(expected));
         }
         assert!(after.contains(PACKAGE_FAMILY));
         assert!(!scheduled.contains("ForceTargetApplicationShutdown"));
+        let confirmed = registration_script(file, true, "2.0.0.0", true);
+        assert!(confirmed.starts_with(before));
+        assert!(confirmed.contains(" -ForceTargetApplicationShutdown"));
         let manual = registration_script(file, true, "2.0.0.0", false);
         assert!(manual.contains(" -ForceTargetApplicationShutdown"));
         assert!(!manual.contains("REGISTRATION_CHANGED"));
@@ -628,32 +631,35 @@ mod tests {
     fn scheduled_powershell_guard_only_dispatches_for_an_older_registration() {
         // Substitute both AppX commands before running the script. No package
         // is read from or written to the machine under test.
-        let script = registration_script(Path::new("fixture.msix"), false, "2.0.0.0", true)
-            .replace("Get-AppxPackage", "Get-FixturePackage")
-            .replace("Add-AppxPackage", "Add-FixturePackage");
-        assert!(!script.contains("AppxPackage"));
-        for (before, after) in [
-            ("", "REGISTRATION_CHANGED"),
-            ("2.0.0.0", "CURRENT"),
-            ("3.0.0.0", "NEWER"),
-            ("1.0.0.0", "2.0.0.0"),
-        ] {
-            let fixture = format!(
-                r#"$script:Release = '{before}'
+        for force in [false, true] {
+            let script = registration_script(Path::new("fixture.msix"), force, "2.0.0.0", true)
+                .replace("Get-AppxPackage", "Get-FixturePackage")
+                .replace("Add-AppxPackage", "Add-FixturePackage");
+            assert!(!script.contains("AppxPackage"));
+            for (before, after) in [
+                ("", "REGISTRATION_CHANGED"),
+                ("2.0.0.0", "CURRENT"),
+                ("3.0.0.0", "NEWER"),
+                ("1.0.0.0", "2.0.0.0"),
+            ] {
+                let fixture = format!(
+                    r#"$script:Release = '{before}'
                 function Get-FixturePackage([string]$Name) {{
                     if ($script:Release) {{
                         [pscustomobject]@{{PackageFamilyName='{PACKAGE_FAMILY}'; Version=$script:Release}}
                     }}
                 }}
-                function Add-FixturePackage([string]$Path) {{
+                function Add-FixturePackage([string]$Path, [switch]$ForceTargetApplicationShutdown) {{
+                    if ($ForceTargetApplicationShutdown.IsPresent -ne ${force}) {{ throw 'Wrong close permission' }}
                     if ($script:Release -ne '1.0.0.0') {{ throw 'Unexpected deployment' }}
                     $script:Release = '2.0.0.0'
                 }}
                 {script}"#
-            );
-            let output = ps::run(&fixture).unwrap();
-            assert!(output.status.success(), "{}", ps::snippet(&output, 200));
-            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), after);
+                );
+                let output = ps::run(&fixture).unwrap();
+                assert!(output.status.success(), "{}", ps::snippet(&output, 200));
+                assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), after);
+            }
         }
     }
 

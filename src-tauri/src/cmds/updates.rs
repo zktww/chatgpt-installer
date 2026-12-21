@@ -274,7 +274,8 @@ pub async fn set_auto_update(
 pub struct SelfUpdateInfo {
     pub enabled: bool,
     pub current_version: &'static str,
-    pub build_kind: Option<&'static str>,
+    #[serde(flatten)]
+    pub profile: Option<crate::self_update::Profile>,
     pub latest_version: Option<String>,
     pub has_update: bool,
 }
@@ -354,15 +355,18 @@ pub(crate) fn fetch_latest_self_version() -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn check_self_update(app: AppHandle) -> Result<SelfUpdateInfo, AppError> {
+pub async fn check_self_update(
+    app: AppHandle,
+    manual: Option<bool>,
+) -> Result<SelfUpdateInfo, AppError> {
     blocking(move || {
         let enabled = crate::settings::load_check_self_update(&app);
         let current_version = env!("CARGO_PKG_VERSION");
-        if !enabled {
+        if !enabled && manual != Some(true) {
             return Ok(SelfUpdateInfo {
                 enabled: false,
                 current_version,
-                build_kind: None,
+                profile: None,
                 latest_version: None,
                 has_update: false,
             });
@@ -381,9 +385,9 @@ pub async fn check_self_update(app: AppHandle) -> Result<SelfUpdateInfo, AppErro
             );
         }
         Ok(SelfUpdateInfo {
-            enabled: true,
+            enabled,
             current_version,
-            build_kind: has_update.then(|| crate::self_update::build_kind(&app)),
+            profile: Some(crate::self_update::profile(&app)),
             latest_version,
             has_update,
         })

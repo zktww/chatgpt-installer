@@ -131,6 +131,9 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 - **Deployment scripts.** Omitting `--scope` no longer provisions automatically. Use an elevated session and explicit `--scope=machine` for provisioning. Use `--scope=user` for idempotent per-user deployments.
 - **Local files.** Wait for verification before selecting or dropping a different file. Late results cannot replace the current screen.
 - **Helper updates.** Setup installations and portable copies without a confirmed signature offer the corresponding manual download. Signed portable copies running without elevation can update after the signer, version and checksum checks. Elevated sessions show manual instructions.
+- **Closing ChatGPT.** Elevation resets close permission. Save work in all sessions before confirming a machine-wide shutdown. Updates recheck the registered version immediately before deployment.
+- **Manual checks.** Open Settings → Installer updates even with startup alerts off. Retry a failed check without changing preferences. The release notes, checksums and download point to the same version. Scheduled copies direct you to update the original helper.
+- **Diagnostics.** Expand Helper and deployment details for signature, account type, provisioning, last deployment scope and recent error codes. Standard users skip machine provisioning queries.
 
 ## Downloads and installation in v1.8.1
 

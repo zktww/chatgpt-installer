@@ -224,6 +224,7 @@ function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: Entry
               <div>
                 <div className="setting-title-inline">
                   <h3>{s.selfRowTitle}</h3>
+                  {state.selfUpdate?.status === 'failed' && <Badge appearance="tint" color="warning" size="small">{s.checkFailed}</Badge>}
                   {selfEnabled && selfLatest && selfLatest === state.selfUpdate?.current_version &&
                     <Badge appearance="tint" color="success" size="small">{s.selfCurrent}</Badge>}
                   {selfHasUpdate && selfLatest && (
@@ -235,9 +236,9 @@ function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: Entry
                 </p>
               </div>
               <div className="setting-inline-actions">
-                {selfHasUpdate && (
-                  <Button size="small" onClick={() => navigate('upgrade')}>{s.getUpdateBtn}</Button>
-                )}
+                <Button size="small" disabled={busy} onClick={() => navigate('upgrade')}>
+                  {selfHasUpdate ? s.getUpdateBtn : s.checkHelper}
+                </Button>
                 <Switch
                   aria-label={s.selfRowTitle}
                   checked={selfEnabled}

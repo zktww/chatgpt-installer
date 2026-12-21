@@ -1,5 +1,6 @@
 // Generate static pages for the existing Vercel site, without a runtime or a build service.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { published, pinHome } from './published-release.mjs';
 import { guides } from './guide-content.mjs';
 
 const root = new URL('../website/', import.meta.url);
@@ -134,7 +135,7 @@ const routes = [null, ...bySlug.keys()].flatMap(slug => langs.map(lang => ({ url
 for (const lang of langs) {
   const home = path(lang).slice(1) + 'index.html';
   const markers = /<!-- guides:start -->[\s\S]*?<!-- guides:end -->/;
-  const html = read(home);
+  const html = pinHome(read(home), lang);
   if (!markers.test(html)) throw new Error('Missing guide directory in ' + home);
   output(home, html.replace(markers, () => `<!-- guides:start -->
 ${directory(lang)}
@@ -151,5 +152,5 @@ ${alternate(slug).map(a => '    <xhtml:link ' + a + ' />').join('\n')}
 </urlset>
 `);
 const heading = '## 安装指南 / Guides';
-output('llms.txt', read('llms.txt').split(heading)[0].trimEnd() + '\n\n' + heading + '\n\n' +
+output('llms.txt', read('llms.txt').replace(/^- Current Version: v[\d.]+/m, `- Current Version: v${published.version}`).split(heading)[0].trimEnd() + '\n\n' + heading + '\n\n' +
   guides.map(g => `- [${g.zh.label}](${base}${path('zh', g.slug)}) · [${g.en.label}](${base}${path('en', g.slug)})`).join('\n') + '\n');

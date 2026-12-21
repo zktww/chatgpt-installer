@@ -317,7 +317,8 @@ export class Installer {
       if (resume === 'install' || resume === 'install-force') {
         this.expectedUpdate = app.resume_update ?? undefined;
         if (app.resume_first_install) this.patch({ mode: 'quick' });
-        void this.install(resume === 'install-force');
+        // A new Windows session must never inherit permission to close other sessions.
+        void this.install();
       }
       else if (resume === 'uninstall' || resume === 'uninstall-data') void this.uninstall(resume === 'uninstall-data');
       if (this.autoRefreshPending) void this.refreshAfterAutoUpdate();
@@ -429,7 +430,7 @@ export class Installer {
   async updateInstaller(version: string) {
     const update = this.state.selfUpdate;
     if (this.state.screen.step !== 'welcome' || this.state.app?.auto_update_running || this.state.app?.admin ||
-        !update?.enabled || !update.has_update || update.latest_version !== version || update.build_kind !== 'signed') return;
+        !update?.has_update || update.latest_version !== version || update.build_kind !== 'signed') return;
     await this.backend.invoke('update_installer', { version });
   }
 
@@ -800,17 +801,18 @@ export class Installer {
   chooseScope(scope: InstallScope) {
     const { screen } = this.state;
     if (screen.step !== 'install' || screen.elevation !== 'scope') return;
-    return this.install(screen.forceShutdown, false, scope);
+    return this.install(false, false, scope);
   }
 
   async elevate() {
     const { screen } = this.state;
     if (screen.step === 'install' && (screen.elevation === 'machine' || screen.elevation === 'repair')) {
-      return this.install(screen.forceShutdown, screen.elevation === 'repair', screen.elevation === 'machine' ? 'machine' : screen.scope);
+      return screen.elevation === 'machine' ? this.install(false, false, 'machine')
+        : this.install(screen.forceShutdown, true, screen.scope);
     }
     if ((screen.step !== 'install' && screen.step !== 'uninstall') || screen.elevation !== 'needed') return;
     const action: ResumeAction = screen.step === 'install'
-      ? (screen.forceShutdown ? 'install-force' : 'install')
+      ? 'install'
       : screen.removeData ? 'uninstall-data' : 'uninstall';
     this.patch({ screen: { ...screen, elevation: 'requesting' } });
     try {
@@ -875,20 +877,28 @@ export class Installer {
     this.notify('success', mode === 'off' ? notices.autoOffSaved : notices.autoOnSaved);
   }
 
-  async checkSelfUpdate() {
-    if (!this.state.ready || this.state.app?.auto_update_running) return;
+  async checkSelfUpdate(manual = false) {
+    const previous = this.state.selfUpdate;
+    if (!previous || !this.state.ready || this.state.app?.auto_update_running ||
+        previous.status === 'checking' || (!manual && !previous.enabled)) return;
     const request = ++this.selfUpdateRequest;
+    const cleared = { ...previous, latest_version: null, has_update: false };
+    this.patch({ selfUpdate: { ...cleared, status: 'checking' } });
     try {
-      const selfUpdate = await this.backend.invoke('check_self_update');
-      if (request === this.selfUpdateRequest) this.patch({ selfUpdate });
+      const result = await this.backend.invoke('check_self_update', { manual });
+      if (request !== this.selfUpdateRequest) return;
+      this.patch({ selfUpdate: { ...result, checkedAt: Date.now(),
+        status: result.latest_version ? 'checked' : 'failed' } });
     } catch {
-      // 安装助手自身更新检查失败时静默忽略，不影响主流程。
+      if (request === this.selfUpdateRequest) {
+        this.patch({ selfUpdate: { ...cleared, checkedAt: Date.now(), status: 'failed' } });
+      }
     }
   }
 
   async toggleSelfUpdateCheck(enabled: boolean) {
-    const request = ++this.selfUpdateRequest;
     await this.backend.invoke('set_self_update_check', { enabled });
+    ++this.selfUpdateRequest;
     const currentVersion = this.state.app?.version ?? '';
     this.patch({
       selfUpdateDismissed: enabled ? false : this.state.selfUpdateDismissed,
@@ -899,7 +909,7 @@ export class Installer {
         has_update: enabled ? (this.state.selfUpdate?.has_update ?? false) : false,
       },
     });
-    if (enabled && request === this.selfUpdateRequest) {
+    if (enabled) {
       void this.checkSelfUpdate();
     }
   }

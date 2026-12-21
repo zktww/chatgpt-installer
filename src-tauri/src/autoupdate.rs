@@ -108,7 +108,22 @@ fn bin_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
 fn install_self_copy(app: &AppHandle) -> Result<PathBuf, AppError> {
     let dir = bin_dir(app)?;
     let cur = std::env::current_exe().map_err(crate::maintenance::io)?;
-    refresh_copy(&dir, &cur, env!("CARGO_PKG_VERSION"))
+    let version = env!("CARGO_PKG_VERSION");
+    let target = refresh_copy(&dir, &cur, version)?;
+    // Never relabel an existing newer task, nor a task that opened its own UI.
+    if cur.parent() != Some(dir.as_path())
+        && std::fs::read_to_string(dir.join("version.txt")).is_ok_and(|stamp| stamp == version)
+    {
+        let kind = if cur.with_file_name("uninstall.exe").is_file() {
+            "setup"
+        } else {
+            "portable"
+        };
+        let _ = crate::settings::update_settings(app, |v| {
+            v["task_origin"] = serde_json::json!({"version":version,"kind":kind})
+        });
+    }
+    Ok(target)
 }
 
 fn refresh_copy(dir: &Path, source: &Path, version: &str) -> Result<PathBuf, AppError> {

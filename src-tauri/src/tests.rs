@@ -66,7 +66,11 @@ fn preferences_and_history(app: &AppHandle, root: &Path) {
             .code,
         "BAD_LANG"
     );
-    assert!(!block_on(check_self_update(app.clone())).unwrap().enabled);
+    assert!(
+        !block_on(check_self_update(app.clone(), None))
+            .unwrap()
+            .enabled
+    );
     let auto = block_on(get_auto_update(app.clone())).unwrap();
     assert_eq!(
         (auto.mode.as_str(), auto.days, auto.task_ok),

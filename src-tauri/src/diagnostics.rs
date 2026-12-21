@@ -65,17 +65,24 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
         let _ = tx.send((ok, start.elapsed().as_millis()));
     });
     // PowerShell can take seconds to cold-start. Overlap it with the CDN probe.
-    let (mut items, ready, registration) = std::thread::scope(|scope| {
+    let admin = sys::is_admin();
+    let (mut items, ready, registration, machine, profile) = std::thread::scope(|scope| {
         let components = scope.spawn(|| {
             crate::ps::run("$ErrorActionPreference='Stop'; Import-Module Microsoft.PowerShell.Security; Get-Command Get-AuthenticodeSignature,Get-AppxPackage,Add-AppxPackage | Out-Null; Write-Output 'READY'")
                 .is_ok_and(|o| o.status.success() && o.stdout.trim_ascii() == b"READY")
         });
-        let registration = scope.spawn(install::installed_app_version);
+        let registration = scope.spawn(install::confirmed_user_version);
+        let provisioning = scope.spawn(|| admin.then(crate::deployment::provisioned_version));
+        let profile = scope.spawn(|| crate::self_update::profile(app));
         let items = env_check::check_env(app, false, sys::native_arch());
         (
             items,
             components.join().unwrap_or(false),
             registration.join().ok().and_then(Result::ok),
+            provisioning.join().ok().flatten().and_then(Result::ok),
+            profile
+                .join()
+                .unwrap_or_else(|_| crate::self_update::unknown_profile()),
         )
     });
     let roots = cmds::collect_redaction_roots(app);
@@ -91,7 +98,7 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
     let (_, dest) = download::resolve_target(app)?;
     let verified = dest.is_file().then(|| verify::verify_package(&dest));
     let suggestion = recommend(&cmds::pkg_dir(app)?);
-    Ok(assemble(
+    let mut report = assemble(
         items,
         dns_ms,
         proxy_configured(),
@@ -99,7 +106,27 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
         registration,
         verified,
         suggestion,
-    ))
+    );
+    report["installer_kind"] = json!(profile.build_kind);
+    report["signature_status"] = json!(profile.signature_status);
+    report["task_source"] = json!(profile.task_source);
+    report["account"] = json!(if cmds::is_cross_account_elevation(app) {
+        "cross_admin"
+    } else if admin {
+        "admin"
+    } else {
+        "user"
+    });
+    report["provisioning"] = json!(match &machine {
+        Some(Some(_)) => "provisioned",
+        Some(None) => "absent",
+        None if admin => "unknown",
+        None => "not_checked",
+    });
+    report["provisioned_version"] = json!(machine.flatten());
+    report["history"] =
+        crate::maintenance::diagnostics_history(&crate::settings::read_settings(app));
+    Ok(report)
 }
 
 // None means the registration lookup failed. Some(None) is a confirmed absence.

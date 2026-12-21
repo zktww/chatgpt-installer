@@ -17,14 +17,13 @@ if (!/^\d+\.\d+\.\d+$/.test(nextVer)) {
 }
 
 if (published) {
-  for (const rel of ['website/index.html', 'website/en/index.html']) {
-    const file = path.join(root, rel);
-    const html = fs.readFileSync(file, 'utf8')
-      .replace(/(\/dl\/[\w.-]+\?version=)\d+\.\d+\.\d+(?=")/g, `$1${nextVer}`)
-      .replace(/(data-github-portable href="[^"]+\/download\/v)\d+\.\d+\.\d+\//g, `$1${nextVer}/`);
-    fs.writeFileSync(file, html);
-  }
-  console.log(`Pinned fallback downloads to published v${nextVer}`);
+  const file = path.join(root, 'scripts/published-release.json');
+  const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const signature = process.argv.includes('--signed') ? 'signed' : process.argv.includes('--unsigned') ? 'unsigned'
+    : old.version === nextVer ? old.signature : 'unknown';
+  fs.writeFileSync(file, JSON.stringify({ version: nextVer, signature }, null, 2) + '\n');
+  await import('./build-guides.mjs');
+  console.log(`Pinned published downloads, signatures and guides to v${nextVer}`);
   process.exit(0);
 }
 
@@ -66,23 +65,7 @@ if (fs.existsSync(cargoLockPath)) {
   fs.writeFileSync(cargoLockPath, cargoLock);
 }
 
-// 4. website/index.html, website/en/index.html, website/llms.txt
-for (const rel of ['website/index.html', 'website/en/index.html']) {
-  const p = path.join(root, rel);
-  let html = fs.readFileSync(p, 'utf8');
-  html = html.replace(/"softwareVersion":\s*"[0-9]+\.[0-9]+\.[0-9]+"/g, `"softwareVersion": "${nextVer}"`);
-  html = html.replace(/(<b[^>]*data-release-tag[^>]*>)v[0-9]+\.[0-9]+\.[0-9]+(<\/b>)/g, `$1v${nextVer}$2`);
-  html = html.replace(/(<span[^>]*data-release-tag[^>]*>)v[0-9]+\.[0-9]+\.[0-9]+(<\/span>)/g, `$1v${nextVer}$2`);
-  fs.writeFileSync(p, html);
-}
-
-const llmsPath = path.join(root, 'website/llms.txt');
-const llms = fs.readFileSync(llmsPath, 'utf8').replace(
-  /^- Current Version:\s*v[0-9]+\.[0-9]+\.[0-9]+/m,
-  `- Current Version: v${nextVer}`
-);
-fs.writeFileSync(llmsPath, llms);
-
+// Keep public download and search metadata at the last published version.
 for (const docName of ['README.md', 'README_EN.md']) {
   const docPath = path.join(root, docName);
   if (fs.existsSync(docPath)) {
@@ -103,4 +86,4 @@ if (fs.existsSync(secPath)) {
   fs.writeFileSync(secPath, sec);
 }
 
-console.log(`Synced version v${nextVer} across package.json, lockfiles, tauri.conf.json, Cargo.toml, docs, and website/`);
+console.log(`Synced version v${nextVer} across package.json, lockfiles, tauri.conf.json, Cargo.toml, and README badges`);

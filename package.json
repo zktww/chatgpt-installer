@@ -13,6 +13,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "check:release": "node --test tests/website.test.mjs tests/publish-release.test.mjs",
     "sync-version": "node scripts/sync-version.mjs",
     "docs:screenshots": "npm run build && node scripts/docs-screenshots.mjs",
     "test:gui": "node tests/gui.mjs",

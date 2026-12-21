@@ -337,6 +337,23 @@ fn deployment_result(
     )
 }
 
+// A matching online target is a read-only success, even if ChatGPT is running.
+// Never infer a machine deployment from the administrator's own registration.
+fn machine_target(
+    remote: Option<&str>,
+    provisioned: impl FnOnce(&str) -> Result<bool, AppError>,
+) -> Result<Option<crate::deployment::InstallResult>, AppError> {
+    let Some(version) = remote.filter(|v| crate::verify::valid_package_version(v)) else {
+        return Ok(None);
+    };
+    Ok(
+        provisioned(version)?.then(|| crate::deployment::InstallResult {
+            version: version.to_owned(),
+            already_current: true,
+        }),
+    )
+}
+
 fn execute(
     app: &AppHandle,
     mode: CliMode,
@@ -362,8 +379,7 @@ fn execute(
             Ok((check_exit_code(&res), json!(res), text))
         }
         CliMode::Diagnose => {
-            let mut report = crate::diagnostics::report(app)?;
-            report["installer_kind"] = json!(crate::self_update::build_kind(app));
+            let report = crate::diagnostics::report(app)?;
             let code = if report["ok"] == true { 0 } else { 1 };
             let text = serde_json::to_string_pretty(&report).unwrap_or_default();
             Ok((code, report, text))
@@ -421,9 +437,23 @@ fn execute(
             let local = local_msix_override(app).is_some();
             let mut expected_update = None;
             let mut first_install = false;
-            if !local && scope != Scope::Machine && !has("--no-update-check") {
+            let compare = !local && !has("--no-update-check");
+            let mut target_known = false;
+            if compare && scope == Scope::Machine {
+                let remote = crate::constants::msix_url_for_arch(crate::sys::native_arch())
+                    .and_then(crate::download::head_cdn_info)
+                    .and_then(|info| info.version);
+                if let Some(current) =
+                    machine_target(remote.as_deref(), crate::deployment::provisioned)?
+                {
+                    return Ok(deployment_result(scope, current));
+                }
+                expected_update = remote.filter(|v| crate::verify::valid_package_version(v));
+                target_known = expected_update.is_some();
+            } else if compare {
                 let check = run_confirmed_check(app)?;
                 first_install = !check.installed;
+                target_known = first_install || check.has_update;
                 if check.installed && check.has_update {
                     expected_update = check.latest_version.clone();
                 }
@@ -439,7 +469,12 @@ fn execute(
             }
             crate::install::check_policy()?;
             if !local {
-                if !force_close && chatgpt_running() == Some(true) {
+                // Without online metadata explicit scopes need the verified package
+                // before deciding whether shutdown is needed.
+                if (scope == Scope::Default || target_known)
+                    && !force_close
+                    && chatgpt_running() == Some(true)
+                {
                     return Err(AppError::chatgpt_running());
                 }
                 if !has_enough_disk_space(&pkg_dir(app)?) {
@@ -519,6 +554,25 @@ pub fn run_headless(app: &AppHandle, mode: CliMode, args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn online_machine_target_requires_matching_provisioning() {
+        for version in [None, Some("1.2"), Some("unknown")] {
+            assert!(machine_target(version, |_| panic!("unexpected lookup"))
+                .unwrap()
+                .is_none());
+        }
+        let remote = Some("26.1.0.0");
+        assert!(machine_target(remote, |_| Ok(false)).unwrap().is_none());
+        assert!(machine_target(remote, |_| Err(AppError::busy())).is_err());
+        let ok = machine_target(remote, |v| Ok(v == "26.1.0.0"))
+            .unwrap()
+            .unwrap();
+        let (code, data, _) = deployment_result(Scope::Machine, ok);
+        assert_eq!(code, 0);
+        assert_eq!(data["status"], "current");
+        assert_eq!(data["effective_scope"], "machine");
+    }
 
     #[test]
     fn reject_conflicting_or_ambiguous_options_before_writing() {

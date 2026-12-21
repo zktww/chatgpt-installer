@@ -4,6 +4,7 @@ import { appError } from './backend';
 import type { Architecture, Overview, ToolRequest } from './backend';
 import type { Installer, InstallerState } from './installer';
 import { t } from './i18n';
+import { helperLabel } from './feedback';
 import './tools.css';
 
 export type ToolPage = 'cache' | 'history' | 'upgrade';
@@ -54,14 +55,18 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
   const update = state.selfUpdate;
   const kind = update?.build_kind;
   const elevated = state.app?.admin || state.app?.cross_account_admin;
-  const manual = kind === 'setup' || kind === 'portable';
-  const version = update?.enabled && update.has_update ? update.latest_version : null;
+  const asset = kind === 'scheduled' ? update?.task_source : kind;
+  const manual = asset === 'setup' || asset === 'portable';
+  const version = update?.has_update ? update.latest_version : null;
+  const tag = update?.latest_version;
+  const checking = update?.status === 'checking';
   const suggestion = data?.suggestion;
   const labels: Record<string, string> = {
     unknown: tr('版本未确认', 'Unconfirmed'), absent: tr('未安装', 'Not installed'),
     current: tr('已是最新', 'Current'), available: tr('有可用更新', 'Update available'),
     deferred: tr('已推迟', 'Deferred'), failed: tr('失败', 'Failed'), installed: tr('安装成功', 'Installed'),
     check: tr('查版', 'Check'), scheduled: tr('计划任务', 'Schedule'), install: tr('安装', 'Install'),
+    download: tr('下载', 'Download'), verify: tr('验签', 'Verification'), uninstall: tr('卸载', 'Uninstall'),
     provisioned: tr('整机已预置', 'Provisioned'), gui: tr('手动安装', 'Manual install'), cli: tr('命令行', 'CLI'),
   };
   return (
@@ -114,7 +119,8 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
       </div>}
       {page === 'history' && data && <>
         <div className="tool-line"><strong>{tr('上次检查', 'Last check')}</strong>{date(data.last_check)}</div>
-        <div className="tool-line"><strong>{tr('上次成功安装', 'Last installation')}</strong>{date(data.last_install)}</div>
+        <div className="tool-line"><strong>{tr('上次个人安装', 'Last user installation')}</strong>{date(data.last_install)}</div>
+        <div className="tool-line"><strong>{tr('上次整机预置', 'Last machine provisioning')}</strong>{date(data.last_provision)}</div>
         {!data.history.length && <p>{tr('暂无记录', 'No activity yet')}</p>}
         {data.history.map((e, i) => <div key={i} className="tool-line">
           <div><strong>{labels[e.source] ?? e.source} · {labels[e.status] ?? e.status}</strong>
@@ -123,9 +129,28 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
         </div>)}
       </>}
       {page === 'upgrade' && <>
-        <strong>v{update?.current_version ?? state.app?.version}{version && ' → v' + version}</strong>
+        <div className="tool-line">
+          <div>
+            <strong>v{update?.current_version ?? state.app?.version}{version && ' → v' + version}</strong>
+            {kind && <p>{helperLabel(zh, kind, update?.signature_status, update?.task_source)}</p>}
+          </div>
+          <Button size="small" disabled={busy || checking} onClick={() => void installer.checkSelfUpdate(true)}>
+            {checking ? tr('正在检查…', 'Checking…') : tr('检查更新', 'Check for updates')}
+          </Button>
+        </div>
+        <div role="status">
+          {update?.status === 'failed' ? <MessageBar intent="warning"><MessageBarBody>
+            {tr('暂时无法确认新版。请检查网络后重试。', 'Could not check for updates. Check your connection and retry.')}
+          </MessageBarBody></MessageBar> : checking ? null : version
+            ? <Badge appearance="tint" color="brand">{tr('有可用更新', 'Update available')}</Badge>
+            : tag === update?.current_version && tag ? <Badge appearance="tint" color="success">{t(state.locale).settings.selfCurrent}</Badge>
+            : tag ? tr('最新正式版', 'Latest release') + ' v' + tag : tr('尚未检查', 'Not checked yet')}
+          {update?.checkedAt && <p>{tr('上次检查', 'Last check')} · {date(update.checkedAt / 1000)}</p>}
+        </div>
         {version && <p>{elevated
           ? tr('请退出管理员模式，用普通权限重新打开助手，或在发布页查看手动升级步骤。', 'Reopen the helper without elevation, or see Releases for manual upgrade instructions.')
+          : kind === 'scheduled'
+          ? tr('这是计划任务副本。请更新原助手并打开一次，任务副本将随之刷新。不要手动替换任务文件。', 'Update and reopen the original helper to refresh this scheduled copy. Leave the task file in place.')
           : kind === 'signed'
           ? tr('升级前将核对摘要、版本和签名证书。新版启动失败时，助手会尝试从已验证的备份恢复。', 'The helper checks the checksum, version and signing certificate. If startup fails, it tries to restore the verified backup.')
           : kind === 'setup'
@@ -135,12 +160,15 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
           : tr('无法确认安装方式，请从发布页选择合适的文件。', 'Check Releases to choose the correct file for your installation.')}</p>}
         <div className="tool-actions">
           <Button appearance={version && !elevated && (manual || kind === 'signed') ? 'secondary' : 'primary'}
-            disabled={busy} onClick={() => void installer.openRepoUrl('releases')}>
+            disabled={busy} onClick={() => void installer.openRepoUrl(tag ? `download:release:${tag}` : 'releases')}>
             {elevated ? tr('查看升级方式', 'View upgrade instructions') : tr('发布页', 'Releases')}
           </Button>
+          {tag && <Button disabled={busy} onClick={() => void installer.openRepoUrl(`download:checksums:${tag}`)}>
+            {tr('校验清单', 'Checksums')}
+          </Button>}
           {version && !elevated && manual &&
-            <Button appearance="primary" disabled={busy} onClick={() => void installer.openRepoUrl(`download:${kind}:${version}`)}>
-              {kind === 'setup' ? tr('下载新版安装程序', 'Download setup wizard') : tr('下载新版便携版', 'Download portable EXE')}
+            <Button appearance="primary" disabled={busy} onClick={() => void installer.openRepoUrl(`download:${asset}:${version}`)}>
+              {asset === 'setup' ? tr('下载新版安装程序', 'Download setup wizard') : tr('下载新版便携版', 'Download portable EXE')}
             </Button>}
           {version && !elevated && kind === 'signed' &&
             <Button appearance="primary" disabled={busy || !canStart}
