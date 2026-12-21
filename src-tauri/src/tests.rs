@@ -163,7 +163,7 @@ fn cache_and_local_file(app: &AppHandle, root: &Path) {
     assert_eq!(fs::read(&path).unwrap(), b"fixture");
     clear_local_msix(app.clone());
     assert!(!active_msix_target(app).unwrap().1);
-    assert!(block_on(install_package(app.clone(), None, None, None)).is_err());
+    assert!(block_on(install_package(app.clone(), None, None, None, None, None)).is_err());
     assert_eq!(maintenance::pending(app).unwrap().phase, "install");
     let file = pkg_dir(app).unwrap().join("ChatGPT-arm64.msix");
     fs::write(&file, b"invalid").unwrap();
@@ -180,9 +180,14 @@ fn cache_and_local_file(app: &AppHandle, root: &Path) {
     assert!(maintenance::export(app, "arm64").is_err());
     assert_eq!(fs::read(file).unwrap(), b"invalid");
     assert_eq!(
-        block_on(restart_elevated_cmd(app.clone(), "invalid".into(), None))
-            .unwrap_err()
-            .code,
+        block_on(restart_elevated_cmd(
+            app.clone(),
+            "invalid".into(),
+            None,
+            None
+        ))
+        .unwrap_err()
+        .code,
         "BAD_ACTION"
     );
     assert_eq!(

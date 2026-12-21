@@ -100,7 +100,11 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 
 ```powershell
 .\chatgpt-installer.exe --diagnose --json | ConvertFrom-Json
+
+# Export an ARM64 kit for a separate offline deployment
 .\chatgpt-installer.exe --export-offline --arch=arm64 --pkg-dir=D:\Cache --json | ConvertFrom-Json
+
+# Independent online install for the current user on this PC
 .\chatgpt-installer.exe --install --silent --scope=user --log-file=D:\install.jsonl --json | ConvertFrom-Json
 
 # Download and verify without installing
@@ -121,6 +125,10 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 
 ### Changes on main (unreleased)
 
+- If the Store installs the same version during a first download, Install Now skips reinstallation and the prompt to close ChatGPT. You can still choose Reinstall.
+- If the package version or account registration changes, choose **Check for updates again**. The helper keeps the package and waits for a new decision.
+- Elevation with a different administrator account now requires confirmation before provisioning for the whole PC. For a personal install, exit and reopen the helper as the original user.
+- Download only checks the package architecture and server file identifier before crediting saved progress. A matching partial download needs its remaining size plus 64 MiB. System drive requirements for installation stay the same.
 - If the download finishes as you pause it, the helper keeps the file and waits for you to verify it and confirm installation.
 - An ETag change alone leaves the version unconfirmed. One-click updates check the verified manifest again and stop for review if the package matches the installed version or differs from the expected update.
 - Manual checks, `--check` and online silent installs verify the current user's AppX registration. When ChatGPT is already installed and an update cannot be confirmed, an online silent install returns `UPDATE_UNCONFIRMED` and exit code 1. Local packages, explicit skips and machine provisioning have separate flows.
@@ -226,7 +234,7 @@ See [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/appxpkg/tr
 ## Privacy Policy & Disclaimer
 
 - **Desktop installer** The app has no telemetry. Installation history and diagnostic logs stay local. Review paths and environment details before sharing logs in public.
-- **Project website** This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Download clicks do not measure successful installations.
+- **Project website** This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile sharing links use a common source label without a personal identifier. Download clicks do not measure successful installations.
 - **Transparent Network Requests**: Connects directly to OpenAI's official CDN (`https://persistent.oaistatic.com/codex-app-prod/` for `ChatGPT-x64.msix`, `ChatGPT-arm64.msix`, and `ChatGPT-License.xml` for provisioning or offline export) for startup checks, diagnostics, downloads, offline export and any enabled scheduled checks. On startup, it checks the public release version endpoint (`https://installer.zktww.cn/api/latest?installer=1` with fallback to GitHub Releases `HEAD`) for new versions of the installer itself, which can be disabled anytime under **Settings → Installer Update Alerts**. User-initiated installer upgrades fetch versioned assets and checksums from GitHub Releases.
 - **Non-Affiliation**: This is an independent open-source project and is not affiliated with, endorsed by, or sponsored by OpenAI or Microsoft. Using ChatGPT after installation requires signing in with your own OpenAI account.
 

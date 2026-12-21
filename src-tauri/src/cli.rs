@@ -371,10 +371,19 @@ fn execute(
             let job = Transfer::for_arch(app, arch)?;
             let info = job.info();
             let export = has("--export-offline");
-            let copies = u64::from(!info.complete) + u64::from(export);
-            if crate::sys::free_bytes(&pkg_dir(app)?)
-                .is_some_and(|n| n < copies * crate::constants::DOWNLOAD_DRIVE_BYTES)
-            {
+            let mut required = if info.complete {
+                0
+            } else if info.resumed_from > 0 {
+                let head = crate::cdn::probe(&info.url).ok();
+                crate::download::download_space(std::path::Path::new(&info.dest), head.as_ref())
+            } else {
+                crate::constants::DOWNLOAD_DRIVE_BYTES
+            };
+            if export {
+                required =
+                    required.saturating_add(crate::constants::DOWNLOAD_DRIVE_BYTES.max(info.total));
+            }
+            if crate::sys::free_bytes(&pkg_dir(app)?).is_some_and(|n| n < required) {
                 return Err(AppError::new(
                     "DISK_SPACE",
                     "Insufficient space for download or export",
@@ -405,8 +414,10 @@ fn execute(
             }
             let local = local_msix_override(app).is_some();
             let mut expected_update = None;
+            let mut first_install = false;
             if !local && scope != Scope::Machine && !has("--no-update-check") {
                 let check = run_confirmed_check(app)?;
+                first_install = !check.installed;
                 if check.installed && check.has_update {
                     expected_update = check.latest_version.clone();
                 }
@@ -436,6 +447,7 @@ fn execute(
                 false,
                 scope,
                 expected_update.as_deref(),
+                first_install,
             )?;
             Ok(deployment_result(scope, result))
         }

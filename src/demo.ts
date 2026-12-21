@@ -114,8 +114,8 @@ export function createDemoBackend(): InstallerBackend {
       version: import.meta.env.PACKAGE_VERSION,
       os: 'Windows 11 24H2 (Build 26100)',
       arch: 'x86_64',
-      admin: false,
-      cross_account_admin: false,
+      admin: scenario === 'cross-account',
+      cross_account_admin: scenario === 'cross-account',
       auto_update_running: false,
       check_self_update: selfUpdateEnabled,
       keep_msix: keepMsix,
@@ -129,7 +129,7 @@ export function createDemoBackend(): InstallerBackend {
       effectiveLang = resolveLocale(language);
       return effectiveLang;
     },
-    take_resume_action: () => null,
+    take_resume_action: () => scenario === 'cross-account' ? 'install' : null,
     check_update: async () => {
       await wait(scenario === 'slow' ? 5000 : 240);
       const en = effectiveLang === 'en';
@@ -261,6 +261,11 @@ export function createDemoBackend(): InstallerBackend {
       };
     },
     install_package: async ({ forceShutdown }) => {
+      if (scenario === 'changed') {
+        pending = null;
+        installedVersion = LATEST_VERSION;
+        throw { code: 'REGISTRATION_CHANGED', message: '安装状态已变化', hint: '请重新检查更新。' };
+      }
       const en = effectiveLang === 'en';
       if (demoRunningOnce) {
         if (!forceShutdown) {
@@ -279,7 +284,7 @@ export function createDemoBackend(): InstallerBackend {
       if (!keepMsix && !localMsix) saved[target] = downloaded = 0;
       pending = null;
       if (scenario === 'warning') emit('install-warning', en ? 'Provisioning skipped' : '已跳过整机预置');
-      return { version: LATEST_VERSION, provisioned_only: scenario === 'provisioned' };
+      return { version: LATEST_VERSION, provisioned_only: scenario === 'provisioned' || scenario === 'cross-account' };
     },
     uninstall_package_cmd: async () => {
       const en = effectiveLang === 'en';

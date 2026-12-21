@@ -401,6 +401,7 @@ where
 #[derive(Debug, Clone, Serialize)]
 pub struct AppInfo {
     pub os: String,
+    pub resume_first_install: bool,
     pub resume_update: Option<String>,
     pub registered_version: Option<String>,
     pub version: &'static str,
@@ -427,6 +428,7 @@ pub fn app_info(app: AppHandle) -> AppInfo {
     set_active_lang(effective);
     AppInfo {
         os: crate::env_check::os_summary_line(),
+        resume_first_install: std::env::args().any(|arg| arg == "--resume-first-install"),
         resume_update: std::env::args()
             .find_map(|arg| arg.strip_prefix("--resume-update=").map(str::to_owned)),
         registered_version: crate::install::registered_version_hint(),
@@ -648,8 +650,17 @@ pub async fn install_package(
     force_shutdown: Option<bool>,
     allow_repair: Option<bool>,
     expected_update: Option<String>,
+    first_install: Option<bool>,
+    machine_confirmed: Option<bool>,
 ) -> Result<Installation, AppError> {
     blocking(move || {
+        if is_cross_account_elevation(&app) && machine_confirmed != Some(true) {
+            return Err(AppError::new(
+                "MACHINE_CONFIRMATION_REQUIRED",
+                pick("请先确认整机预置范围", "Confirm machine provisioning first"),
+                "",
+            ));
+        }
         let online = local_msix_override(&app).is_none();
         if online {
             crate::maintenance::remember(
@@ -665,8 +676,18 @@ pub async fn install_package(
             allow_repair.unwrap_or(false),
             Scope::Default,
             expected_update.as_deref(),
+            online && first_install == Some(true),
         );
-        if result.is_ok() && online {
+        // A stale update is not a resumable deployment. Retain the package for verification.
+        if online
+            && (result.is_ok()
+                || result.as_ref().is_err_and(|e| {
+                    matches!(
+                        e.code.as_str(),
+                        "PACKAGE_VERSION_CHANGED" | "REGISTRATION_CHANGED"
+                    )
+                }))
+        {
             let _ = crate::maintenance::clear_pending(&app);
         }
         if let Err(e) = &result {
@@ -699,6 +720,7 @@ pub async fn restart_elevated_cmd(
     app: AppHandle,
     action: String,
     expected_update: Option<String>,
+    first_install: Option<bool>,
 ) -> Result<(), AppError> {
     if !matches!(
         action.as_str(),
@@ -727,6 +749,8 @@ pub async fn restart_elevated_cmd(
             args.push(format!("--local-msix={}", local.display()));
         } else if let Some(version) = expected_update {
             args.push(format!("--resume-update={version}"));
+        } else if first_install == Some(true) {
+            args.push("--resume-first-install".into());
         }
     }
     push_log(&app, &format!("[elevate] request: {}", action));

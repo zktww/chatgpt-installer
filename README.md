@@ -103,9 +103,13 @@
 安装器同时支持无界面命令行模式（在 PowerShell 中建议配合 `Start-Process -Wait -PassThru` 获取退出码）：
 
 ```powershell
-# 诊断、导出离线套件，以及按当前用户部署
+# 诊断当前电脑
 .\chatgpt-installer.exe --diagnose --json | ConvertFrom-Json
+
+# 导出 ARM64 离线套件，供目标电脑单独部署
 .\chatgpt-installer.exe --export-offline --arch=arm64 --pkg-dir=D:\Cache --json | ConvertFrom-Json
+
+# 独立示例，在本机为当前用户在线安装，不使用上面的离线套件
 .\chatgpt-installer.exe --install --silent --scope=user --log-file=D:\install.jsonl --json | ConvertFrom-Json
 
 # 仅下载并验签，不安装
@@ -126,6 +130,10 @@
 
 ### main 分支的行为变化（尚未发布）
 
+- 若下载期间商店已装好同一版本，一键安装会跳过重复安装和关闭应用的提示。仍可主动选择重新安装。
+- 若安装前检测到更新包版本或账户注册状态已变化，可选择“重新检查更新”。助手会保留安装包，重新查询后等待确认。
+- 使用另一管理员账户提权时，助手会说明整机预置的影响，确认后才继续。仅需个人安装时，请退出并用原账户重新打开。
+- 仅下载时，助手会按当前架构和服务器文件标识核对续传进度。可复用的分片按剩余字节加 64 MiB 余量检查磁盘，安装所需的系统盘空间保持不变。
 - 若点击暂停时下载恰好完成，助手会保留文件，等待你主动校验和确认安装。
 - 只有 ETag 变化时，助手会提示版本待确认。已安装 ChatGPT 时，一键更新还会对照验签后的实际版本，发现同版或与预期不符时暂停自动安装。
 - 手动检查、`--check` 和在线静默安装会复查当前用户的 AppX 注册。已安装但无法确认更新时，在线静默安装返回 `UPDATE_UNCONFIRMED` 和退出码 1。显式指定本地包、跳过查版或整机预置的流程保持独立。
@@ -237,7 +245,7 @@ Windows 部署错误码的完整说明见 [Microsoft Learn](https://learn.micros
 ## 隐私与安全声明 (Privacy Policy)
 
 - **桌面助手**不含统计埋点，不上传安装历史和诊断日志。将日志贴到公开问题前请检查路径及环境信息。
-- **项目网站**使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。下载点击数不能代表安装成功数。
+- **项目网站**使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机分享的官网链接带有统一的来源标记，不包含个人标识。下载点击数不能代表安装成功数。
 - **网络请求完全透明**：程序在启动查版、环境诊断、下载或导出离线套件时，直接连接 OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置或导出时按需获取 `ChatGPT-License.xml`）；开启「ChatGPT 自动更新」后，计划任务按所选间隔查版。此外，窗口启动时会请求本项目官网公开版本接口（`https://installer.zktww.cn/api/latest?installer=1`，失败时回退 GitHub Releases `HEAD`）以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。主动升级助手时会从 GitHub Releases 获取指定版本的文件和校验清单。
 - **非官方声明**：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属关系；安装完成后使用 ChatGPT 仍需登录你自己的 OpenAI 账号。
 

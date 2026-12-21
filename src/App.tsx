@@ -234,14 +234,14 @@ function Footer({ state, installer, openDialog }: {
       break;
     case 'install':
     case 'uninstall':
-      status = screen.elevation === 'repair' ? msg.repair : screen.elevation ? msg.needAdmin
+      status = screen.elevation === 'machine' ? msg.machineScope : screen.elevation === 'repair' ? msg.repair : screen.elevation ? msg.needAdmin
         : (screen.step === 'install' && screen.confirmClose) ? msg.confirmCloseStatus
         : msg.keepWindowOpen;
-      if (screen.elevation === 'needed' || screen.elevation === 'repair') {
+      if (screen.elevation === 'needed' || screen.elevation === 'repair' || screen.elevation === 'machine') {
         actions = <>
           <Button appearance="secondary" onClick={() => installer.cancelElevation()}>{msg.cancel}</Button>
           <Button appearance="primary" className="primary-cta" onClick={() => void installer.elevate()}>
-            {msg.continueBtn}
+            {screen.elevation === 'machine' ? msg.provision : msg.continueBtn}
           </Button>
         </>;
       }
@@ -270,7 +270,7 @@ function Footer({ state, installer, openDialog }: {
         </>;
         break;
       }
-      const label = { retry: msg.retry, reverify: msg.reverify, redownload: msg.redownload, repick: msg.changeLocal }[screen.recovery];
+      const label = { recheck: msg.checkAgain, retry: msg.retry, reverify: msg.reverify, redownload: msg.redownload, repick: msg.changeLocal }[screen.recovery];
       actions = <>
         <Button appearance="subtle" disabled={!state.ready} onClick={() => installer.back()}>
           {msg.backHome}

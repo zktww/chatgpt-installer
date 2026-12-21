@@ -37,12 +37,9 @@ pub fn check_env(app: &AppHandle, download_only: bool, arch: &str) -> Vec<EnvIte
             }
             net
         });
-        let mut local = vec![
-            check_os(lang),
-            check_arch(lang, arch),
-            check_disk(app, lang, download_only),
-        ];
+        let mut local = vec![check_os(lang), check_arch(lang, arch)];
         if !download_only {
+            local.push(check_disk(app, lang, None));
             local.push(check_appx(lang));
         }
         let net = net.join().unwrap_or_else(|_| {
@@ -58,6 +55,10 @@ pub fn check_env(app: &AppHandle, download_only: bool, arch: &str) -> Vec<EnvIte
                 "fail",
             )
         });
+        if download_only {
+            // Reuse the completed network check for the requested architecture.
+            local.push(check_disk(app, lang, Some(arch)));
+        }
         let mut all = local;
         all.push(net);
         if !download_only {
@@ -387,7 +388,7 @@ fn evaluate_disk_space(
     evaluate_disk_space_lang(dl_label, dl_free, sys_label, sys_free, Lang::Zh)
 }
 
-fn check_disk(app: &AppHandle, lang: Lang, download_only: bool) -> EnvItem {
+fn check_disk(app: &AppHandle, lang: Lang, download_arch: Option<&str>) -> EnvItem {
     let title = tr(lang, "磁盘空间", "Disk Space");
     // 同时检查下载目录所在盘与系统盘（用户把下载改到 D 盘时，Windows 安装 MSIX 仍需在 C 盘解压约 1.65 GB）
     let dir = match crate::cmds::pkg_dir(app) {
@@ -411,24 +412,32 @@ fn check_disk(app: &AppHandle, lang: Lang, download_only: bool) -> EnvItem {
     };
     let dl_label = drive_label(&dir, lang);
     let dl_free = crate::sys::free_bytes(&dir);
-    if download_only {
+    if let Some(arch) = download_arch {
+        let required =
+            crate::download::target_for(app, arch).map_or(DOWNLOAD_DRIVE_BYTES, |(url, dest)| {
+                crate::download::download_space(&dest, crate::cdn::cached_metadata(&url).as_ref())
+            });
+        let mib = required.div_ceil(1024 * 1024);
         let (status, detail) = match dl_free {
-            Some(n) if n < DOWNLOAD_DRIVE_BYTES => (
+            Some(n) if n < required => (
                 "fail",
-                tr(
-                    lang,
-                    "下载目录至少需要 1.5 GB 可用空间",
-                    "At least 1.5 GB free required for downloads",
-                ),
+                match lang {
+                    Lang::Zh => format!("下载目录至少需要 {mib} MiB 可用空间"),
+                    Lang::En => format!("At least {mib} MiB free required for download"),
+                },
             ),
-            Some(_) => ("ok", tr(lang, "下载空间充足", "Enough space for download")),
+            Some(_) => (
+                "ok",
+                tr(lang, "下载空间充足", "Enough space for download").to_owned(),
+            ),
             None => (
                 "warn",
                 tr(
                     lang,
                     "无法读取下载盘可用空间",
                     "Cannot read available space on download drive",
-                ),
+                )
+                .to_owned(),
             ),
         };
         return item("disk", title, format!("{dl_label} · {detail}"), status);

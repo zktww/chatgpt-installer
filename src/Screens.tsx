@@ -60,6 +60,11 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
   const failed = update.status === 'failed' || unknown;
   const canOpen = !!local && !app?.cross_account_admin && !background;
   const primary = homeAction(state);
+  if (app?.cross_account_admin) {
+    return <MessageBar intent="warning" layout="multiline">
+      <MessageBarBody>{t(locale).install.machineDetails}</MessageBarBody>
+    </MessageBar>;
+  }
   const title = background ? msg.bgUpdating : checking ? local ? msg.installed : msg.checkingVersion
     : update.status === 'idle' ? msg.unchecked : update.status === 'failed' ? msg.checkFailed
     : unknown ? msg.unknown : checked?.has_update ? msg.newVersionFound
@@ -358,13 +363,13 @@ function InstallScreen({ screen, locale }: {
       {elevation && (
         <MessageBar intent="warning">
           <MessageBarBody>
-            {elevation === 'repair' ? progress.text : elevation === 'requesting' ? msg.confirmUacPrompt : msg.deviceNeedsAdmin}
+            {elevation === 'machine' ? msg.machineDetails : elevation === 'repair' ? progress.text : elevation === 'requesting' ? msg.confirmUacPrompt : msg.deviceNeedsAdmin}
           </MessageBarBody>
         </MessageBar>
       )}
       <div className="surface install-card">
         <div className="progress-heading" role="status">
-          <strong>{elevation === 'repair' ? msg.repairHeading : elevation ? msg.waitingAdminHeading : confirmClose ? msg.waitingCloseHeading : progress.text}</strong>
+          <strong>{elevation === 'machine' ? msg.machineHeading : elevation === 'repair' ? msg.repairHeading : elevation ? msg.waitingAdminHeading : confirmClose ? msg.waitingCloseHeading : progress.text}</strong>
         </div>
         <ProgressBar thickness="large" shape="rounded"
           value={progress.stage ? progress.stage / stages.length : waitingUser ? 0 : undefined}

@@ -597,3 +597,60 @@ fn pause_and_resume_retain_verified_segment_boundaries() {
     run_download_inner(&url, &dest, &resume, cfg).unwrap();
     assert_eq!(fs::read(&dest).unwrap(), *payload);
 }
+
+#[test]
+fn download_only_space_credits_matching_progress_and_never_sparse_reservations() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("ChatGPT-arm64.msix");
+    let part = dest.with_extension("part");
+    let mib = 1024 * 1024;
+    let mut head = crate::cdn::Metadata {
+        status: 200,
+        version: None,
+        etag: Some("\"current\"".into()),
+        length: 32 * mib,
+        ranges: true,
+        latency_ms: 10,
+    };
+    let file = File::create(&part).unwrap();
+    file.set_len(30 * mib).unwrap();
+    fs::write(dest.with_extension("part.etag"), "\"old\"").unwrap();
+    assert_eq!(download_space(&dest, Some(&head)), DOWNLOAD_DRIVE_BYTES);
+    fs::write(dest.with_extension("part.etag"), "\"current\"").unwrap();
+    assert_eq!(download_space(&dest, Some(&head)), 66 * mib);
+    assert_eq!(download_space(&dest, None), DOWNLOAD_DRIVE_BYTES);
+    head.ranges = false;
+    assert_eq!(download_space(&dest, Some(&head)), DOWNLOAD_DRIVE_BYTES);
+    head.ranges = true;
+    file.set_len(head.length).unwrap();
+    drop(file);
+    assert_eq!(download_space(&dest, Some(&head)), DOWNLOAD_DRIVE_BYTES);
+    let checkpoint = segments_meta_path(&dest);
+    fs::write(&checkpoint, "damaged").unwrap();
+    assert_eq!(download_space(&dest, Some(&head)), DOWNLOAD_DRIVE_BYTES);
+    let mut saved = SegmentsMeta {
+        total: head.length,
+        etag: "\"old\"".into(),
+        segments: vec![
+            SegmentRecord {
+                start: 0,
+                cursor: 14 * mib,
+                end: 16 * mib,
+            },
+            SegmentRecord {
+                start: 16 * mib,
+                cursor: 31 * mib,
+                end: 32 * mib,
+            },
+        ],
+    };
+    fs::write(&checkpoint, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert_eq!(download_space(&dest, Some(&head)), DOWNLOAD_DRIVE_BYTES);
+    saved.etag = "\"current\"".into();
+    fs::write(&checkpoint, serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert_eq!(download_space(&dest, Some(&head)), 67 * mib);
+    fs::rename(&part, &dest).unwrap();
+    assert_eq!(download_space(&dest, None), 0);
+    fs::write(dest.with_extension("etag"), "\"old\"").unwrap();
+    assert_eq!(download_space(&dest, Some(&head)), DOWNLOAD_DRIVE_BYTES);
+}

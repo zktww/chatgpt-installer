@@ -7,9 +7,9 @@ import { detectBrowserLocale, t } from './i18n';
 import type { LanguagePref, Locale } from './i18n';
 
 export type Step = 'welcome' | 'environment' | 'download' | 'verify' | 'install' | 'complete';
-type Elevation = 'needed' | 'requesting' | 'repair' | null;
+type Elevation = 'machine' | 'needed' | 'requesting' | 'repair' | null;
 type Mode = 'guided' | 'quick' | 'download';
-type Recovery = 'retry' | 'reverify' | 'redownload' | 'repick';
+type Recovery = 'recheck' | 'retry' | 'reverify' | 'redownload' | 'repick';
 type Retry = () => void | Promise<void>;
 
 type Screen =
@@ -103,11 +103,12 @@ export function needsVersionReview({ verified, mode, localPackage, app, update }
 
 // Keep the primary action aligned with the operation that will actually run.
 export function homeAction({ app, update, pending }: Pick<InstallerState, 'app' | 'update' | 'pending'>) {
+  if (app?.cross_account_admin && pending?.mode !== 'download') return 'guided';
   if (pending) return 'resume';
   const checked = update.status === 'checked' ? update.result : null;
   if (checked && confirmedUpgrade(checked)) return 'update';
-  if (!app?.cross_account_admin && (checked ? checked.installed : !!app?.registered_version)) return 'open';
-  if (update.status === 'failed' || update.status === 'checking' || app?.cross_account_admin) return 'guided';
+  if (checked ? checked.installed : !!app?.registered_version) return 'open';
+  if (update.status === 'failed' || update.status === 'checking') return 'guided';
   return 'install';
 }
 
@@ -311,6 +312,7 @@ export class Installer {
       void this.refreshDirectory();
       if (resume === 'install' || resume === 'install-force') {
         this.expectedUpdate = app.resume_update ?? undefined;
+        if (app.resume_first_install) this.patch({ mode: 'quick' });
         void this.install(resume === 'install-force');
       }
       else if (resume === 'uninstall' || resume === 'uninstall-data') void this.uninstall(resume === 'uninstall-data');
@@ -428,6 +430,7 @@ export class Installer {
   async begin(mode: Mode, arch?: Architecture, resume = false) {
     if (this.state.screen.step !== 'welcome' || !this.state.ready || this.state.app?.auto_update_running) return;
     if (this.state.launchStatus === 'pending') return;
+    if (this.state.app?.cross_account_admin && mode === 'quick') mode = 'guided';
     this.patch({ launchStatus: 'idle', mode, targetArch: mode === 'download' ? arch : undefined });
     await this.checkEnvironment(false, resume || mode !== 'guided');
   }
@@ -493,18 +496,24 @@ export class Installer {
     }
   }
 
-  home() {
+  home(fresh = false) {
     if (!this.state.ready) return;
     this.expectedUpdate = undefined;
     if (this.state.localPackage !== null) {
       void this.backend.invoke('clear_local_msix').catch(() => {});
     }
-    if (this.state.download.status !== 'idle' || this.state.mode !== 'guided' || this.state.screen.step === 'error') {
+    if (fresh) {
+      // Supersede any startup probe and retire the obsolete task, keeping the file.
+      ++this.updateRequest;
+      this.patch({ pending: null, update: { status: 'idle' }, app: this.state.app && {
+        ...this.state.app, registered_version: null,
+      } });
+    } else if (this.state.download.status !== 'idle' || this.state.mode !== 'guided' || this.state.screen.step === 'error') {
       void this.tools({ action: 'overview' }).catch(() => {});
     }
     this.patch({ launchStatus: 'idle', mode: 'guided', targetArch: undefined, download: emptyDownload, verified: null, localPackage: null });
     this.show({ step: 'welcome' });
-    if (!this.state.app?.skip_check) void this.checkUpdate(true);
+    if (fresh || !this.state.app?.skip_check) void this.checkUpdate(!fresh);
   }
 
   back() {
@@ -664,25 +673,32 @@ export class Installer {
     }
   }
 
-  async install(forceShutdown = false, allowRepair = false) {
+  private deploymentTarget() {
+    if (this.expectedUpdate) return { expectedUpdate: this.expectedUpdate };
+    return this.state.mode === 'quick' ? { firstInstall: true } : {};
+  }
+
+  async install(forceShutdown = false, allowRepair = false, machineConfirmed = false) {
     if (this.state.mode === 'download') return;
     const current = this.state.screen;
     if (current.step === 'install' && !current.confirmClose && !current.elevation) return;
     const msg = t(this.state.locale);
+    const askScope = this.state.app?.cross_account_admin && !machineConfirmed;
     this.show({
       step: 'install',
       progress: { stage: 0, text: msg.install.reVerifying, skipped: false },
-      elevation: null,
+      elevation: askScope ? 'machine' : null,
       confirmClose: false,
       forceShutdown,
       skippedUser: false,
       skippedProvision: false,
       warnings: [],
     });
+    if (askScope) return;
     try {
-      const expectedUpdate = this.expectedUpdate;
       const result = await this.backend.invoke('install_package', {
-        forceShutdown, ...(allowRepair && { allowRepair }), ...(expectedUpdate && { expectedUpdate }),
+        forceShutdown, ...(allowRepair && { allowRepair }), ...this.deploymentTarget(),
+        ...(machineConfirmed && { machineConfirmed }),
       });
       const { screen, app } = this.getSnapshot();
       if (screen.step === 'install') {
@@ -706,6 +722,9 @@ export class Installer {
             progress: { stage: 0, text: msg.install.waitingConfirmText, skipped: false },
           },
         });
+      } else if (problem.code === 'PACKAGE_VERSION_CHANGED' || problem.code === 'REGISTRATION_CHANGED') {
+        this.expectedUpdate = undefined;
+        this.fail(problem, 'install', () => this.home(true), undefined, 'recheck');
       } else if (problem.code === 'REPAIR_REQUIRED' && screen.step === 'install') {
         this.patch({ screen: { ...screen, elevation: 'repair', progress: { ...screen.progress, text: problem.hint } } });
       } else if (problem.code === 'NEED_ELEVATION' && screen.step === 'install') {
@@ -718,7 +737,7 @@ export class Installer {
 
   confirmCloseAndInstall() {
     if (this.state.screen.step === 'install' && this.state.screen.confirmClose) {
-      void this.install(true);
+      void this.install(true, false, !!this.state.app?.cross_account_admin);
     }
   }
 
@@ -765,8 +784,8 @@ export class Installer {
 
   async elevate() {
     const { screen } = this.state;
-    if (screen.step === 'install' && screen.elevation === 'repair') {
-      return this.install(screen.forceShutdown, true);
+    if (screen.step === 'install' && (screen.elevation === 'machine' || screen.elevation === 'repair')) {
+      return this.install(screen.forceShutdown, screen.elevation === 'repair', !!this.state.app?.cross_account_admin);
     }
     if ((screen.step !== 'install' && screen.step !== 'uninstall') || screen.elevation !== 'needed') return;
     const action: ResumeAction = screen.step === 'install'
@@ -774,8 +793,7 @@ export class Installer {
       : screen.removeData ? 'uninstall-data' : 'uninstall';
     this.patch({ screen: { ...screen, elevation: 'requesting' } });
     try {
-      const expectedUpdate = screen.step === 'install' && this.expectedUpdate;
-      await this.backend.invoke('restart_elevated_cmd', { action, ...(expectedUpdate && { expectedUpdate }) });
+      await this.backend.invoke('restart_elevated_cmd', { action, ...(screen.step === 'install' && this.deploymentTarget()) });
     } catch (error) {
       if (screen.step === 'uninstall') this.uninstallFailed(appError(error, 'ELEVATION_FAILED'));
       else this.fail(error, 'install', () => this.install(), 'ELEVATION_FAILED');

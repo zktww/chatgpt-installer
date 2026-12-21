@@ -456,7 +456,7 @@ test('a first install does not require an existing registration', async () => {
   await installer.begin('quick');
   emit('download-done', { total: 100 });
   await installer.verify();
-  assert.deepEqual(calls.find(c => c.name === 'install_package')?.args, { forceShutdown: false });
+  assert.deepEqual(calls.find(c => c.name === 'install_package')?.args, { forceShutdown: false, firstInstall: true });
 });
 
 test('leaving verification discards late results from a previous task', async () => {
@@ -763,6 +763,11 @@ test('elevated install uses the actual verified result, even without a previous 
   }, { cross_account_admin: true });
   await installer.start();
   await tick();
+  const prompt = installer.getSnapshot().screen;
+  assert.ok(prompt.step === 'install' && prompt.elevation === 'machine');
+  assert.ok(!calls.some(c => c.name === 'install_package'));
+  await installer.elevate();
+  assert.deepEqual(calls.find(c => c.name === 'install_package')?.args, { forceShutdown: false, machineConfirmed: true });
   const screen = installer.getSnapshot().screen;
   assert.ok(screen.step === 'complete' && screen.provisionedOnly && screen.version === '42.1.0.0');
   await installer.launch();
@@ -861,4 +866,69 @@ test('portable rollback is explained without prompting for the same upgrade agai
   assert.equal(state.notice?.text, t('zh').notices.updateRestored);
   assert.ok(state.selfUpdateDismissed);
   assert.ok(!calls.some(c => ['update_installer', 'install_package'].includes(c.name)));
+});
+
+test('a changed target retires stale work and actively rechecks before any new deployment', async () => {
+  for (const code of ['PACKAGE_VERSION_CHANGED', 'REGISTRATION_CHANGED']) {
+    const { installer, calls } = createMockHarness({
+      take_resume_action: () => 'install-force',
+      install_package: () => { throw { code, message: 'changed' }; },
+      check_update: ({ fresh }) => ({
+        installed: true, installed_version: '1.0.0.0', latest_version: fresh ? '3.0.0.0' : '2.0.0.0',
+        has_update: true, remote_confirmed: true, note: '',
+      }),
+    }, { resume_update: '2.0.0.0', skip_check: true,
+      pending: { arch: 'x64', mode: 'guided', phase: 'install', directory: 'D:\\Cache', time: 1 } });
+    await installer.start();
+    await tick();
+    const failure = installer.getSnapshot().screen;
+    assert.ok(failure.step === 'error' && failure.source === 'install' && failure.recovery === 'recheck');
+    await failure.retry();
+    await tick();
+    assert.equal(installer.getSnapshot().screen.step, 'welcome');
+    assert.equal(homeAction(installer.getSnapshot()), 'update');
+    assert.deepEqual(calls.filter(c => c.name === 'check_update').map(c => c.args), [{ fresh: true }]);
+    assert.equal(calls.filter(c => c.name === 'install_package').length, 1);
+    assert.ok(!calls.some(c => ['discard_package', 'start_download', 'tools_action'].includes(c.name)));
+    await installer.pickLocalPackage();
+    await installer.install();
+    assert.deepEqual(calls.filter(c => c.name === 'install_package').at(-1)?.args, { forceShutdown: false });
+  }
+});
+
+test('a different admin cannot silently resume, upgrade or provision a local file after cancellation', async () => {
+  const { installer, calls } = createMockHarness({
+    take_resume_action: () => 'install',
+  }, { cross_account_admin: true, resume_update: '2.0.0.0',
+    pending: { arch: 'x64', mode: 'quick', phase: 'install', directory: 'D:\\Cache', time: 1 } });
+  await installer.start();
+  await tick();
+  installer.cancelElevation();
+  await tick();
+  const state = installer.getSnapshot();
+  assert.equal(homeAction(state), 'guided');
+  assert.equal(homeAction({ ...state, pending: null }), 'guided');
+  await installer.begin('quick');
+  assert.equal(installer.getSnapshot().screen.step, 'environment');
+  installer.home();
+  await installer.pickLocalPackage();
+  await installer.install();
+  installer.cancelElevation();
+  assert.equal(installer.getSnapshot().screen.step, 'verify');
+  assert.ok(!calls.some(c => c.name === 'install_package'));
+  await installer.install();
+  await installer.elevate();
+  assert.deepEqual(calls.find(c => c.name === 'install_package')?.args, { forceShutdown: false, machineConfirmed: true });
+});
+
+test('elevation preserves first install intent and manual reinstall remains separate', async () => {
+  const { installer, calls } = createMockHarness({
+    take_resume_action: () => 'install',
+    install_package: () => { throw { code: 'NEED_ELEVATION', message: 'Admin required' }; },
+  }, { resume_first_install: true });
+  await installer.start();
+  await tick();
+  await installer.elevate();
+  assert.deepEqual(calls.find(c => c.name === 'install_package')?.args, { forceShutdown: false, firstInstall: true });
+  assert.deepEqual(calls.find(c => c.name === 'restart_elevated_cmd')?.args, { action: 'install', firstInstall: true });
 });

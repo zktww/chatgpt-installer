@@ -203,6 +203,18 @@ try {
   await capture('offline');
   await scenario('first');
   await button('一键安装').waitFor();
+  await scenario('cross-account', 'en');
+  await button('Provision for all users').waitFor();
+  await page.getByText(/different administrator account/).waitFor();
+  assert.ok(await page.locator('.footer-inner').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await button('Cancel').click();
+  await button('Step by step').waitFor();
+  assert.equal(await button('Update Now').count(), 0);
+  await scenario('changed');
+  await button('一键更新').click();
+  await button('重新检查更新').click();
+  await button('打开 ChatGPT').waitFor();
+  assert.equal(await button('继续任务').count(), 0);
   await scenario('pause-at-end');
   await button('一键更新').click();
   await button('暂停下载').click();

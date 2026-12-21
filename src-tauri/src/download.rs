@@ -370,6 +370,10 @@ pub fn is_local_stale(url: &str, dest: &Path) -> bool {
     let Some(cdn) = head_cdn_info(url) else {
         return false;
     };
+    stale_for(dest, cdn)
+}
+
+fn stale_for(dest: &Path, cdn: CdnInfo) -> bool {
     if let Some(cdn_ver) = cdn.version.as_deref() {
         return match crate::verify::read_manifest_identity(dest) {
             // 本地包清单读不出来：文件已坏，按过期处理重新下载
@@ -385,6 +389,69 @@ pub fn is_local_stale(url: &str, dest: &Path) -> bool {
     match (cdn.etag, read_etag(&dest.with_extension("etag"))) {
         (Some(cur), Some(stored)) => cur != stored,
         _ => false,
+    }
+}
+
+// Estimate writes, never the logical length of a preallocated .part file.
+// A missing or invalid checkpoint gets no credit. Installation has a separate
+// system-drive budget that must not be reduced by a resumable download.
+fn reusable_progress(dest: &Path, meta: &crate::cdn::Metadata) -> Option<u64> {
+    use crate::maintenance::cache_file_size;
+    let tag = meta.etag.as_deref()?;
+    if !meta.ranges || tag.is_empty() || tag.starts_with("W/") || meta.length == 0 {
+        return None;
+    }
+    let len = cache_file_size(&dest.with_extension("part")).ok()??;
+    for ext in ["part.etag", "etag"] {
+        cache_file_size(&dest.with_extension(ext)).ok()?;
+    }
+    if part_etag(dest).as_deref() != Some(tag) {
+        return None;
+    }
+    let checkpoint = segments_meta_path(dest);
+    if cache_file_size(&checkpoint).ok()?.is_some() {
+        let saved: SegmentsMeta = serde_json::from_slice(&fs::read(checkpoint).ok()?).ok()?;
+        if len != meta.length || !saved.is_valid_for(meta.length, tag) {
+            return None;
+        }
+        return Some(if meta.length >= MIN_PARALLEL_BYTES {
+            saved.downloaded_bytes()
+        } else {
+            saved.contiguous_prefix()
+        });
+    }
+    (len < meta.length).then_some(len)
+}
+
+pub(crate) fn download_space(dest: &Path, head: Option<&crate::cdn::Metadata>) -> u64 {
+    let head = head.filter(|m| m.success());
+    if let Ok(Some(_)) = crate::transfer::reusable_cache_size(dest) {
+        // Match the transfer's offline cache policy without a second network probe.
+        if head.is_none_or(|m| {
+            !stale_for(
+                dest,
+                CdnInfo {
+                    version: m.version.clone(),
+                    etag: m.etag.clone(),
+                },
+            )
+        }) {
+            return 0;
+        }
+    }
+    let Some(meta) = head else {
+        return DOWNLOAD_DRIVE_BYTES;
+    };
+    let saved = reusable_progress(dest, meta).unwrap_or_default();
+    // Reserve space for checkpoints, filesystem overhead and small concurrent writes.
+    let needed = meta
+        .length
+        .saturating_sub(saved)
+        .saturating_add(64 * 1024 * 1024);
+    if saved == 0 {
+        needed.max(DOWNLOAD_DRIVE_BYTES)
+    } else {
+        needed
     }
 }
 

@@ -56,10 +56,14 @@ fn cache_for(url: &str) -> Option<&'static Cache> {
 }
 
 pub fn cached_version(url: &str) -> Option<String> {
+    cached_metadata(url)?.version
+}
+
+pub fn cached_metadata(url: &str) -> Option<Metadata> {
     let cache = cache_for(url)?.try_lock().ok()?;
     let (key, time, meta) = cache.as_ref()?;
     if key == url && time.elapsed() < TTL {
-        meta.version.clone()
+        Some(meta.clone())
     } else {
         None
     }

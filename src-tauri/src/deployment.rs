@@ -366,8 +366,10 @@ pub struct InstallResult {
     pub already_current: bool,
 }
 
+#[derive(Clone, Copy)]
 enum InstallIntent<'a> {
     Install,
+    FirstInstall,
     Upgrade(&'a str),
     Scheduled(&'a str),
 }
@@ -378,8 +380,13 @@ pub fn install_scoped(
     allow_repair: bool,
     scope: Scope,
     expected_update: Option<&str>,
+    first_install: bool,
 ) -> Result<InstallResult, AppError> {
-    let intent = expected_update.map_or(InstallIntent::Install, InstallIntent::Upgrade);
+    let intent = match expected_update {
+        Some(version) => InstallIntent::Upgrade(version),
+        None if first_install => InstallIntent::FirstInstall,
+        None => InstallIntent::Install,
+    };
     install(app, force_shutdown, allow_repair, scope, intent)
 }
 
@@ -424,10 +431,14 @@ fn verify_upgrade_target(package: &str, expected: Option<&str>) -> Result<(), Ap
     Ok(())
 }
 
+fn explicit_reinstall(scope: Scope, intent: InstallIntent<'_>) -> bool {
+    scope == Scope::Default && matches!(intent, InstallIntent::Install)
+}
+
 fn registration_current(
     installed: Option<&str>,
     package: &str,
-    scope: Scope,
+    reinstall: bool,
     expected: Option<&str>,
 ) -> Result<bool, AppError> {
     verify_upgrade_target(package, expected)?;
@@ -441,7 +452,7 @@ fn registration_current(
         Some(std::cmp::Ordering::Greater) => Err(AppError::from_deploy_output("0x80073D06")),
         // A concurrent Store update can finish while the helper is downloading.
         // Keep reinstall available only as an explicit, separate action.
-        Some(std::cmp::Ordering::Equal) => Ok(scope == Scope::User || expected.is_some()),
+        Some(std::cmp::Ordering::Equal) => Ok(!reinstall || expected.is_some()),
         Some(std::cmp::Ordering::Less) => Ok(false),
         None => Err(crate::install::unknown_registration()),
     }
@@ -456,7 +467,7 @@ fn install(
 ) -> Result<InstallResult, AppError> {
     let scheduled = matches!(intent, InstallIntent::Scheduled(_));
     let expected = match intent {
-        InstallIntent::Install => None,
+        InstallIntent::Install | InstallIntent::FirstInstall => None,
         InstallIntent::Upgrade(version) | InstallIntent::Scheduled(version) => Some(version),
     };
     let admin = is_admin();
@@ -495,7 +506,8 @@ fn install(
     check_policy()?;
     // Interactive reinstallations can ask for consent before another long
     // verification or staging pass. Explicit scopes first check for a no-op.
-    if scope == Scope::Default && expected.is_none() {
+    let reinstall = explicit_reinstall(scope, intent);
+    if reinstall && !cross_account {
         require_idle(force_shutdown, false)?;
     }
     if scope == Scope::Machine || (cross_account && scope == Scope::Default) {
@@ -533,7 +545,7 @@ fn install(
 
     // A registry hint can outlive an uninstall or lag an update during download.
     let installed = crate::install::confirmed_user_version()?;
-    if registration_current(installed.as_deref(), &info.version, scope, expected)? {
+    if registration_current(installed.as_deref(), &info.version, reinstall, expected)? {
         push_log(app, "[install] version already registered, no changes");
         return Ok(InstallResult {
             version: info.version,
@@ -636,9 +648,8 @@ mod tests {
 
     #[test]
     fn interactive_upgrades_recheck_the_manifest_and_skip_concurrent_updates() {
-        let update = |installed, file| {
-            registration_current(installed, file, Scope::Default, Some("2.0.0.0"))
-        };
+        let update =
+            |installed, file| registration_current(installed, file, false, Some("2.0.0.0"));
         assert!(update(Some("2.0.0.0"), "2.0.0.0").unwrap());
         assert!(!update(Some("1.0.0.0"), "2.0.0.0").unwrap());
         assert_eq!(
@@ -650,9 +661,8 @@ mod tests {
 
     #[test]
     fn scheduled_updates_require_the_expected_signed_version_and_an_older_registration() {
-        let current = |installed, package| {
-            registration_current(installed, package, Scope::User, Some("2.0.0.0"))
-        };
+        let current =
+            |installed, package| registration_current(installed, package, false, Some("2.0.0.0"));
         assert!(!current(Some("1.9.0.0"), "2.0.0.0").unwrap());
         assert!(current(Some("2.0.0.0"), "2.0.0.0").unwrap());
         assert_eq!(
@@ -676,8 +686,23 @@ mod tests {
     }
 
     #[test]
+    fn store_install_during_first_download_skips_reinstall_and_shutdown() {
+        let reinstall = explicit_reinstall(Scope::Default, InstallIntent::FirstInstall);
+        assert!(!reinstall);
+        assert!(registration_current(Some("2.0.0.0"), "2.0.0.0", reinstall, None).unwrap());
+        assert!(!registration_current(None, "2.0.0.0", reinstall, None).unwrap());
+    }
+
+    #[test]
     fn explicit_user_deployments_skip_same_version_but_manual_reinstalls_remain_available() {
-        let current = |version, scope| registration_current(version, "2.0.0.0", scope, None);
+        let current = |version, scope| {
+            registration_current(
+                version,
+                "2.0.0.0",
+                explicit_reinstall(scope, InstallIntent::Install),
+                None,
+            )
+        };
         assert!(!current(None, Scope::User).unwrap());
         assert!(!current(Some("1.0.0.0"), Scope::User).unwrap());
         assert!(current(Some("2.0.0.0"), Scope::User).unwrap());
