@@ -1403,7 +1403,7 @@ mod tests {
         let calls_clone = Arc::clone(&catalog_calls);
 
         let server = std::thread::spawn(move || {
-            for _ in 0..5 {
+            for _ in 0..6 {
                 let Ok((mut stream, _)) = listener.accept() else {
                     break;
                 };
