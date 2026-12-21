@@ -90,6 +90,14 @@ In GA4, compare `mobile_link_open` and `mobile_link_download` for desktop device
 
 Compare guide landing pages and `guide_click` with search impressions and clicks in Search Console. For a new page, verify the public URL and sitemap entry before interpreting an absence of traffic.
 
+### IndexNow
+
+Run `node scripts/indexnow.mjs` to preview all URLs offline. Set `BEFORE_SHA` to the full previous commit SHA to preview the changes up to HEAD. On pushes to main, the IndexNow workflow checks the live key file, XML sitemap and changed HTML before notifying Bing. Removed URLs must return 404 or 410. A production mismatch stops submission. If the deployment was delayed, rerun the failed job once it is live.
+
+Use **Actions → IndexNow → Run workflow** on main for initial submission of the entire sitemap. HTTP 200 confirms receipt and 202 means key validation is pending. Check indexing separately in the webmaster tools. Google discovers the pages through the submitted XML sitemap.
+
+Keep the random 32-character lowercase hex key in the repository Actions secret `INDEXNOW_KEY`. To rotate, compute the SHA-256 digest of the key without a trailing newline, update the digest in `website/api/indexnow.mjs` and replace the secret at deployment. The root rewrite serves the verification text only for the matching filename. Keep the key and filename out of commits and logs.
+
 ## License
 
 By contributing to this repository, you agree that your contributions will be licensed under the [MIT License](LICENSE).
