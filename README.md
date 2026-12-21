@@ -2,11 +2,11 @@
 
 独立开源的 Windows 安装助手。它从 OpenAI 下载官方 ChatGPT 桌面版，在本机验签后安装或更新，无需打开 Microsoft Store。助手与 OpenAI、Microsoft 无隶属关系。
 
-[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.8.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
+[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.8.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
 
 **简体中文** · [English](README_EN.md) · [官方网站](https://installer.zktww.cn/?lang=zh) · [安装指南](https://installer.zktww.cn/?lang=zh#guides) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
-**[v1.8.0 更新说明](docs/release-notes-v1.8.0.md)** · 首页可一键安装或仅下载，网络中断后可继续任务。安装遇阻时，[安装诊断](#任务恢复诊断和缓存)会把需要处理的问题排在前面。多台电脑可参考[离线部署指南](docs/enterprise-deployment.md)。
+**[v1.8.1 更新说明](docs/release-notes-v1.8.1.md)** · 暂停时即使下载刚好完成，助手也会保留文件，等你确认再继续。一键更新会复查版本，换用其他管理员账户时会先请你确认安装范围。
 
 ![安装助手首页，提供分步安装、安装本地包、仅下载和一键安装](website/assets/screenshot-home.png)
 
@@ -35,7 +35,7 @@
 >
 > **架构要求**　两种助手均为 x64 程序。ARM64 电脑需要系统支持 x64 模拟运行。助手可下载原生 ARM64 版 ChatGPT。
 >
-> **从旧版升级助手** 时，退出便携版后替换 EXE，或直接运行新版安装向导。无需卸载 ChatGPT。v1.8.0 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
+> **从旧版升级助手** 时，退出便携版后替换 EXE，或直接运行新版安装向导。无需卸载 ChatGPT。v1.8.1 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
 
 ---
 
@@ -63,7 +63,7 @@
 - **最小权限原则 + 跨账号 UAC 无缝接力**：
   - 默认以普通用户权限安装，不弹 UAC；
   - 需要管理员权限时先请求提权。修复本地旁加载或恢复部署服务前会再次确认，安装助手不会改写组织策略。静默模式如需人工处理会返回退出码 2。
-  - **企业/标准用户跨账号提权保护**：当标准用户借用另一个管理员账号通过 UAC 提权时，自动将原用户的安装包暂存至 `%ProgramData%` 二次验签后执行整机预置，既无需重复下载 700 MB 安装包，也不会把应用错装到管理员个人账户名下。
+  - **跨账户提权**。如果使用另一个管理员账户通过 UAC，助手会说明整机预置会影响哪些用户。确认后才会继续，原账户可能需要重新登录。只想为自己安装时，请退出并用原账户重新打开助手。
 - **卸载结果复查**：卸载后检查应用包和整机预置。可选清理仅针对原账号的 ChatGPT 包数据，保留其他 OpenAI 应用目录。
 - **轻量 Windows 11 Fluent 2 双语体验**：采用 Fluent UI React v9 构建，便携单文件版约 6.9 MB（安装向导版约 2.4 MB），原生支持**简体中文 / English 双语界面**（默认跟随系统语言，支持顶部栏与设置内实时切换），自适应系统浅色 / 深色主题（首帧无白屏闪烁）；版本查询、管理员检测、CPU 架构、部署服务和磁盘空间读取均走原生 Win32 / 注册表毫秒级完成，诊断日志导出前自动脱敏隐藏本地用户名。
 
@@ -128,7 +128,7 @@
 
 ---
 
-### main 分支的行为变化（尚未发布）
+## v1.8.1 的下载与安装行为
 
 - 若下载期间商店已装好同一版本，一键安装会跳过重复安装和关闭应用的提示。仍可主动选择重新安装。
 - 若安装前检测到更新包版本或账户注册状态已变化，可选择“重新检查更新”。助手会保留安装包，重新查询后等待确认。

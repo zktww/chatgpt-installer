@@ -42,14 +42,14 @@
   <meta property="og:url" content="https://installer.zktww.cn/en/">
   <meta property="og:title" content="ChatGPT Desktop Installer — Official ChatGPT on Windows Without Microsoft Store">
   <meta property="og:description" content="Direct download from OpenAI's CDN with 4-layer local signature verification, resumable 700MB+ MSIX transfers, Windows LTSC &amp; ARM64 support. MIT open-source, 6.9 MB portable .exe.">
-  <meta property="og:image" content="https://installer.zktww.cn/assets/og-card-en.png?v=1.8.0">
+  <meta property="og:image" content="https://installer.zktww.cn/assets/og-card-en.png?v=1.8.1">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
 
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="ChatGPT Desktop Installer — Official ChatGPT on Windows Without Microsoft Store">
   <meta name="twitter:description" content="Direct OpenAI CDN download · 4-step Authenticode verification · Resumable MSIX · Windows 10/11 &amp; LTSC">
-  <meta name="twitter:image" content="https://installer.zktww.cn/assets/og-card-en.png?v=1.8.0">
+  <meta name="twitter:image" content="https://installer.zktww.cn/assets/og-card-en.png?v=1.8.1">
 
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
@@ -68,13 +68,13 @@
         "inLanguage": ["zh-CN", "en"],
         "softwareRequirements": "x64 processor or ARM64 Windows with x64 emulation",
         "operatingSystem": "Windows 10 (19041+), Windows 11",
-        "softwareVersion": "1.8.0",
+        "softwareVersion": "1.8.1",
         "fileSize": "6.9 MB",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://installer.zktww.cn/en/",
         "downloadUrl": "https://installer.zktww.cn/dl/chatgpt-installer.exe",
         "releaseNotes": "https://github.com/zktww/chatgpt-installer/releases/latest",
-        "screenshot": "https://installer.zktww.cn/assets/screenshot-home-en.png?v=1.8.0",
+        "screenshot": "https://installer.zktww.cn/assets/screenshot-home-en.png?v=1.8.1",
         "image": "https://installer.zktww.cn/assets/icon.png",
         "description": "Independent open-source Windows utility that downloads the official ChatGPT desktop MSIX directly from OpenAI's CDN, verifies Authenticode signatures locally, and installs or updates it without Microsoft Store.",
         "offers": {
@@ -136,7 +136,7 @@
             "name": "What should I do if Windows SmartScreen appears on first launch?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Both v1.8.0 helper EXEs are unsigned. If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation."
+              "text": "Both v1.8.1 helper EXEs are unsigned. If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation."
             }
           },
           {
@@ -185,7 +185,7 @@
       <div class="wrap">
         <div>
           <a class="pill" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">
-            <b>Installer <span hidden data-release-tag>v1.8.0</span></b>
+            <b>Installer <span hidden data-release-tag>v1.8.1</span></b>
             <span class="pc-only">Release notes and checksums</span>
             <span class="h5-only">Release notes</span>
           </a>
@@ -241,8 +241,8 @@
             <div class="ctl" aria-hidden="true"><span>—</span><span>☐</span><span>✕</span></div>
           </div>
           <picture>
-            <source srcset="/assets/screenshot-home-en.webp?v=1.8.0" type="image/webp">
-            <img src="/assets/screenshot-home-en.png?v=1.8.0" width="1880" height="1240" fetchpriority="high" alt="ChatGPT Installer home screen with version status, Step by step, Local .msix, Download only and Install Now options">
+            <source srcset="/assets/screenshot-home-en.webp?v=1.8.1" type="image/webp">
+            <img src="/assets/screenshot-home-en.png?v=1.8.1" width="1880" height="1240" fetchpriority="high" alt="ChatGPT Installer home screen with version status, Step by step, Local .msix, Download only and Install Now options">
           </picture>
         </div>
       </div>
@@ -298,7 +298,7 @@
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
               <b>No Store dependency &amp; guided sideloading setup</b>
-              <p>Installs per user by default and asks before changing local settings. Group Policy is respected.</p>
+              <p>The helper tries a per-user install first. If you switch to a different administrator account, it asks before provisioning for all users. Group Policy still applies.</p>
             </div>
           </div>
 
@@ -310,7 +310,7 @@
             <svg class="arrow" width="36" height="20" viewBox="0 0 36 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 10h26m0 0-5-5m5 5-5 5"/></svg>
             <div class="good">
               <b>Resume interrupted downloads</b>
-              <p>See when the next retry starts and how much data can be reused. After reopening the helper, choose Resume task. If the package changed, the helper explains why it needs to restart.</p>
+              <p>Choose Resume task after reopening the helper. If the source file changed, you may need to start over. If a download finishes as you pause it, the helper saves it and waits for you to start verification.</p>
             </div>
           </div>
 
@@ -571,7 +571,7 @@
           </details>
           <details>
             <summary>What should I do if Windows SmartScreen appears on first launch?</summary>
-            <p>Both v1.8.0 helper EXEs are unsigned. If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation.</p>
+            <p>Both v1.8.1 helper EXEs are unsigned. If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation.</p>
           </details>
           <details>
             <summary>Will updating sign me out or erase local chat history?</summary>
@@ -594,7 +594,7 @@
         <div class="band-actions">
           <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe?version=1.8.0">Download for Windows</a>
           <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/en/?utm_source=mobile&amp;utm_medium=copy" data-done="Copied Link" data-toast="Copied installer.zktww.cn/en/ — open on your PC">Copy Link for PC</button>
-          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener"><span>Release Notes <span hidden data-release-tag>v1.8.0</span></span></a>
+          <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener"><span>Release Notes <span hidden data-release-tag>v1.8.1</span></span></a>
         </div>
       </div>
     </div>

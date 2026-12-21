@@ -12,7 +12,7 @@
 - Installer release SHA-256 checksums: https://installer.zktww.cn/dl/SHA256SUMS.txt
 - GitHub Release Portable Download: https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe
 - WinGet initial submission under review · https://github.com/microsoft/winget-pkgs/pull/482214
-- Current Version: v1.8.0
+- Current Version: v1.8.1
 - Supported OS: Windows 10 (build 19041+) or Windows 11. LTSC and managed PCs need working app deployment components and a policy that permits installation.
 - ChatGPT packages: x64 & ARM64 (auto-detected via Win32 `IsWow64Process2`)
 - UI Languages: Native English & Simplified Chinese (auto-detected from Windows UI language, switchable in-app)
@@ -20,14 +20,14 @@
 ## 解决的核心问题 (Problems Solved)
 
 1. **无需微软商店**。选择「一键安装」或「一键更新」，助手从 OpenAI 官方 CDN (`persistent.oaistatic.com/codex-app-prod/`) 获取与本机匹配的原版安装包。选择「分步安装」可逐步查看检测和校验结果。
-2. **断点续传**。断线时显示重试倒计时和可复用的下载进度。重新打开助手后可选「继续任务」。如果源包已变化，需要重新下载。恢复安装会再次验签并等待确认。
+2. **断点续传**。断线时显示重试倒计时和可复用的下载进度。重新打开助手后可选「继续任务」。如果源包已变化，需要重新下载。恢复安装会再次验签并等待确认。若暂停时下载恰好完成，助手会保留文件，等待用户主动开始校验。
 3. **安装前在本机校验 MSIX**。直接拖入本地包也会执行以下四项检查。
    - `Get-AuthenticodeSignature` 数字签名状态必须为 `Valid`
    - 签名证书发布者 `Subject` 中的 CN 匹配 OpenAI 发布者标识 (`CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B`)
    - 签名证书颁发者 `Issuer` 中的组织名匹配 `O=Microsoft Corporation`
    - 解析 `AppxManifest.xml`，核对 `OpenAI.Codex` 包身份、发布者与目标架构
 4. **设置 → 安装诊断**。优先展示未通过项和提醒，处理后可重新检测。「预览反馈内容」默认仅包含问题摘要，可选日志，复制前可编辑，助手不会自动发送。
-5. **安装与更新**。关闭 ChatGPT、请求管理员权限或修复系统设置前会等待确认。遇到组织策略限制请联系管理员。原位更新不主动清理应用数据，更新后可能需要重新登录。
+5. **安装与更新**。关闭 ChatGPT、请求管理员权限或修复系统设置前会等待确认。一键更新会复查目标版本。换用其他管理员账户时，整机预置前需确认。遇到组织策略限制请联系管理员。原位更新不主动清理应用数据，更新后可能需要重新登录。
 6. **定时更新 ChatGPT**。默认关闭。可选每 1、3 或 7 天检查一次，仅提醒或自动安装已确认的新版本。
 7. **仅下载与离线部署**。首页「仅下载」会保存已验签的 MSIX，不执行安装。「设置 → 安装包与缓存」可为其他电脑准备 x64 或 ARM64 包。导出离线套件时会联网获取授权文件。
 

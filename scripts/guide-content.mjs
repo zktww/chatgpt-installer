@@ -21,7 +21,7 @@ export const guides = [
       sections: [
         ['检查电脑', '按 Win + R，输入 winver，确认 Windows 10 的内部版本号至少为 19041，或使用 Windows 11。下载和安装都在系统盘时，建议至少留出 4 GB。两种助手 EXE 都是 x64 程序，ARM64 电脑需要能运行 x64 应用。'],
         ['选择便携版或安装向导', '便携版可以直接打开。需要把助手安装到电脑上、以后从开始菜单启动时，选安装向导。两者都需要另行下载 ChatGPT，向导完成后还要打开助手。'],
-        ['核对助手文件', '从项目发布页找到同版本的 SHA256SUMS.txt。在下载目录打开 PowerShell，运行下方命令，将 Hash 与便携版文件名所在行比较。若使用向导，请换成实际文件名。v1.8.0 的助手 EXE 未签名，来源不明或摘要不符时请勿运行。', verify],
+        ['核对助手文件', '从项目发布页找到同版本的 SHA256SUMS.txt。在下载目录打开 PowerShell，运行下方命令，将 Hash 与便携版文件名所在行比较。若使用向导，请换成实际文件名。v1.8.1 的助手 EXE 未签名，来源不明或摘要不符时请勿运行。', verify],
         ['安装并验证', '在目标账户下打开助手，选择「一键安装」。助手会下载通常超过 700 MB 的官方 MSIX 并在本机验签。想逐项查看结果可选「分步安装」。完成后从开始菜单打开 ChatGPT，用自己的账户登录。']
       ],
       sources: [['项目发布文件及校验清单', releases], ['OpenAI 的 Windows 应用说明', openai]]
@@ -33,7 +33,7 @@ export const guides = [
       sections: [
         ['Check your PC', 'Press Win + R and enter winver. The helper requires Windows 10 build 19041 or later, or Windows 11. Allow 4 GB if you download and install on the system drive. Both helper builds are x64 and need x64 emulation on ARM64 PCs.'],
         ['Choose portable or setup', 'The portable EXE runs directly. Choose the setup wizard to keep the helper in your Start menu. After setup, open the helper to install ChatGPT itself.'],
-        ['Check the helper file', 'Find SHA256SUMS.txt for the same release on GitHub. Open PowerShell in the download folder and compare the Hash below with the portable filename entry. For setup, substitute the actual filename. The v1.8.0 helper EXEs are unsigned. Stop if the source is unknown or the hash differs.', verify],
+        ['Check the helper file', 'Find SHA256SUMS.txt for the same release on GitHub. Open PowerShell in the download folder and compare the Hash below with the portable filename entry. For setup, substitute the actual filename. The v1.8.1 helper EXEs are unsigned. Stop if the source is unknown or the hash differs.', verify],
         ['Install and check the result', 'Open the helper as the intended Windows user. Choose Install Now to download and verify the official MSIX, typically over 700 MB. Use Step by step to review each stage. Once complete, open ChatGPT from Start and sign in with your own account.']
       ],
       sources: [['Release files and checksums', releases], ['OpenAI Windows app guide', openai]]
@@ -159,6 +159,7 @@ export const guides = [
       intro: '助手首页显示的是 ChatGPT 应用版本。安装助手本身有独立的版本号和发布文件。更新助手不会替你完成 ChatGPT 的更新。',
       sections: [
         ['立即检查', '使用平时运行 ChatGPT 的 Windows 账户打开助手，选择「检查更新」。出现「一键更新」时先保存工作。确认安装完成后重开助手，核对本机版本。原位更新不主动清理数据，可能需要重新登录。'],
+        ['为什么需要重新检查更新？', '下载期间，商店可能已更新了本机应用。如果安装状态发生变化，选择「重新检查更新」。助手会保留安装包并重新查版。如果已是同一版本，可直接退出。'],
         ['只想知道有没有新版', '在便携版目录执行下方命令。退出码 0 表示已确认是最新版本，10 表示有新版或尚未安装，1 表示无法确认或检查失败。结合 installed 字段区分首次安装与升级。', String.raw`.\chatgpt-installer.exe --check --json | ConvertFrom-Json`],
         ['设置定时提醒', '在「设置 → ChatGPT 自动更新」选择仅提醒或自动下载安装，周期可选 1、3、7 天。定时更新默认关闭。担心中断工作时可选仅提醒，在方便的时间手动确认。'],
         ['升级安装助手', '在项目发布页找到新版本及同版摘要。未签名的便携版和安装向导版请手动下载并核对摘要。先关闭旧助手，再打开新版。无需为此卸载 ChatGPT。']
@@ -171,6 +172,7 @@ export const guides = [
       intro: 'The version on the home screen belongs to the ChatGPT app. The installer has its own release number. Updating the helper alone leaves ChatGPT unchanged.',
       sections: [
         ['Check now', 'Open the helper as your usual Windows user and choose Check Now. Save work before choosing Update Now. Reopen the helper to check the installed version. In-place updates preserve app data by design, but you may need to sign in again.'],
+        ['Why check again?', 'The Store may have updated ChatGPT while the package was downloading. If the installation changed, choose Check for updates again. The helper keeps your download and checks the version again. If the versions match, you can exit.'],
         ['Check without installing', 'Run this in the portable helper folder. Exit code 0 means current, 10 means an update or first install is available, and 1 means the check failed or could not confirm the version. Use installed to distinguish a new install from an upgrade.', String.raw`.\chatgpt-installer.exe --check --json | ConvertFrom-Json`],
         ['Schedule reminders', 'Open Settings → ChatGPT Auto-Update. Choose reminders or automatic installation every 1, 3 or 7 days. Scheduling starts off. Choose reminders to control when updates run.'],
         ['Upgrade the helper separately', 'Find the release and its matching checksums on GitHub. For unsigned portable builds and setup installations, download manually and compare the digest. Close the old helper before opening the new one. Leave ChatGPT installed.']

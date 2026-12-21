@@ -2,11 +2,11 @@
 
 An independent, open-source Windows installer. It downloads ChatGPT from OpenAI, verifies the package on your PC and installs or updates it without opening Microsoft Store. The project is unaffiliated with OpenAI and Microsoft.
 
-[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.8.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
+[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.8.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
 
 [简体中文](README.md) · **English** · [Official Website](https://installer.zktww.cn/en/) · [Installation guides](https://installer.zktww.cn/en/#guides) · [Direct Portable Download (.exe)](https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [Quick Start](#quick-start) · [Common Error Codes](#common-error-codes) · [Issues](../../issues)
 
-**[What's new in v1.8.0](docs/release-notes-v1.8.0.md#english)** · Install now, save a verified package for later, or resume an interrupted download. [Diagnostics](#recovery-and-maintenance) lists blockers first. For multiple PCs, see the [offline deployment guide](docs/enterprise-deployment.md).
+**[What's new in v1.8.1](docs/release-notes-v1.8.1.md#english)** · If a download finishes as you pause it, the helper saves the file and waits for you. It also rechecks versions before updating ChatGPT and asks before provisioning for all users under a different administrator account.
 
 ![The home screen offers Step by step, Local .msix, Download only and Install Now](website/assets/screenshot-home-en.png)
 
@@ -35,7 +35,7 @@ An independent, open-source Windows installer. It downloads ChatGPT from OpenAI,
 >
 > **Architecture** Both helper EXEs are x64 programs. ARM64 PCs need x64 emulation to run the helper, which can download native ARM64 ChatGPT packages.
 >
-> **To upgrade the helper**, close the portable app and replace its EXE, or run the new setup wizard. You can keep ChatGPT installed. Both v1.8.0 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
+> **To upgrade the helper**, close the portable app and replace its EXE, or run the new setup wizard. You can keep ChatGPT installed. Both v1.8.1 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
 
 ---
 
@@ -63,7 +63,7 @@ Whether downloaded online or selected offline via **"Local `.msix`…"** / **dra
 - **Least-Privilege & Cross-Account UAC Handover**:
   - Attempts standard-user registration first without UAC;
   - Requests elevation when necessary and asks before repairing local deployment services or enabling sideloading. Explicit Group Policy restrictions are respected. Silent installation returns exit code 2 when confirmation is required.
-  - **Cross-account elevation safety**: When a standard user elevates with a separate administrator account, stages the package in `%ProgramData%` with secondary signature verification and provisions machine-wide without polluting the administrator's personal profile or re-downloading 700 MB.
+  - **Using a different administrator account**. The helper asks before provisioning ChatGPT for all users on the PC. The original user may need to sign in again. For a personal installation, exit and reopen the helper as the original user.
 - **Verified removal** checks both app registration and machine-wide provisioning. Optional cleanup targets only the original user’s ChatGPT package data.
 - **Native Windows 11 Fluent 2 Bilingual UI**: Built with Rust, Tauri v2, and Fluent UI React v9 (~6.9 MB portable single `.exe`, ~2.4 MB NSIS setup). Auto-adapts to **English / Simplified Chinese** and system light/dark themes without startup white flash, with automatic PII username redaction in diagnostic logs.
 
@@ -123,7 +123,7 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 
 ---
 
-### Changes on main (unreleased)
+## Downloads and installation in v1.8.1
 
 - If the Store installs the same version during a first download, Install Now skips reinstallation and the prompt to close ChatGPT. You can still choose Reinstall.
 - If the package version or account registration changes, choose **Check for updates again**. The helper keeps the package and waits for a new decision.
