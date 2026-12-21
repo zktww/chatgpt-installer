@@ -1,6 +1,6 @@
 # <img src="src-tauri/icons/icon.png" width="34" height="34" align="top" alt="" /> ChatGPT Desktop Installer for Windows
 
-An independent, open-source Windows installer. It downloads ChatGPT from OpenAI, verifies the package on your PC and installs or updates it without opening Microsoft Store. The project is unaffiliated with OpenAI and Microsoft.
+An independent, open-source Windows installer. It compares the latest official ChatGPT desktop release across OpenAI's CDN and Microsoft Store, verifies the package locally on your PC, and installs or updates it without opening the Microsoft Store app. The project is unaffiliated with OpenAI and Microsoft.
 
 [![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.8.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller?lang=en) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
 

@@ -77,16 +77,16 @@ export function createDemoBackend(): InstallerBackend {
       if (check.id === 'net' && blocked) {
         check.status = 'fail';
         check.detail = tr(
-          '无法连接官方 CDN。请检查网络和代理设置，确认可以访问 persistent.oaistatic.com 后重新检测。',
-          'Could not connect to the official CDN. Check your network and proxy settings, then make sure your device can reach persistent.oaistatic.com before running diagnostics again.',
+          '无法连接双官方源（OpenAI CDN 与 Microsoft Store 均不可达）。请检查网络和代理设置后重新检测。',
+          'Could not reach either official source (OpenAI CDN or Microsoft Store). Check your network and proxy settings, then run diagnostics again.',
         );
       }
     }
     checks.push(
-      { id: 'dns', title: 'DNS', detail: 'persistent.oaistatic.com · 4 ms', status: 'ok' },
+      { id: 'dns', title: 'DNS', detail: 'persistent.oaistatic.com · displaycatalog.mp.microsoft.com · 4 ms', status: 'ok' },
       { id: 'proxy', title: tr('系统与环境代理', 'System and environment proxy'),
         detail: blocked
-          ? tr('检测到代理配置，请确认代理可用并允许访问官方 CDN。', 'Check the configured proxy and its access to the official CDN.')
+          ? tr('检测到代理配置，请确认代理可用并允许访问 OpenAI CDN 或 Microsoft Store。', 'Check the configured proxy and its access to OpenAI CDN or Microsoft Store.')
           : tr('未发现显式代理配置。', 'No explicit proxy configuration detected.'),
         status: blocked ? 'warn' : 'ok' },
       { id: 'components', title: 'PowerShell / Authenticode',

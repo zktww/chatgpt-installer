@@ -15,8 +15,8 @@ Only the latest minor release series receives security updates and bug fixes. Be
 
 `chatgpt-installer` is an independent open-source Windows utility. Its threat model is designed around **verifiable cryptographic trust** rather than trusting third-party servers:
 
-1. **Zero Backend & Zero Telemetry**: The client contains no analytics SDKs, crash uploaders, or third-party package relays. All ChatGPT MSIX packages are fetched directly over HTTPS (system SChannel TLS) from OpenAI's official distribution origin (`https://persistent.oaistatic.com/codex-app-prod/`).
-2. **Mandatory 4-Step Local Package Verification**: Every downloaded or user-supplied `.msix` file is verified locally on the user's machine before deployment (and re-verified after staging when running cross-account UAC elevation):
+1. **Zero Backend & Zero Telemetry**: The client contains no analytics SDKs, crash uploaders, or third-party package relays. All ChatGPT MSIX packages are fetched directly over HTTPS (system SChannel TLS) from two official distribution origins: OpenAI's official CDN (`https://persistent.oaistatic.com/codex-app-prod/`) and Microsoft Store's official catalog / SFS endpoints (`displaycatalog.mp.microsoft.com` and `sfsclient.delivery.mp.microsoft.com` for Product ID `9PLM9XGG6VKS`, strictly enforced over `https://*.delivery.mp.microsoft.com` with temporary signed query parameters stripped from logs and error messages).
+2. **Mandatory Local Package Verification**: Packages fetched from Microsoft Store first verify exact byte length and full-file `SHA-256` against the matching DisplayCatalog and SFS digests before finalizing. Every downloaded or user-supplied `.msix` file is then verified locally on the user's machine before deployment (and re-verified after staging when running cross-account UAC elevation):
    - Windows Authenticode signature status must equal `Valid`;
    - Signer certificate subject must contain exact RDN `CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B` (OpenAI's official Microsoft Store publisher ID);
    - Signer certificate issuer must belong to `O=Microsoft Corporation` (Microsoft Marketplace Code Signing CA);
@@ -49,8 +49,8 @@ Please include affected version(s), Windows build/architecture, reproduction ste
 
 ### 安全架构与信任边界
 
-1. **纯客户端、零遥测**：客户端不包含任何统计埋点、日志上传或第三方安装包中转服务器，仅通过系统原生 TLS 直连 OpenAI 官方分发源（`https://persistent.oaistatic.com/codex-app-prod/`）拉取原版 MSIX。
-2. **强制四重本地密码学验签**：无论是在线下载还是拖入本地 `.msix` 文件，安装前均在本机强制核验 Authenticode 数字签名有效性、OpenAI 官方发布者精确 RDN（`CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B`）、微软根证书链（`O=Microsoft Corporation`）以及包内 `AppxManifest.xml` 身份与架构；跨账号 UAC 提权暂存至 `%ProgramData%` 后还会对暂存副本做二次验签以消除 TOCTOU 风险。
+1. **纯客户端、零遥测**：客户端不包含任何统计埋点、日志上传或第三方安装包中转服务器，仅通过系统原生 TLS 直连两大官方分发源拉取原版 MSIX——OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/`）与 Microsoft Store 官方目录及 SFS 分发接口（`displaycatalog.mp.microsoft.com` / `sfsclient.delivery.mp.microsoft.com`，ProductId `9PLM9XGG6VKS`，强制白名单校验 `https://*.delivery.mp.microsoft.com` 并自动剥离日志与报错中的临时签名查询参数）。
+2. **强制四重本地密码学验签（含商店源 SHA-256 完整性核验）**：从 Microsoft Store 下载的分片在转正前会先核对完整文件大小及目录与 SFS 双端一致的 `SHA-256` 摘要；无论是在线下载还是拖入本地 `.msix` 文件，安装前均在本机强制核验 Authenticode 数字签名有效性、OpenAI 官方发布者精确 RDN（`CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B`）、微软根证书链（`O=Microsoft Corporation`）以及包内 `AppxManifest.xml` 身份与架构；跨账号 UAC 提权暂存至 `%ProgramData%` 后还会对暂存副本做二次验签以消除 TOCTOU 风险。
 3. **GitHub Actions 构建溯源与校验和**：所有官方发布二进制均在只读隔离的 GitHub Actions 环境中编译，附带 `SHA256SUMS.txt` 校验和文件与 GitHub OIDC 构建溯源证明（可通过 `gh attestation verify <文件名>.exe --repo zktww/chatgpt-installer` 离线核验）。
 4. **诊断内容预览**。默认摘要不含日志和文件路径。可选的日志导出会遮盖常见 Windows 用户目录、网络共享的主机和共享名、链接凭据及查询参数。本机原始日志可能含个人信息。分享前请检查预览内容，移除残留的敏感信息。
 

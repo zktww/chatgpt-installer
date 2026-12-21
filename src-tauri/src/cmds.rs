@@ -187,6 +187,7 @@ fn append_log_file(app: &AppHandle, line: &str) {
 }
 
 pub(crate) fn push_log(app: &AppHandle, line: &str) {
+    let line = redact_url_secrets(line);
     let line = format!("[{:>7.1}s] {}", started_at().elapsed().as_secs_f32(), line);
     if let Some(state) = app.try_state::<LogState>() {
         if let Ok(mut log) = state.mem.lock() {

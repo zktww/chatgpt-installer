@@ -79,9 +79,18 @@ fn redact_users_dir_segments(input: &str) -> String {
     out
 }
 
+fn is_scheme_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.')
+}
+
+fn has_open_paren(prefix: &str) -> bool {
+    let trimmed = prefix.trim_end_matches(|c: char| is_scheme_byte(c as u8));
+    trimmed.len() < prefix.len() && trimmed.ends_with('(')
+}
+
 // Network errors may include a proxy URL or a signed CDN redirect. Preserve
 // ordinary source URLs, but never share URL credentials, queries or fragments.
-fn redact_network_locations(input: &str) -> String {
+fn redact_locations(input: &str, redact_unc: bool) -> String {
     let mut out = String::with_capacity(input.len());
     let mut last = 0;
     for (i, ch) in input.char_indices() {
@@ -93,7 +102,15 @@ fn redact_network_locations(input: &str) -> String {
             let end = url
                 .find(|c: char| c.is_whitespace() || c == '"')
                 .unwrap_or(url.len());
-            let value = &url[..end];
+            let raw = &url[..end];
+            let (value, trail) = if has_open_paren(&input[..i]) {
+                raw.strip_suffix("):")
+                    .map(|s| (s, "):"))
+                    .or_else(|| raw.strip_suffix(')').map(|s| (s, ")")))
+                    .unwrap_or((raw, ""))
+            } else {
+                (raw, "")
+            };
             let clean = value.split(['?', '#']).next().unwrap_or_default();
             let host_end = clean.find('/').unwrap_or(clean.len());
             out.push_str(&input[last..i + 3]);
@@ -103,8 +120,9 @@ fn redact_network_locations(input: &str) -> String {
             } else {
                 out.push_str(clean);
             }
+            out.push_str(trail);
             last = i + 3 + end;
-        } else if rest.starts_with(r"\\") || rest.starts_with("//") {
+        } else if redact_unc && (rest.starts_with(r"\\") || rest.starts_with("//")) {
             // UNC server and share names can identify an organization or a
             // home directory. Keep the package path following the share.
             let unc = if rest
@@ -137,6 +155,14 @@ fn redact_network_locations(input: &str) -> String {
     }
     out.push_str(&input[last..]);
     out
+}
+
+pub(crate) fn redact_url_secrets(input: &str) -> String {
+    redact_locations(input, false)
+}
+
+fn redact_network_locations(input: &str) -> String {
+    redact_locations(input, true)
 }
 
 /// 诊断导出和 CLI 日志共用，隐藏常见用户目录、网络共享及链接凭据。
@@ -278,6 +304,11 @@ mod tests {
             "代理 SOCKS5://<REDACTED> HTTP 407\n\
                            https://cdn.example/file.msix 0x80072EFD\n\
                            https://cdn.example/public https://cdn.example/file"
+        );
+        let reqwest_err = "error sending request for url (https://storeapps.sf.tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/id?P1=1797840000&P4=sig)WithParen%2B1): connection reset";
+        assert_eq!(
+            redact_url_secrets(reqwest_err),
+            "error sending request for url (https://storeapps.sf.tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/id): connection reset"
         );
     }
 

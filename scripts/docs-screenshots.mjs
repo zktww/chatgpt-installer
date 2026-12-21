@@ -28,7 +28,7 @@ async function socialCard(browser, zh, home) {
     <main>
       <header><img width="42" height="42" src="${logo}">${zh ? 'ChatGPT 安装助手' : 'ChatGPT Installer'}</header>
       <h1>${zh ? '不用微软商店<br><strong>安装 ChatGPT</strong>' : 'Install ChatGPT<br><strong>without the Store</strong>'}</h1>
-      <p>${zh ? '从 OpenAI 下载，在本机验签<br>一键安装或只保存安装包' : 'Download from OpenAI and verify locally.<br>Install now or save the package for later.'}</p>
+      <p>${zh ? '双官方源直连，本机四重验签<br>一键安装或只保存安装包' : 'Dual official sources, verified locally.<br>Install now or save the package for later.'}</p>
       <footer>installer.zktww.cn</footer>
     </main>
     <img class="app" src="${pngUrl(home)}"></html>`);

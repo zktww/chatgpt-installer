@@ -286,7 +286,8 @@ impl AppError {
     }
 
     pub fn network(detail: impl Into<String>) -> Self {
-        let d = detail.into();
+        let raw = detail.into();
+        let d = crate::cmds::redact_url_secrets(&raw);
         match current_lang() {
             Lang::Zh => Self::new(
                 "NETWORK_ERROR",
@@ -397,5 +398,17 @@ mod tests {
         assert!(AppError::from_deploy_output("0x80073D28").is_elevation_error());
         assert!(AppError::from_deploy_output("0x80070005").is_elevation_error());
         assert!(!AppError::from_deploy_output("0x80073D02").is_elevation_error());
+    }
+
+    #[test]
+    fn network_error_never_leaks_signed_query_strings_or_proxy_credentials() {
+        let err = AppError::network(
+            "error sending request for url (https://storeapps.sf.tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/pkg?P1=1797840000&P4=topSecretToken): connection reset",
+        );
+        assert!(!err.hint.contains("topSecretToken"));
+        assert!(!err.hint.contains("P1="));
+        let expected_url =
+            "https://storeapps.sf.tlu.dl.delivery.mp.microsoft.com/filestreamingservice/files/pkg";
+        assert!(err.hint.contains(expected_url));
     }
 }
