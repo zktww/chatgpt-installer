@@ -488,6 +488,7 @@ fn wait_backoff_or_cancel(state: &DownloadState, delay: Duration) -> Result<(), 
     Ok(())
 }
 
+#[derive(Debug)]
 enum AttemptFailure {
     Terminal(AppError),
     Transient(AppError),

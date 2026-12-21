@@ -888,7 +888,7 @@ fn slow_trickle_exceeds_per_read_timeout_and_800mb_packages_use_full_8_worker_8m
     };
     assert!(meta.is_valid_for(store_len, "store:pkg:sha"));
 
-    // Verify read_timeout resets per received chunk so slow cold-cache streams are not cut off
+    // Verify timeout(None) + TimeoutReader resets per chunk so slow streams are not cut off
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/trickle", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
