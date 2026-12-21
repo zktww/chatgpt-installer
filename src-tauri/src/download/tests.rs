@@ -913,12 +913,17 @@ fn slow_trickle_exceeds_per_read_timeout_and_800mb_packages_use_full_8_worker_8m
     let client = reqwest::blocking::Client::builder()
         .no_proxy()
         .http1_only()
-        .read_timeout(Duration::from_millis(120))
+        .timeout(None)
         .build()
         .unwrap();
-    let mut resp = client.get(&url).send().unwrap();
+    let resp = client.get(&url).send().unwrap();
+    let reader = TimeoutReader::spawn(resp);
+    let st = DownloadState::default();
     let mut body = Vec::new();
-    resp.read_to_end(&mut body).unwrap();
+    let stall = Duration::from_millis(120);
+    while let Some(chunk) = reader.next_chunk(&st, stall).unwrap() {
+        body.extend_from_slice(&chunk);
+    }
     assert_eq!(body, b"aaaabbbbccccddddeeee");
     server.join().unwrap();
 }

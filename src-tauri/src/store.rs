@@ -754,7 +754,7 @@ static STORE_DL_CLIENT: LazyLock<Result<Client, AppError>> = LazyLock::new(|| {
         .http1_only()
         .pool_max_idle_per_host(8)
         .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(30))
+        .timeout(None)
         .build()
         .map_err(|e| AppError::network(e.to_string()))
 });
