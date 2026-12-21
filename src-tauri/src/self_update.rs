@@ -66,7 +66,7 @@ pub(crate) fn download_url(asset: &str, current: &str) -> Option<String> {
     ))
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Profile {
     pub build_kind: &'static str,
     pub signature_status: &'static str,
