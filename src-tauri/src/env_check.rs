@@ -841,33 +841,31 @@ mod tests {
             max_download_bytes: 855_617_695,
         };
 
+        let both_ok = DualSourceReport {
+            openai: Ok(oa.clone()),
+            store: Ok(st.clone()),
+            store_latency_ms: 90,
+        };
+        let oa_only = DualSourceReport {
+            openai: Ok(oa),
+            store: Err("timed out".into()),
+            store_latency_ms: 0,
+        };
+        let st_only = DualSourceReport {
+            openai: Err("HTTP 503".into()),
+            store: Ok(st),
+            store_latency_ms: 90,
+        };
+        let neither = DualSourceReport {
+            openai: Err("HTTP 503".into()),
+            store: Err("timed out".into()),
+            store_latency_ms: 0,
+        };
+
         for lang in [Lang::Zh, Lang::En] {
-            let both_ok = DualSourceReport {
-                openai: Ok(oa.clone()),
-                store: Ok(st.clone()),
-                store_latency_ms: 90,
-            };
             assert_eq!(evaluate_dual_network(lang, &both_ok).status, "ok");
-
-            let oa_only = DualSourceReport {
-                openai: Ok(oa.clone()),
-                store: Err("timed out".into()),
-                store_latency_ms: 0,
-            };
             assert_eq!(evaluate_dual_network(lang, &oa_only).status, "warn");
-
-            let st_only = DualSourceReport {
-                openai: Err("HTTP 503".into()),
-                store: Ok(st.clone()),
-                store_latency_ms: 90,
-            };
             assert_eq!(evaluate_dual_network(lang, &st_only).status, "warn");
-
-            let neither = DualSourceReport {
-                openai: Err("HTTP 503".into()),
-                store: Err("timed out".into()),
-                store_latency_ms: 0,
-            };
             assert_eq!(evaluate_dual_network(lang, &neither).status, "fail");
         }
     }

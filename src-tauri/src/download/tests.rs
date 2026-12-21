@@ -735,7 +735,7 @@ fn store_parallel_download_verifies_sha256_writes_sidecar_and_redacts_query_from
 #[test]
 fn store_expired_url_refreshes_and_resumes_same_package_or_restarts_on_version_change() {
     // Part A: Same package + hash -> refreshes expired 403 URL and resumes remaining bytes only
-    let payload = b"0123456789abcdef".to_vec();
+    let payload = b"0123456789abcdef";
     let (expired_url, srv1) = scripted_server(vec![(
         "range: bytes=8-",
         "403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -747,12 +747,12 @@ fn store_expired_url_refreshes_and_resumes_same_package_or_restarts_on_version_c
     let initial_plan = make_store_plan(
         format!("{expired_url}?P4=expiredSig"),
         "26.1215.5372.0",
-        &payload,
+        payload,
     );
     let refreshed_plan = make_store_plan(
         format!("{fresh_url}?P4=freshSig"),
         "26.1215.5372.0",
-        &payload,
+        payload,
     );
 
     let tmp = tempfile::tempdir().unwrap();
@@ -794,7 +794,7 @@ fn store_expired_url_refreshes_and_resumes_same_package_or_restarts_on_version_c
     srv2.join().unwrap();
 
     // Part B: Newer version published during URL refresh -> discards old .part and restarts cleanly
-    let new_payload = b"NEW_VERSION_DATA_20B".to_vec();
+    let new_payload = b"NEW_VERSION_DATA_20B";
     let (expired_url_b, srv_b1) = scripted_server(vec![(
         "range: bytes=8-",
         "401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -803,8 +803,8 @@ fn store_expired_url_refreshes_and_resumes_same_package_or_restarts_on_version_c
         "get ",
         "200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nNEW_VERSION_DATA_20B",
     )]);
-    let old_plan = make_store_plan(expired_url_b, "26.1215.5372.0", &payload);
-    let newer_plan = make_store_plan(fresh_url_b, "26.1220.100.0", &new_payload);
+    let old_plan = make_store_plan(expired_url_b, "26.1215.5372.0", payload);
+    let newer_plan = make_store_plan(fresh_url_b, "26.1220.100.0", new_payload);
     let dest_b = tmp.path().join("ChatGPT-arm64.msix");
     fs::write(dest_b.with_extension("part"), &payload[..8]).unwrap();
     fs::write(
@@ -844,8 +844,7 @@ fn store_expired_url_refreshes_and_resumes_same_package_or_restarts_on_version_c
 #[test]
 fn store_sha256_mismatch_removes_corrupt_part_and_preserves_existing_package() {
     let expected = vec![0xAAu8; 4096];
-    let tampered = Arc::new(vec![0xBBu8; 4096]);
-    let url = spawn_test_server(Arc::clone(&tampered), true);
+    let url = spawn_test_server(Arc::new(vec![0xBBu8; 4096]), true);
     let plan = make_store_plan(url, "26.1215.5372.0", &expected);
 
     let tmp = tempfile::tempdir().unwrap();
