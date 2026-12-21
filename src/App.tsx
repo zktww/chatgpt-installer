@@ -310,6 +310,9 @@ export function App({ installer }: { installer: Installer }) {
   const restoreFocus = useRestoreFocusTarget();
   const scroll = useRef<HTMLDivElement>(null);
   const previousStep = useRef(state.screen.step);
+
+  // A fast native startup can finish before createRoot commits the first footer.
+  useEffect(() => { void installer.start(); }, [installer]);
   const canOpenSettings = state.ready && state.launchStatus !== 'pending' && !state.app?.auto_update_running && (
     state.screen.step === 'welcome' || (state.screen.step === 'environment' && (state.screen.checks !== null || !!state.screen.error)) ||
     state.screen.step === 'error' || state.screen.step === 'uninstalled' ||

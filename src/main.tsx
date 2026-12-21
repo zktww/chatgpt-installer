@@ -8,4 +8,3 @@ const installer = new Installer(await connectBackend());
 const root = document.getElementById('root');
 
 if (root) createRoot(root).render(<App installer={installer} />);
-void installer.start();

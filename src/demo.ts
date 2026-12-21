@@ -128,7 +128,7 @@ export function createDemoBackend(): InstallerBackend {
       effective_lang: effectiveLang,
       local_msix: localMsix, pending, registered_version: installedVersion,
     }),
-    show_window: () => {},
+    show_window: ({ styled }) => { document.documentElement.dataset.uiReady = String(styled); },
     set_language: ({ language }) => {
       languagePref = language;
       effectiveLang = resolveLocale(language);

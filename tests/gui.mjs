@@ -41,8 +41,22 @@ try {
     await dialog.getByRole('button', { name, exact: true }).click();
   };
   await checkWebsite(browser);
+  // Simulate late Fluent style injection for the initial readiness probe.
+  await page.addInitScript(() => {
+    if (!location.search.includes('pending=1')) return;
+    const query = document.querySelector.bind(document);
+    document.querySelector = selector => {
+      if (selector === '.footer-actions .primary-cta') {
+        document.querySelector = query;
+        window.deferredFirstProbe = true;
+        return null;
+      }
+      return query(selector);
+    };
+  });
   await page.goto(url + '/?lang=zh&pending=1&scenario=signed');
   await button('继续任务').waitFor();
+  await page.waitForFunction(() => window.deferredFirstProbe && document.documentElement.dataset.uiReady === 'true');
   assert.ok(await page.locator('.footer-actions .primary-cta').evaluate(el => {
     const style = getComputedStyle(el);
     return !!style.getPropertyValue('--colorBrandBackground').trim() && style.borderRadius !== '0px';

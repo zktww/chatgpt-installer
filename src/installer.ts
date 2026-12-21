@@ -328,12 +328,20 @@ export class Installer {
         if (app.check_self_update) void this.checkSelfUpdate();
       }
       if (!app.auto_update_running) {
-        scheduleReveal(() => {
+        // WebView2 can apply the Fluent theme after the first layout. Recheck
+        // briefly without ever signaling readiness for an unstyled replacement.
+        let retries = 30;
+        const reveal = () => {
           const button = typeof document !== 'undefined' ? document.querySelector('.footer-actions .primary-cta') : null;
-          const styled = !!button && getComputedStyle(button).getPropertyValue('--colorBrandBackground').trim() !== ''
-            && getComputedStyle(button).borderRadius !== '0px';
+          const style = button && getComputedStyle(button);
+          const styled = !!style && !!style.getPropertyValue('--colorBrandBackground').trim() && style.borderRadius !== '0px';
+          if (!styled && typeof document !== 'undefined' && retries-- > 0) {
+            setTimeout(reveal, 50);
+            return;
+          }
           void this.backend.invoke('show_window', { styled }).catch(() => {});
-        });
+        };
+        scheduleReveal(reveal);
       }
     } catch (error) {
       this.fail(error, 'welcome', () => this.start(), 'STARTUP_FAILED');

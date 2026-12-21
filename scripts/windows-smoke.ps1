@@ -29,7 +29,15 @@ try {
             $ready = (Get-Content $log -Raw) -match '\[ui\] ready styled=true'
         }
     } until ($ready -or $clock.Elapsed.TotalSeconds -gt 35)
-    if (!$ready) { throw 'WebView2 readiness or Fluent style check failed' }
+    if (!$ready) {
+        # Report only readiness flags. Do not dump diagnostic logs or paths.
+        $events = if (Test-Path $log) { Get-Content -LiteralPath $log -Raw } else { '' }
+        $started = $events -match '\[app\] start'
+        $rendered = $events -match '\[ui\] ready'
+        $styled = $events -match '\[ui\] ready styled=true'
+        $visible = $app.MainWindowHandle -ne [IntPtr]::Zero
+        throw "WebView2 readiness failed after $($clock.ElapsedMilliseconds) ms (started=$started rendered=$rendered styled=$styled visible=$visible signal=$($signal.WaitOne(0)))"
+    }
     if (!$signal.WaitOne(3000)) { throw 'Portable update readiness signal missing' }
     $clock.Stop()
     $app.Refresh()
