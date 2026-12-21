@@ -14,3 +14,5 @@ https://installer.zktww.cn/guides/update/
 https://installer.zktww.cn/en/guides/update/
 https://installer.zktww.cn/guides/deployment/
 https://installer.zktww.cn/en/guides/deployment/
+https://installer.zktww.cn/guides/smartscreen/
+https://installer.zktww.cn/en/guides/smartscreen/

@@ -234,6 +234,14 @@ function Footer({ state, installer, openDialog }: {
       break;
     case 'install':
     case 'uninstall':
+      if (screen.step === 'install' && screen.elevation === 'scope') {
+        actions = <>
+          <Button appearance="subtle" onClick={() => installer.cancelElevation()}>{msg.cancel}</Button>
+          <Button onClick={() => void installer.chooseScope('machine')}>{msg.provision}</Button>
+          <Button appearance="primary" className="primary-cta" onClick={() => void installer.chooseScope('user')}>{msg.personal}</Button>
+        </>;
+        break;
+      }
       status = screen.elevation === 'machine' ? msg.machineScope : screen.elevation === 'repair' ? msg.repair : screen.elevation ? msg.needAdmin
         : (screen.step === 'install' && screen.confirmClose) ? msg.confirmCloseStatus
         : msg.keepWindowOpen;

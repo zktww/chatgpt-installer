@@ -100,6 +100,8 @@ mod win_cli {
         let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert_eq!(data["ok"], false);
+        assert_eq!(data["installer"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(data["installer_kind"], "portable");
         let items = data["checks"].as_array().unwrap();
         for name in ["net", "dns", "proxy", "components", "installed"] {
             assert!(items.iter().any(|i| i["id"] == name));

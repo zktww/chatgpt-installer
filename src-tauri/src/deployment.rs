@@ -2,16 +2,16 @@
 use crate::cmds::{active_msix_target, is_cross_account_elevation, pkg_dir, push_log};
 use crate::download;
 use crate::errors::AppError;
-use crate::i18n::{current_lang, pick, Lang};
+use crate::i18n::pick;
 use crate::install::{
     chatgpt_running, check_policy, emit_stage, emit_stage_ex, enable_sideloading,
-    ensure_appx_services_ready, ensure_license, install_for_user, provision_all_users,
-    provision_all_users_strict, stop_package_processes, License, LICENSE_FILE,
+    ensure_appx_services_ready, ensure_license, install_for_user, provision_all_users_strict,
+    stop_package_processes, License, LICENSE_FILE,
 };
 use crate::sys::is_admin;
 use crate::verify::verify_package as run_verify_package;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 /// 安装成功后的文件清理策略：
 /// 1. 用户外部选择的本地 `.msix` 文件：绝不删除或改动原目录文件；
@@ -184,10 +184,10 @@ fn resolve_provision_license(
     ensure_license(app, &dir)
 }
 
-/// 跨账号管理员提权安装：
+/// 已明确选择整机预置：
 /// 将原用户目录中的 `.msix` 与离线授权文件安全暂存至 `%ProgramData%` 下的独立临时目录并二次验签，
 /// 随后直接执行整机预置（`Add-AppxProvisionedPackage`），避免把应用错装到管理员个人账号名下或遭遇跨目录权限隔离。
-fn install_cross_account_provisioned(
+fn provision_machine(
     app: &AppHandle,
     msix: &Path,
     is_external_local: bool,
@@ -510,8 +510,8 @@ fn install(
     if reinstall && !cross_account {
         require_idle(force_shutdown, false)?;
     }
-    if scope == Scope::Machine || (cross_account && scope == Scope::Default) {
-        let staged_info = install_cross_account_provisioned(
+    if scope == Scope::Machine {
+        let staged_info = provision_machine(
             app,
             &msix,
             is_external_local,
@@ -525,11 +525,13 @@ fn install(
             return Ok(staged_info);
         }
         push_log(app, "[install] success (machine provisioned)");
-        if scope != Scope::Machine {
-            record_install(app, &msix, is_external_local, &staged_info.version);
-        } else {
-            crate::maintenance::record(app, "cli", "provisioned", Some(&staged_info.version), None);
-        }
+        crate::maintenance::record(
+            app,
+            "install",
+            "provisioned",
+            Some(&staged_info.version),
+            None,
+        );
         cleanup_package_files(app, &msix, is_external_local);
         return Ok(staged_info);
     }
@@ -562,8 +564,9 @@ fn install(
         ));
     }
     require_idle(force_shutdown, scheduled)?;
-    let provision_after = admin && scope == Scope::Default;
-    if provision_after {
+    // Elevation permits repair with consent. It never expands registration scope.
+    let can_repair = admin && scope == Scope::Default;
+    if can_repair {
         prepare_services(app, allow_repair)?;
     }
     let already_current = register_package(
@@ -571,7 +574,7 @@ fn install(
         &msix,
         &info.version,
         force_shutdown,
-        provision_after && allow_repair,
+        can_repair && allow_repair,
         // Also recheck immediately before registration for ordinary upgrades.
         // The guarded script intentionally never force-closes a running app.
         expected.is_some() && !force_shutdown,
@@ -597,41 +600,15 @@ fn install(
             already_current,
         });
     }
-    if provision_after {
-        emit_stage(
-            app,
-            2,
-            pick("正在为所有用户预置…", "Provisioning for all users…"),
-        );
-        match resolve_provision_license(app, &msix, is_external_local) {
-            Ok(license) => {
-                for w in provision_all_users(&msix, license.path()) {
-                    push_log(app, &format!("[install] warning: {}", w));
-                    let _ = app.emit("install-warning", w);
-                }
-            }
-            Err(e) => {
-                let w = match current_lang() {
-                    Lang::Zh => format!("整机预置跳过（授权文件获取失败）：{e}"),
-                    Lang::En => {
-                        format!("Machine-wide provisioning skipped (license fetch failed): {e}")
-                    }
-                };
-                push_log(app, &format!("[install] warning: {}", w));
-                let _ = app.emit("install-warning", w);
-            }
-        }
-    } else {
-        emit_stage_ex(
-            app,
-            2,
-            pick(
-                "当前用户安装，跳过整机预置",
-                "Skipped machine-wide provisioning (per-user install)",
-            ),
-            true,
-        );
-    }
+    emit_stage_ex(
+        app,
+        2,
+        pick(
+            "当前用户安装，跳过整机预置",
+            "Skipped machine-wide provisioning (per-user install)",
+        ),
+        true,
+    );
     emit_stage(app, 3, pick("安装完成", "Installation complete"));
     push_log(app, "[install] success (registered for current user)");
     record_install(app, &msix, is_external_local, &info.version);

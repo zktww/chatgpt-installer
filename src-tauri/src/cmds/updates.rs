@@ -274,6 +274,7 @@ pub async fn set_auto_update(
 pub struct SelfUpdateInfo {
     pub enabled: bool,
     pub current_version: &'static str,
+    pub build_kind: Option<&'static str>,
     pub latest_version: Option<String>,
     pub has_update: bool,
 }
@@ -361,6 +362,7 @@ pub async fn check_self_update(app: AppHandle) -> Result<SelfUpdateInfo, AppErro
             return Ok(SelfUpdateInfo {
                 enabled: false,
                 current_version,
+                build_kind: None,
                 latest_version: None,
                 has_update: false,
             });
@@ -381,6 +383,7 @@ pub async fn check_self_update(app: AppHandle) -> Result<SelfUpdateInfo, AppErro
         Ok(SelfUpdateInfo {
             enabled: true,
             current_version,
+            build_kind: has_update.then(|| crate::self_update::build_kind(&app)),
             latest_version,
             has_update,
         })

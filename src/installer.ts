@@ -7,7 +7,8 @@ import { detectBrowserLocale, t } from './i18n';
 import type { LanguagePref, Locale } from './i18n';
 
 export type Step = 'welcome' | 'environment' | 'download' | 'verify' | 'install' | 'complete';
-type Elevation = 'machine' | 'needed' | 'requesting' | 'repair' | null;
+type InstallScope = 'user' | 'machine';
+type Elevation = 'scope' | 'machine' | 'needed' | 'requesting' | 'repair' | null;
 type Mode = 'guided' | 'quick' | 'download';
 type Recovery = 'recheck' | 'retry' | 'reverify' | 'redownload' | 'repick';
 type Retry = () => void | Promise<void>;
@@ -25,9 +26,11 @@ type Screen =
       elevation: Elevation;
       confirmClose: boolean;
       forceShutdown: boolean;
+      scope?: InstallScope;
+      allowRepair: boolean;
       warnings: string[];
     }
-  | { step: 'complete'; version: string; provisionedOnly: boolean; warnings: string[] }
+  | { step: 'complete'; version: string; provisionedOnly: boolean; alreadyCurrent: boolean; warnings: string[] }
   | { step: 'uninstall'; text: string; removeData: boolean; elevation: Elevation }
   | { step: 'uninstalled'; removeData: boolean; warnings: string[] }
   | { step: 'error'; source: 'uninstall'; error: AppError; recovery: 'reconfirm' }
@@ -173,6 +176,7 @@ export class Installer {
   private selfUpdateRequest = 0;
   private downloadRequest = 0;
   private expectedUpdate?: string;
+  private selectingLocal = false;
   private readonly backend: InstallerBackend;
   private samples: { time: number; bytes: number }[] = [];
 
@@ -205,7 +209,7 @@ export class Installer {
 
   private canAcceptLocalPackage(): boolean {
     const { ready, app, screen, localPackage } = this.state;
-    if (!ready || app?.auto_update_running || this.state.launchStatus === 'pending') return false;
+    if (this.selectingLocal || !ready || app?.auto_update_running || this.state.launchStatus === 'pending') return false;
     if (screen.step === 'welcome') return true;
     if (screen.step === 'verify' && !screen.checking && localPackage !== null) return true;
     if (screen.step === 'error' && screen.source !== 'uninstall' && localPackage !== null) return true;
@@ -423,13 +427,15 @@ export class Installer {
   }
 
   async updateInstaller(version: string) {
-    if (this.state.screen.step !== 'welcome' || this.state.app?.auto_update_running) return;
+    const update = this.state.selfUpdate;
+    if (this.state.screen.step !== 'welcome' || this.state.app?.auto_update_running || this.state.app?.admin ||
+        !update?.enabled || !update.has_update || update.latest_version !== version || update.build_kind !== 'signed') return;
     await this.backend.invoke('update_installer', { version });
   }
 
   async begin(mode: Mode, arch?: Architecture, resume = false) {
     if (this.state.screen.step !== 'welcome' || !this.state.ready || this.state.app?.auto_update_running) return;
-    if (this.state.launchStatus === 'pending') return;
+    if (this.selectingLocal || this.state.launchStatus === 'pending') return;
     if (this.state.app?.cross_account_admin && mode === 'quick') mode = 'guided';
     this.patch({ launchStatus: 'idle', mode, targetArch: mode === 'download' ? arch : undefined });
     await this.checkEnvironment(false, resume || mode !== 'guided');
@@ -461,38 +467,46 @@ export class Installer {
     }
   }
 
-  async pickLocalPackage() {
-    if (!this.canAcceptLocalPackage()) return;
-    try {
-      const picked = await this.backend.invoke('pick_local_msix');
-      if (!picked) return;
-      await this.verifyLocalPackage(picked);
-    } catch (error) {
-      this.reportError(error);
-    }
+  pickLocalPackage() {
+    return this.selectAndVerifyLocalPackage();
   }
 
-  async selectAndVerifyLocalPackage(rawPath: string) {
+  async selectAndVerifyLocalPackage(rawPath?: string) {
     if (!this.canAcceptLocalPackage()) return;
+    // The native picker and drop handler write the same local MSIX override.
+    const from = this.state.screen;
+    this.selectingLocal = true;
     try {
-      const saved = await this.backend.invoke('set_local_msix', { path: rawPath });
-      await this.verifyLocalPackage(saved);
+      const path = rawPath === undefined
+        ? await this.backend.invoke('pick_local_msix')
+        : await this.backend.invoke('set_local_msix', { path: rawPath });
+      if (!path) return;
+      if (this.state.screen !== from) {
+        await this.backend.invoke('clear_local_msix');
+        return;
+      }
+      await this.verifyLocalPackage(path);
     } catch (error) {
-      this.reportError(error);
+      if (this.state.screen === from) this.reportError(error);
+    } finally {
+      this.selectingLocal = false;
     }
   }
 
   private async verifyLocalPackage(path: string) {
     this.expectedUpdate = undefined;
+    const checking = { step: 'verify', checking: true } as const;
     this.patch({ mode: 'guided', targetArch: undefined, localPackage: path, verified: null, download: emptyDownload });
-    this.show({ step: 'verify', checking: true });
+    this.show(checking);
     try {
       const verified = await this.backend.invoke('verify_package', {});
+      if (this.state.screen !== checking) return;
       this.patch({ verified, screen: { step: 'verify', checking: false } });
     } catch (error) {
+      if (this.state.screen !== checking) return;
       const problem = appError(error, 'VERIFY_FAILED');
       if (rejectedPackage.has(problem.code)) this.fail(problem, 'verify', () => this.pickLocalPackage(), undefined, 'repick');
-      else this.fail(problem, 'verify', () => this.verifyLocalPackage(path), undefined, 'reverify');
+      else this.fail(problem, 'verify', () => this.selectAndVerifyLocalPackage(path), undefined, 'reverify');
     }
   }
 
@@ -678,27 +692,28 @@ export class Installer {
     return this.state.mode === 'quick' ? { firstInstall: true } : {};
   }
 
-  async install(forceShutdown = false, allowRepair = false, machineConfirmed = false) {
-    if (this.state.mode === 'download') return;
+  async install(forceShutdown = false, allowRepair = false, scope?: InstallScope) {
+    if (this.selectingLocal || this.state.mode === 'download') return;
     const current = this.state.screen;
     if (current.step === 'install' && !current.confirmClose && !current.elevation) return;
     const msg = t(this.state.locale);
-    const askScope = this.state.app?.cross_account_admin && !machineConfirmed;
+    const cross = this.state.app?.cross_account_admin;
+    const elevation = cross && scope !== 'machine' ? 'machine' : this.state.app?.admin && !scope ? 'scope' : null;
     this.show({
       step: 'install',
       progress: { stage: 0, text: msg.install.reVerifying, skipped: false },
-      elevation: askScope ? 'machine' : null,
+      elevation, scope, allowRepair,
       confirmClose: false,
       forceShutdown,
       skippedUser: false,
       skippedProvision: false,
       warnings: [],
     });
-    if (askScope) return;
+    if (elevation) return;
     try {
       const result = await this.backend.invoke('install_package', {
         forceShutdown, ...(allowRepair && { allowRepair }), ...this.deploymentTarget(),
-        ...(machineConfirmed && { machineConfirmed }),
+        ...(scope === 'machine' && { machineConfirmed: true }),
       });
       const { screen, app } = this.getSnapshot();
       if (screen.step === 'install') {
@@ -709,7 +724,7 @@ export class Installer {
           app: app && { ...app, registered_version: result.provisioned_only ? null : result.version },
           pending: this.state.localPackage ? this.state.pending : null,
         });
-        this.show({ step: 'complete', warnings: screen.warnings, version: result.version, provisionedOnly: result.provisioned_only });
+        this.show({ step: 'complete', warnings: screen.warnings, version: result.version, provisionedOnly: result.provisioned_only, alreadyCurrent: result.already_current });
       }
     } catch (error) {
       const problem = appError(error, 'INSTALL_FAILED');
@@ -737,7 +752,7 @@ export class Installer {
 
   confirmCloseAndInstall() {
     if (this.state.screen.step === 'install' && this.state.screen.confirmClose) {
-      void this.install(true, false, !!this.state.app?.cross_account_admin);
+      void this.install(true, this.state.screen.allowRepair, this.state.screen.scope);
     }
   }
 
@@ -782,10 +797,16 @@ export class Installer {
     }
   }
 
+  chooseScope(scope: InstallScope) {
+    const { screen } = this.state;
+    if (screen.step !== 'install' || screen.elevation !== 'scope') return;
+    return this.install(screen.forceShutdown, false, scope);
+  }
+
   async elevate() {
     const { screen } = this.state;
     if (screen.step === 'install' && (screen.elevation === 'machine' || screen.elevation === 'repair')) {
-      return this.install(screen.forceShutdown, screen.elevation === 'repair', !!this.state.app?.cross_account_admin);
+      return this.install(screen.forceShutdown, screen.elevation === 'repair', screen.elevation === 'machine' ? 'machine' : screen.scope);
     }
     if ((screen.step !== 'install' && screen.step !== 'uninstall') || screen.elevation !== 'needed') return;
     const action: ResumeAction = screen.step === 'install'

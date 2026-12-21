@@ -642,6 +642,29 @@ pub async fn verify_package(
 pub struct Installation {
     pub version: String,
     pub provisioned_only: bool,
+    pub already_current: bool,
+}
+
+fn interactive_scope(
+    admin: bool,
+    cross_account: bool,
+    machine_confirmed: Option<bool>,
+) -> Result<Scope, AppError> {
+    if machine_confirmed == Some(true) {
+        return if admin {
+            Ok(Scope::Machine)
+        } else {
+            Err(AppError::need_elevation())
+        };
+    }
+    if cross_account {
+        return Err(AppError::new(
+            "MACHINE_CONFIRMATION_REQUIRED",
+            pick("请先确认整机预置范围", "Confirm machine provisioning first"),
+            "",
+        ));
+    }
+    Ok(Scope::Default)
 }
 
 #[tauri::command]
@@ -654,13 +677,11 @@ pub async fn install_package(
     machine_confirmed: Option<bool>,
 ) -> Result<Installation, AppError> {
     blocking(move || {
-        if is_cross_account_elevation(&app) && machine_confirmed != Some(true) {
-            return Err(AppError::new(
-                "MACHINE_CONFIRMATION_REQUIRED",
-                pick("请先确认整机预置范围", "Confirm machine provisioning first"),
-                "",
-            ));
-        }
+        let scope = interactive_scope(
+            is_admin(),
+            is_cross_account_elevation(&app),
+            machine_confirmed,
+        )?;
         let online = local_msix_override(&app).is_none();
         if online {
             crate::maintenance::remember(
@@ -674,7 +695,7 @@ pub async fn install_package(
             &app,
             force_shutdown.unwrap_or(false),
             allow_repair.unwrap_or(false),
-            Scope::Default,
+            scope,
             expected_update.as_deref(),
             online && first_install == Some(true),
         );
@@ -707,7 +728,8 @@ pub async fn install_package(
         }
         result.map(|result| Installation {
             version: result.version,
-            provisioned_only: is_cross_account_elevation(&app),
+            provisioned_only: scope == Scope::Machine,
+            already_current: result.already_current,
         })
     })
     .await
@@ -801,6 +823,18 @@ pub(crate) use updates::*;
 
 #[tauri::command]
 pub async fn open_repo_url(app: AppHandle, target: String) -> Result<(), AppError> {
+    if let Some(asset) = target.strip_prefix("download:") {
+        let url = crate::self_update::download_url(asset, env!("CARGO_PKG_VERSION")).ok_or_else(
+            || {
+                AppError::new(
+                    "BAD_URL",
+                    pick("无效的更新版本", "Invalid installer release"),
+                    "",
+                )
+            },
+        )?;
+        return blocking(move || crate::sys::open_https_url(&url)).await;
+    }
     let url = match target.as_str() {
         "website" => match current_lang() {
             Lang::Zh => SITE_URL_ZH,
@@ -898,12 +932,40 @@ pub fn exit_app(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        evaluate_update_check, parse_release_tag, parse_site_latest_json, paths_differ_win,
-        redact_log_pii,
+        evaluate_update_check, interactive_scope, parse_release_tag, parse_site_latest_json,
+        paths_differ_win, redact_log_pii, Scope,
     };
     use crate::download::CdnInfo;
     use crate::i18n::Lang;
     use crate::settings::InstallRecord;
+
+    #[test]
+    fn elevation_never_grants_machine_consent() {
+        for consent in [None, Some(false)] {
+            for admin in [false, true] {
+                assert_eq!(
+                    interactive_scope(admin, false, consent).unwrap(),
+                    Scope::Default
+                );
+            }
+            assert_eq!(
+                interactive_scope(true, true, consent).unwrap_err().code,
+                "MACHINE_CONFIRMATION_REQUIRED"
+            );
+        }
+        for cross in [true, false] {
+            assert_eq!(
+                interactive_scope(true, cross, Some(true)).unwrap(),
+                Scope::Machine
+            );
+        }
+        assert_eq!(
+            interactive_scope(false, false, Some(true))
+                .unwrap_err()
+                .code,
+            "NEED_ELEVATION"
+        );
+    }
 
     #[test]
     fn changing_the_folder_after_elevation_releases_only_a_superseded_override() {

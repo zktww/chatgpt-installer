@@ -198,7 +198,8 @@ test('every article is linked, has reciprocal language metadata, and points to r
   const home = 'https://installer.zktww.cn/';
   const roots = [home, home + 'en/'];
   const pages = [...roots, ...guides.flatMap(({ slug }) => roots.map(root => root + 'guides/' + slug + '/'))];
-  assert.equal(new Set(pages).size, 16);
+  assert.equal(new Set(pages).size, pages.length);
+  assert.ok(guides.some(g => g.slug === 'smartscreen'));
   const xml = read('sitemap.xml');
   assert.deepEqual(read('sitemap.txt').trim().split(/\r?\n/), pages);
   assert.deepEqual(Array.from(xml.matchAll(/<loc>(.*?)<\/loc>/g), m => m[1]), pages);

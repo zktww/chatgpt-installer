@@ -131,7 +131,7 @@ pub fn handle_immediate_flag(mode: CliMode) -> bool {
                    --diagnose [--json]    Check network, deployment and signature components\n  \
                    --export-offline       Save MSIX, license and SHA-256 list together\n  \
                    --arch=x64|arm64       Target for download/export only\n  \
-                   --scope=user|machine   Register current user or provision machine (--silent)\n  \
+                   --scope=user|machine   User by default. Machine provisioning requires explicit scope\n  \
                    --no-update-check      Skip startup or silent version comparison\n  \
                    --json                 Print one machine-readable result with exit_code\n  \
                    --log-file=<PATH>      Append a redacted JSON Lines result (.log or .jsonl)\n  \
@@ -317,6 +317,11 @@ fn deployment_result(
         Scope::User => "user",
         Scope::Default => "default",
     };
+    let effective = if scope == Scope::Machine {
+        "machine"
+    } else {
+        "user"
+    };
     let version = result.version;
     let status = if result.already_current {
         "current"
@@ -327,8 +332,8 @@ fn deployment_result(
     };
     (
         0,
-        json!({"status":status,"version":version,"scope":label}),
-        format!("{status} version={version} scope={label}"),
+        json!({"status":status,"version":version,"scope":label,"effective_scope":effective}),
+        format!("{status} version={version} scope={label} effective_scope={effective}"),
     )
 }
 
@@ -357,7 +362,8 @@ fn execute(
             Ok((check_exit_code(&res), json!(res), text))
         }
         CliMode::Diagnose => {
-            let report = crate::diagnostics::report(app)?;
+            let mut report = crate::diagnostics::report(app)?;
+            report["installer_kind"] = json!(crate::self_update::build_kind(app));
             let code = if report["ok"] == true { 0 } else { 1 };
             let text = serde_json::to_string_pretty(&report).unwrap_or_default();
             Ok((code, report, text))
@@ -597,7 +603,11 @@ mod tests {
                     installed
                 };
                 assert_eq!(code, 0);
-                assert_eq!(data, json!({"version":"2.0","scope":label,"status":status}));
+                let effective = if label == "default" { "user" } else { label };
+                assert_eq!(
+                    data,
+                    json!({"version":"2.0","scope":label,"status":status,"effective_scope":effective})
+                );
                 assert!(text.starts_with(status));
             }
         }

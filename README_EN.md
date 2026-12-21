@@ -36,6 +36,8 @@ An independent, open-source Windows installer. It downloads ChatGPT from OpenAI,
 > **Architecture** Both helper EXEs are x64 programs. ARM64 PCs need x64 emulation to run the helper, which can download native ARM64 ChatGPT packages.
 >
 > **To upgrade the helper**, close the portable app and replace its EXE, or run the new setup wizard. You can keep ChatGPT installed. Both v1.8.1 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
+>
+> [SmartScreen and file checks](https://installer.zktww.cn/en/guides/smartscreen/) · [Upgrade guide](https://installer.zktww.cn/en/guides/update/)
 
 ---
 
@@ -122,6 +124,13 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 ```
 
 ---
+
+## Changes on main (unreleased)
+
+- **Installation scope.** Standard users register ChatGPT for their own account. Same-account administrators can choose Current user only or explicitly provision for all users. When using another administrator account, confirm provisioning or cancel. Check the target account after sign-in. The result shows the scope and whether the same version was already present.
+- **Deployment scripts.** Omitting `--scope` no longer provisions automatically. Use an elevated session and explicit `--scope=machine` for provisioning. Use `--scope=user` for idempotent per-user deployments.
+- **Local files.** Wait for verification before selecting or dropping a different file. Late results cannot replace the current screen.
+- **Helper updates.** Setup installations and portable copies without a confirmed signature offer the corresponding manual download. Signed portable copies running without elevation can update after the signer, version and checksum checks. Elevated sessions show manual instructions.
 
 ## Downloads and installation in v1.8.1
 

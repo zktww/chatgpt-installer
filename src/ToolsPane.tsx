@@ -51,6 +51,11 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
     else void installer.begin('download', arch, true);
   }
 
+  const update = state.selfUpdate;
+  const kind = update?.build_kind;
+  const elevated = state.app?.admin || state.app?.cross_account_admin;
+  const manual = kind === 'setup' || kind === 'portable';
+  const version = update?.enabled && update.has_update ? update.latest_version : null;
   const suggestion = data?.suggestion;
   const labels: Record<string, string> = {
     unknown: tr('版本未确认', 'Unconfirmed'), absent: tr('未安装', 'Not installed'),
@@ -118,12 +123,28 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
         </div>)}
       </>}
       {page === 'upgrade' && <>
-        <strong>{state.selfUpdate?.current_version} → {state.selfUpdate?.latest_version}</strong>
-        <p>{tr('仅支持以普通权限运行的已签名便携版。校验文件、证书和版本后重启。新版在界面就绪前退出时，助手会核对备份并尝试恢复旧版。若窗口无响应，请保留原目录下的备份并查看发布页。', 'For signed portable builds running without elevation. After verification and restart, an early exit triggers recovery from the verified backup. If the window stops responding, keep the backup in the original folder and check Releases.')}</p>
+        <strong>v{update?.current_version ?? state.app?.version}{version && ' → v' + version}</strong>
+        {version && <p>{elevated
+          ? tr('请退出管理员模式，用普通权限重新打开助手，或在发布页查看手动升级步骤。', 'Reopen the helper without elevation, or see Releases for manual upgrade instructions.')
+          : kind === 'signed'
+          ? tr('升级前将核对摘要、版本和签名证书。新版启动失败时，助手会尝试从已验证的备份恢复。', 'The helper checks the checksum, version and signing certificate. If startup fails, it tries to restore the verified backup.')
+          : kind === 'setup'
+          ? tr('核对同版校验清单后，退出助手并运行新版安装向导。无需卸载 ChatGPT。', 'Compare the file with the matching checksums, close this helper and run the new setup wizard. Keep ChatGPT installed.')
+          : kind === 'portable'
+          ? tr('未确认便携版的有效签名。请在发布页核对同版 SHA-256，退出旧助手后手动替换 EXE。', 'A valid portable signature could not be confirmed. Compare the SHA-256 with the matching release, close this helper, then replace the EXE.')
+          : tr('无法确认安装方式，请从发布页选择合适的文件。', 'Check Releases to choose the correct file for your installation.')}</p>}
         <div className="tool-actions">
-          <Button disabled={busy} onClick={() => void installer.openRepoUrl('releases')}>{tr('发布页', 'Releases')}</Button>
-          <Button appearance="primary" disabled={busy || !canStart || !state.selfUpdate?.latest_version || state.app?.admin}
-            onClick={() => void run(() => installer.updateInstaller(state.selfUpdate!.latest_version!))}>{tr('验证并升级', 'Verify and update')}</Button>
+          <Button appearance={version && !elevated && (manual || kind === 'signed') ? 'secondary' : 'primary'}
+            disabled={busy} onClick={() => void installer.openRepoUrl('releases')}>
+            {elevated ? tr('查看升级方式', 'View upgrade instructions') : tr('发布页', 'Releases')}
+          </Button>
+          {version && !elevated && manual &&
+            <Button appearance="primary" disabled={busy} onClick={() => void installer.openRepoUrl(`download:${kind}:${version}`)}>
+              {kind === 'setup' ? tr('下载新版安装程序', 'Download setup wizard') : tr('下载新版便携版', 'Download portable EXE')}
+            </Button>}
+          {version && !elevated && kind === 'signed' &&
+            <Button appearance="primary" disabled={busy || !canStart}
+              onClick={() => void run(() => installer.updateInstaller(version))}>{tr('验证并升级', 'Verify and update')}</Button>}
         </div>
       </>}
     </div>

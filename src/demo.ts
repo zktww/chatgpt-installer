@@ -114,7 +114,7 @@ export function createDemoBackend(): InstallerBackend {
       version: import.meta.env.PACKAGE_VERSION,
       os: 'Windows 11 24H2 (Build 26100)',
       arch: 'x86_64',
-      admin: scenario === 'cross-account',
+      admin: scenario === 'cross-account' || scenario === 'admin',
       cross_account_admin: scenario === 'cross-account',
       auto_update_running: false,
       check_self_update: selfUpdateEnabled,
@@ -260,7 +260,7 @@ export function createDemoBackend(): InstallerBackend {
         size: PACKAGE_SIZE,
       };
     },
-    install_package: async ({ forceShutdown }) => {
+    install_package: async ({ forceShutdown, machineConfirmed }) => {
       if (scenario === 'changed') {
         pending = null;
         installedVersion = LATEST_VERSION;
@@ -275,6 +275,13 @@ export function createDemoBackend(): InstallerBackend {
         }
         demoRunningOnce = false;
       }
+      const machine = !!machineConfirmed || scenario === 'provisioned';
+      if (machine) {
+        emit('install-progress', { stage: 1, text: '—', skipped: true });
+        emit('install-progress', { stage: 2, text: en ? 'Provisioning for all users…' : '正在为所有用户预置…', skipped: false });
+        await wait(600);
+        return { version: LATEST_VERSION, provisioned_only: true, already_current: false };
+      }
       emit('install-progress', { stage: 1, text: en ? 'Registering app package for current user…' : '正在为当前用户注册应用包…', skipped: false });
       await wait(700);
       emit('install-progress', { stage: 2, text: en ? 'Skipped machine-wide provisioning (standard user)' : '普通权限下跳过整机预置（不影响使用）', skipped: true });
@@ -284,7 +291,7 @@ export function createDemoBackend(): InstallerBackend {
       if (!keepMsix && !localMsix) saved[target] = downloaded = 0;
       pending = null;
       if (scenario === 'warning') emit('install-warning', en ? 'Provisioning skipped' : '已跳过整机预置');
-      return { version: LATEST_VERSION, provisioned_only: scenario === 'provisioned' || scenario === 'cross-account' };
+      return { version: LATEST_VERSION, provisioned_only: false, already_current: scenario === 'concurrent' };
     },
     uninstall_package_cmd: async () => {
       const en = effectiveLang === 'en';
@@ -315,6 +322,7 @@ export function createDemoBackend(): InstallerBackend {
       const nextMinor = `${major}.${Number(minor) + 1}.0`;
       const demoLatest = params.get('self_update') === '0' ? current : nextMinor;
       return {
+        build_kind: scenario === 'setup' ? 'setup' : scenario === 'signed' ? 'signed' : 'portable',
         enabled: selfUpdateEnabled,
         current_version: current,
         latest_version: selfUpdateEnabled ? demoLatest : null,
@@ -331,7 +339,8 @@ export function createDemoBackend(): InstallerBackend {
         releases: 'https://github.com/zktww/chatgpt-installer/releases/latest',
         issues: 'https://github.com/zktww/chatgpt-installer/issues',
       } as const;
-      window.open(urls[target], '_blank', 'noopener,noreferrer');
+      if (!(target in urls)) return;
+      window.open(urls[target as keyof typeof urls], '_blank', 'noopener,noreferrer');
     },
     get_last_log: ({ currentOnly }) => (currentOnly ? '' : '[demo] Previous session\n') +
       '[demo] Current session\n[verify] %USERPROFILE%\\Downloads\\ChatGPT-x64.msix',

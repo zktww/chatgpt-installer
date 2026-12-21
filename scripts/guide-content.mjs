@@ -1,5 +1,7 @@
 // Each guide has a short directory label, summary, heading, introduction and
 // sections. A third section field, when present, is a literal PowerShell example.
+const smartScreen = 'https://learn.microsoft.com/en-us/windows/security/operating-system-security/virus-and-threat-protection/microsoft-defender-smartscreen/';
+const hashHelp = 'https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/get-filehash';
 const windows = 'https://learn.microsoft.com/en-us/windows/win32/appxpkg/troubleshooting';
 const openai = 'https://help.openai.com/en/articles/9982051-using-the-chatgpt-windows-app';
 const releases = 'https://github.com/zktww/chatgpt-installer/releases';
@@ -13,7 +15,7 @@ const install = String.raw`.\deploy.ps1 -Bundle 'C:\IT Kits\ChatGPT' -Arch x64 -
 
 export const guides = [
   {
-    slug: 'install', related: ['without-store', 'errors'],
+    slug: 'install', related: ['without-store', 'errors', 'smartscreen'],
     zh: {
       label: '首次安装', summary: '选择助手版本，核对文件并完成首次启动',
       title: '在 Windows 10 或 11 上安装 ChatGPT',
@@ -152,7 +154,7 @@ export const guides = [
     }
   },
   {
-    slug: 'update', related: ['errors', 'offline'],
+    slug: 'update', related: ['smartscreen', 'errors', 'offline'],
     zh: {
       label: '更新 ChatGPT', summary: '手动检查、定时提醒与助手自身升级',
       title: '如何更新 Windows 版 ChatGPT？',
@@ -162,7 +164,7 @@ export const guides = [
         ['为什么需要重新检查更新？', '下载期间，商店可能已更新了本机应用。如果安装状态发生变化，选择「重新检查更新」。助手会保留安装包并重新查版。如果已是同一版本，可直接退出。'],
         ['只想知道有没有新版', '在便携版目录执行下方命令。退出码 0 表示已确认是最新版本，10 表示有新版或尚未安装，1 表示无法确认或检查失败。结合 installed 字段区分首次安装与升级。', String.raw`.\chatgpt-installer.exe --check --json | ConvertFrom-Json`],
         ['设置定时提醒', '在「设置 → ChatGPT 自动更新」选择仅提醒或自动下载安装，周期可选 1、3、7 天。定时更新默认关闭。担心中断工作时可选仅提醒，在方便的时间手动确认。'],
-        ['升级安装助手', '在项目发布页找到新版本及同版摘要。未签名的便携版和安装向导版请手动下载并核对摘要。先关闭旧助手，再打开新版。无需为此卸载 ChatGPT。']
+        ['升级安装助手', '打开「设置 → 安装助手新版提醒」，对照当前版本和发布页。便携版请下载 chatgpt-installer.exe，安装向导版请选择文件名以 _x64-setup.exe 结尾的程序。核对同版 SHA256SUMS.txt 后退出旧助手，再替换便携版文件或运行安装向导。无需卸载 ChatGPT。']
       ],
       sources: [['助手版本记录与校验清单', releases]]
     },
@@ -175,7 +177,7 @@ export const guides = [
         ['Why check again?', 'The Store may have updated ChatGPT while the package was downloading. If the installation changed, choose Check for updates again. The helper keeps your download and checks the version again. If the versions match, you can exit.'],
         ['Check without installing', 'Run this in the portable helper folder. Exit code 0 means current, 10 means an update or first install is available, and 1 means the check failed or could not confirm the version. Use installed to distinguish a new install from an upgrade.', String.raw`.\chatgpt-installer.exe --check --json | ConvertFrom-Json`],
         ['Schedule reminders', 'Open Settings → ChatGPT Auto-Update. Choose reminders or automatic installation every 1, 3 or 7 days. Scheduling starts off. Choose reminders to control when updates run.'],
-        ['Upgrade the helper separately', 'Find the release and its matching checksums on GitHub. For unsigned portable builds and setup installations, download manually and compare the digest. Close the old helper before opening the new one. Leave ChatGPT installed.']
+        ['Upgrade the helper separately', 'Check Settings → Installer Update Alerts and find the matching release on GitHub. Choose chatgpt-installer.exe for portable use, or the file ending in _x64-setup.exe for an installed copy. Compare the checksum, close the helper, then replace the portable file or run setup. Leave ChatGPT installed.']
       ],
       sources: [['Installer releases and checksums', releases]]
     }
@@ -205,6 +207,33 @@ export const guides = [
         ['Decide whether to expand', 'Read exit_code and status in the JSON result. Zero means success or already current. Investigate failures returning 1. Code 2 requires user or administrator action. Pause rollout on errors, preserve the bundle and check actual installation state before reviewing redacted logs.']
       ],
       sources: [['Deployment guide', deployment + '#english-deployment-notes'], ['Review deploy.ps1', 'https://github.com/zktww/chatgpt-installer/blob/main/scripts/deploy.ps1']]
+    }
+  },
+  {
+    slug: 'smartscreen', related: ['install', 'update'],
+    zh: {
+      label: 'SmartScreen 提示', summary: '核对助手来源、文件名和 SHA-256',
+      title: '下载 ChatGPT 安装助手时，Windows 提示未知发布者怎么办？',
+      intro: '先不要运行文件。SmartScreen 会参考应用信誉等信息。当前 v1.8.1 的两个助手 EXE 均未附带发布者签名，核对下载来源和文件摘要后再决定是否继续。',
+      sections: [
+        ['核对来源和版本', '从项目官网或 zktww/chatgpt-installer 的 GitHub Releases 下载。找到同一版本的 SHA256SUMS.txt。若安装包来自转发链接，请先在项目发布页核对来源。'],
+        ['计算文件摘要', '在下载目录打开 PowerShell，运行下方命令。若下载的是安装向导，将文件名替换为该版本实际的 _x64-setup.exe 文件名。', verify],
+        ['逐项比对', '对照清单中同名文件，核对全部 64 位十六进制字符。摘要一致只能确认文件与该清单匹配，不能代替发布者签名。来源不明、摘要不符或系统明确报告威胁时请停止运行。'],
+        ['受管理的电脑', '如果公司策略阻止运行，请将版本号、发布页链接和校验结果交给管理员审核。保留 SmartScreen 和防病毒保护。助手后续对 ChatGPT 的 MSIX 验签属于另一项检查。']
+      ],
+      sources: [['GitHub 发布文件及校验清单', releases], ['Microsoft Defender SmartScreen', smartScreen], ['PowerShell Get-FileHash', hashHelp]]
+    },
+    en: {
+      label: 'SmartScreen warnings', summary: 'Check the source, filename and SHA-256 hash',
+      title: 'Why does Windows show an unknown publisher for ChatGPT Installer?',
+      intro: 'Pause before running the file. SmartScreen considers application reputation. Both v1.8.1 helper EXEs are unsigned. Check the source and checksum before deciding whether to proceed.',
+      sections: [
+        ['Find the original release', 'Use the project website or the zktww/chatgpt-installer GitHub Releases page. Find SHA256SUMS.txt for the exact version you downloaded. Check forwarded links against the project release page.'],
+        ['Calculate the checksum', 'Open PowerShell in the download folder. For the setup wizard, substitute the actual filename ending in _x64-setup.exe.', verify],
+        ['Compare the entire hash', 'Compare all 64 hexadecimal characters with the line for that filename. A match ties the file to that checksum list. It does not authenticate the publisher. Stop if the source is unclear, the hash differs, or Windows reports a threat.'],
+        ['On managed PCs', 'If policy blocks the file, give IT the version, release link and checksum for review. Keep SmartScreen and antivirus protection enabled. The helper verifies the ChatGPT MSIX separately.']
+      ],
+      sources: [['GitHub releases and checksums', releases], ['Microsoft Defender SmartScreen', smartScreen], ['PowerShell Get-FileHash', hashHelp]]
     }
   }
 ];

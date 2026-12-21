@@ -65,3 +65,4 @@ Windows 部署错误码说明见 [Microsoft Learn](https://learn.microsoft.com/e
 - [Windows LTSC](https://installer.zktww.cn/guides/ltsc/) · [Windows LTSC](https://installer.zktww.cn/en/guides/ltsc/)
 - [更新 ChatGPT](https://installer.zktww.cn/guides/update/) · [Update ChatGPT](https://installer.zktww.cn/en/guides/update/)
 - [企业部署](https://installer.zktww.cn/guides/deployment/) · [Managed deployment](https://installer.zktww.cn/en/guides/deployment/)
+- [SmartScreen 提示](https://installer.zktww.cn/guides/smartscreen/) · [SmartScreen warnings](https://installer.zktww.cn/en/guides/smartscreen/)

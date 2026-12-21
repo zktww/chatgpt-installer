@@ -83,7 +83,7 @@ function createMockHarness(overrides: Partial<CommandHandlers> = {}, app: Partia
       version: '26.1201.5006.0',
       size: 727_711_744,
     }),
-    install_package: () => ({ version: '26.1201.5006.0', provisioned_only: false }),
+    install_package: () => ({ version: '26.1201.5006.0', provisioned_only: false, already_current: false }),
     restart_elevated_cmd: () => {},
     uninstall_package_cmd: () => [],
     get_auto_update: () => ({ mode: 'off', task_ok: false }),
@@ -208,7 +208,7 @@ test('running ChatGPT prompts confirm-close dialog and retries with forceShutdow
       if (!forceShutdown) {
         throw { code: 'CHATGPT_RUNNING', message: 'ChatGPT 正在运行', hint: '请先保存工作' };
       }
-      return { version: '26.1201.5006.0', provisioned_only: false };
+      return { version: '26.1201.5006.0', provisioned_only: false, already_current: false };
     },
   });
   await installer.start();
@@ -562,7 +562,7 @@ test('repair requires an explicit continuation, even in quick mode', async () =>
   const { installer, calls, emit } = createMockHarness({
     install_package: ({ allowRepair }) => {
       if (!allowRepair) throw { code: 'REPAIR_REQUIRED', message: 'Repair', hint: 'Restore service' };
-      return { version: '26.1201.5006.0', provisioned_only: false };
+      return { version: '26.1201.5006.0', provisioned_only: false, already_current: false };
     },
   });
   await installer.start();
@@ -759,7 +759,7 @@ test('a quick update carries its verified target across elevation and clears it 
 test('elevated install uses the actual verified result, even without a previous UI verification', async () => {
   const { installer, calls } = createMockHarness({
     take_resume_action: () => 'install',
-    install_package: () => ({ version: '42.1.0.0', provisioned_only: true }),
+    install_package: () => ({ version: '42.1.0.0', provisioned_only: true, already_current: false }),
   }, { cross_account_admin: true });
   await installer.start();
   await tick();
@@ -783,7 +783,7 @@ test('launch timeout or installation warnings keep the helper open, concurrent r
       },
       install_package: () => {
         if (variant === 'warning') emit('install-warning', 'Provisioning skipped');
-        return { version: '1.2.3.4', provisioned_only: false };
+        return { version: '1.2.3.4', provisioned_only: false, already_current: false };
       },
     });
     await installer.start();
@@ -931,4 +931,119 @@ test('elevation preserves first install intent and manual reinstall remains sepa
   await installer.elevate();
   assert.deepEqual(calls.find(c => c.name === 'install_package')?.args, { forceShutdown: false, firstInstall: true });
   assert.deepEqual(calls.find(c => c.name === 'restart_elevated_cmd')?.args, { action: 'install', firstInstall: true });
+});
+
+test('local picker and drop cannot overwrite each other while IPC is pending', async () => {
+  let select!: (path: string) => void;
+  const { installer, calls, drop } = createMockHarness({
+    set_local_msix: () => new Promise<string>(resolve => { select = resolve; }),
+  });
+  await installer.start();
+  const active = installer.selectAndVerifyLocalPackage('A.msix');
+  await installer.selectAndVerifyLocalPackage('B.msix');
+  drop({ type: 'drop', paths: ['C.msix'] });
+  await installer.pickLocalPackage();
+  await installer.begin('quick');
+  assert.deepEqual(calls.filter(c => /^(set_local_msix|pick_local_msix|start_download)$/.test(c.name)),
+    [{ name: 'set_local_msix', args: { path: 'A.msix' } }]);
+  select('A.msix');
+  await active;
+  assert.equal(installer.getSnapshot().localPackage, 'A.msix');
+  assert.equal(calls.filter(c => c.name === 'verify_package').length, 1);
+  await installer.pickLocalPackage();
+  assert.match(installer.getSnapshot().localPackage!, /ChatGPT-x64/);
+});
+
+test('abandoned picker and late local verification cannot revive a retired task', async () => {
+  for (const phase of ['pick', 'pass', 'fail']) {
+    let settle!: () => void;
+    const { installer, calls } = createMockHarness(phase === 'pick' ? {
+      pick_local_msix: () => new Promise<string>(resolve => { settle = () => resolve('A.msix'); }),
+    } : {
+      verify_package: () => new Promise((resolve, reject) => {
+        settle = () => phase === 'fail' ? reject({ code: 'BAD_SIGNATURE' }) :
+          resolve({ version: '1.2.3.4', identity: 'OpenAI.Codex', publisher: 'test', issuer: 'test', signature: 'Valid', size: 42 });
+      }),
+    });
+    await installer.start();
+    const attempt = installer.pickLocalPackage();
+    await tick();
+    installer.home();
+    settle();
+    await attempt;
+    assert.equal(installer.getSnapshot().screen.step, 'welcome');
+    assert.equal(installer.getSnapshot().verified, null);
+    assert.equal(installer.getSnapshot().localPackage, null);
+    assert.ok(calls.some(c => c.name === 'clear_local_msix'));
+    assert.equal(calls.filter(c => c.name === 'verify_package').length, phase === 'pick' ? 0 : 1);
+  }
+});
+
+test('same-account elevation waits for scope and forgets consent on cancel', async () => {
+  const { installer, calls } = createMockHarness({
+    take_resume_action: () => 'install',
+  }, { admin: true });
+  await installer.start();
+  await tick();
+  const prompt = installer.getSnapshot().screen;
+  assert.ok(prompt.step === 'install' && prompt.elevation === 'scope');
+  await installer.elevate();
+  installer.cancelElevation();
+  await installer.chooseScope('machine');
+  assert.equal(installer.getSnapshot().screen.step, 'welcome');
+  assert.ok(!calls.some(c => c.name === 'install_package'));
+  await installer.pickLocalPackage();
+  await installer.install();
+  await installer.chooseScope('user');
+  assert.deepEqual(calls.filter(c => c.name === 'install_package').map(c => c.args), [{ forceShutdown: false }]);
+});
+
+test('scope survives repair and process-close prompts and the result reflects native confirmation', async () => {
+  for (const scope of ['user', 'machine'] as const) {
+    let attempt = 0;
+    const { installer, calls } = createMockHarness({
+      install_package: () => {
+        if (++attempt === 1) throw { code: 'REPAIR_REQUIRED', message: 'Confirm repair', hint: 'repair' };
+        if (attempt === 2) throw { code: 'CHATGPT_RUNNING', message: 'Save your work', hint: '' };
+        return { version: '2.0.0.0', already_current: true, provisioned_only: scope === 'machine' };
+      },
+    }, { admin: true });
+    await installer.start();
+    await installer.pickLocalPackage();
+    await installer.install();
+    await installer.chooseScope(scope);
+    await installer.elevate();
+    installer.confirmCloseAndInstall();
+    await tick();
+    const flag = scope === 'machine' ? { machineConfirmed: true } : {};
+    assert.deepEqual(calls.filter(c => c.name === 'install_package').map(c => c.args), [
+      { forceShutdown: false, ...flag },
+      { forceShutdown: false, allowRepair: true, ...flag },
+      { forceShutdown: true, allowRepair: true, ...flag },
+    ]);
+    const result = installer.getSnapshot().screen;
+    assert.ok(result.step === 'complete' && result.alreadyCurrent && result.provisionedOnly === (scope === 'machine'));
+    await installer.launch();
+    assert.equal(calls.some(c => c.name === 'launch_app'), scope === 'user');
+  }
+});
+
+test('only an eligible signed portable build can request the checked in-place update', async () => {
+  for (const kind of ['setup', 'portable', 'signed', 'unknown'] as const) {
+    for (const admin of [false, true]) {
+      const { installer, calls } = createMockHarness({
+        check_self_update: () => ({ enabled: true, current_version: '1.8.1', latest_version: '1.8.2',
+          has_update: true, build_kind: kind }),
+        update_installer: () => {},
+      }, { admin });
+      await installer.start();
+      await tick();
+      await installer.updateInstaller('1.8.3');
+      await installer.updateInstaller('1.8.2');
+      await installer.toggleSelfUpdateCheck(false);
+      await installer.updateInstaller('1.8.2');
+      assert.deepEqual(calls.filter(c => c.name === 'update_installer').map(c => c.args),
+        !admin && kind === 'signed' ? [{ version: '1.8.2' }] : []);
+    }
+  }
 });

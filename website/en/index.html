@@ -480,6 +480,11 @@
             <span><strong>Managed deployment</strong><small>Validate bundles and pilot silent installs</small></span>
             <span aria-hidden="true">→</span>
           </a>
+          <a href="/en/guides/smartscreen/">
+            <span class="guide-number">08</span>
+            <span><strong>SmartScreen warnings</strong><small>Check the source, filename and SHA-256 hash</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
           <!-- guides:end -->
         </div>
       </div>
@@ -572,6 +577,7 @@
           <details>
             <summary>What should I do if Windows SmartScreen appears on first launch?</summary>
             <p>Both v1.8.1 helper EXEs are unsigned. If SmartScreen appears, check where you downloaded the installer and compare its SHA-256 hash with the matching SHA256SUMS.txt on the project’s GitHub Releases page. Do not run a file from an unknown source or with a mismatched hash. The installer separately checks the digital signature of the ChatGPT package before installation.</p>
+            <p><a href="/en/guides/smartscreen/">Check the SHA-256 of the portable EXE or setup wizard</a></p>
           </details>
           <details>
             <summary>Will updating sign me out or erase local chat history?</summary>

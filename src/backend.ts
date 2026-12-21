@@ -42,10 +42,11 @@ export type AppInfo = {
 export type ResumeAction = 'install' | 'install-force' | 'uninstall' | 'uninstall-data';
 export type AutoMode = 'off' | 'notify' | 'auto';
 export type AutoUpdateInfo = { mode: AutoMode; task_ok: boolean; days?: number };
-export type RepoTarget = 'website' | 'repo' | 'releases' | 'issues';
+export type RepoTarget = 'website' | 'repo' | 'releases' | 'issues' | `download:${'setup' | 'portable'}:${string}`;
 export type SelfUpdateInfo = {
   enabled: boolean;
   current_version: string;
+  build_kind?: 'portable' | 'signed' | 'setup' | 'unknown' | null;
   latest_version: string | null;
   has_update: boolean;
 };
@@ -120,7 +121,7 @@ type Commands = {
   pause_download: [void];
   discard_package: [void, PackageRequest];
   verify_package: [VerifiedPackage, PackageRequest];
-  install_package: [{ version: string; provisioned_only: boolean }, { forceShutdown?: boolean; allowRepair?: boolean; machineConfirmed?: boolean; firstInstall?: boolean; expectedUpdate?: string }];
+  install_package: [{ version: string; provisioned_only: boolean; already_current: boolean }, { forceShutdown?: boolean; allowRepair?: boolean; machineConfirmed?: boolean; firstInstall?: boolean; expectedUpdate?: string }];
   restart_elevated_cmd: [void, { action: ResumeAction; firstInstall?: boolean; expectedUpdate?: string }];
   uninstall_package_cmd: [string[], { removeData: boolean }];
   get_auto_update: [AutoUpdateInfo];

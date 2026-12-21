@@ -25,7 +25,6 @@ fn checksum(list: &str) -> Option<String> {
     portable
 }
 
-#[cfg(any(windows, test))]
 fn newer_release(version: &str, current: &str) -> bool {
     version.split('.').count() == 3
         && version.split('.').all(|s| {
@@ -34,6 +33,55 @@ fn newer_release(version: &str, current: &str) -> bool {
                 && s.parse::<u16>().is_ok()
         })
         && crate::download::cmp_versions(version, current).is_some_and(|o| o.is_gt())
+}
+
+// Manual downloads are pinned to the checked release. Never accept a URL from the UI.
+pub(crate) fn download_url(asset: &str, current: &str) -> Option<String> {
+    let (kind, version) = asset.split_once(':')?;
+    if !newer_release(version, current) {
+        return None;
+    }
+    let file = match kind {
+        "portable" => "chatgpt-installer.exe",
+        "setup" => "chatgpt-installer-setup.exe",
+        _ => return None,
+    };
+    Some(format!(
+        "{}/dl/{file}?version={version}",
+        crate::constants::SITE_URL_ZH
+    ))
+}
+
+#[cfg(windows)]
+fn setup_install(app: &AppHandle, exe: &std::path::Path) -> Result<bool, AppError> {
+    let parent = exe.parent().ok_or_else(blocked)?;
+    Ok(parent.join("uninstall.exe").exists()
+        || parent == crate::settings::default_data_dir(app)?.join("bin"))
+}
+
+// A UI hint only. Staging still checks both files and requires the same valid signer.
+#[cfg(windows)]
+pub(crate) fn build_kind(app: &AppHandle) -> &'static str {
+    let Ok(exe) = std::env::current_exe() else {
+        return "unknown";
+    };
+    match setup_install(app, &exe) {
+        Ok(true) => return "setup",
+        Err(_) => return "unknown",
+        Ok(false) => {}
+    }
+    let path = ps::quote_literal(&exe.to_string_lossy());
+    let script = format!("$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath {path}; if ($s.Status -eq 'Valid' -and $s.SignerCertificate) {{ 'VALID' }}");
+    if ps::run(&script).is_ok_and(|o| o.status.success() && o.stdout.trim_ascii() == b"VALID") {
+        "signed"
+    } else {
+        "portable"
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn build_kind(_app: &AppHandle) -> &'static str {
+    "unknown"
 }
 
 #[cfg(any(windows, test))]
@@ -86,9 +134,7 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     }
     let exe = std::env::current_exe().map_err(maintenance::io)?;
     let parent = exe.parent().ok_or_else(blocked)?;
-    if parent.join("uninstall.exe").exists()
-        || parent == crate::settings::default_data_dir(app)?.join("bin")
-    {
+    if setup_install(app, &exe)? {
         return Err(blocked());
     }
     let script = concat!(
@@ -192,6 +238,30 @@ pub async fn update_installer(app: AppHandle, version: String) -> Result<(), App
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn manual_downloads_require_a_newer_release_and_known_asset() {
+        for asset in [
+            "portable:1.8.1",
+            "setup:1.8.0",
+            "unknown:1.8.2",
+            "portable:1.8.2&x",
+            "setup:1.8.2/other",
+            "portable:",
+            "setup:1.8.2-rc1",
+        ] {
+            assert!(super::download_url(asset, "1.8.1").is_none());
+        }
+        for (kind, file) in [
+            ("setup", "chatgpt-installer-setup.exe"),
+            ("portable", "chatgpt-installer.exe"),
+        ] {
+            assert_eq!(
+                super::download_url(&format!("{kind}:1.8.2"), "1.8.1").unwrap(),
+                format!("https://installer.zktww.cn/dl/{file}?version=1.8.2")
+            );
+        }
+    }
+
     #[test]
     fn checksum_is_exact_and_unambiguous() {
         let hash = "a".repeat(64);

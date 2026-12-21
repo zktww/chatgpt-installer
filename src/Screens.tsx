@@ -5,7 +5,7 @@ import {
   ArrowCircleUp24Regular, ArrowDownload24Regular, ArrowSync24Regular, Box24Regular, CheckmarkCircle20Regular,
   CheckmarkCircle24Regular, ClipboardTaskListLtr24Regular, CloudArrowDown24Regular, Desktop20Regular,
   DesktopArrowDown24Regular, ErrorCircle24Regular, Info16Regular, Info24Regular, LockClosed24Regular,
-  ShieldCheckmark24Regular, Warning20Regular, Warning24Regular,
+  PeopleTeam24Regular, Person24Regular, ShieldCheckmark24Regular, Warning20Regular, Warning24Regular,
 } from '@fluentui/react-icons';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -356,20 +356,38 @@ function InstallScreen({ screen, locale }: {
   const { progress, elevation, confirmClose, skippedUser, skippedProvision } = screen;
   const msg = t(locale).install;
   const stages = msg.stages;
+  if (elevation === 'scope' || elevation === 'machine') {
+    const cross = elevation === 'machine';
+    return <>
+      <Heading icon={<DesktopArrowDown24Regular />} title={cross ? msg.machineHeading : msg.scopeHeading}
+        description={cross ? msg.machineDetails : msg.scopeDetails} />
+      <ul className="surface check-list scope-options">
+        {!cross && <li className="check-row">
+          <span className="item-icon" data-tone="brand"><Person24Regular /></span>
+          <div className="check-copy"><strong>{msg.personalHeading}</strong><p>{msg.personalDetails}</p></div>
+          <Badge appearance="tint" color="brand">{msg.recommended}</Badge>
+        </li>}
+        <li className="check-row">
+          <span className="item-icon" data-tone="warning"><PeopleTeam24Regular /></span>
+          <div className="check-copy"><strong>{msg.stages[1]}</strong><p>{msg.provisionDetails}</p></div>
+        </li>
+      </ul>
+    </>;
+  }
   const waitingUser = !!elevation || confirmClose;
   return (
     <>
       <Heading icon={<DesktopArrowDown24Regular />} title={msg.title} description={msg.desc} />
       {elevation && (
-        <MessageBar intent="warning">
+        <MessageBar intent="warning" layout="multiline">
           <MessageBarBody>
-            {elevation === 'machine' ? msg.machineDetails : elevation === 'repair' ? progress.text : elevation === 'requesting' ? msg.confirmUacPrompt : msg.deviceNeedsAdmin}
+            {elevation === 'repair' ? progress.text : elevation === 'requesting' ? msg.confirmUacPrompt : msg.deviceNeedsAdmin}
           </MessageBarBody>
         </MessageBar>
       )}
       <div className="surface install-card">
         <div className="progress-heading" role="status">
-          <strong>{elevation === 'machine' ? msg.machineHeading : elevation === 'repair' ? msg.repairHeading : elevation ? msg.waitingAdminHeading : confirmClose ? msg.waitingCloseHeading : progress.text}</strong>
+          <strong>{elevation === 'repair' ? msg.repairHeading : elevation ? msg.waitingAdminHeading : confirmClose ? msg.waitingCloseHeading : progress.text}</strong>
         </div>
         <ProgressBar thickness="large" shape="rounded"
           value={progress.stage ? progress.stage / stages.length : waitingUser ? 0 : undefined}
@@ -392,30 +410,32 @@ function InstallScreen({ screen, locale }: {
   );
 }
 
-function ResultScreen({ version, warnings, removed, removeData, crossAccount, launchIssue, locale }: {
+function ResultScreen({ version, warnings, removed, removeData, provisionedOnly, crossAccount, alreadyCurrent, launchIssue, locale }: {
   launchIssue?: boolean;
   version?: string | null;
   warnings: string[];
   removed?: boolean;
   removeData?: boolean;
+  provisionedOnly?: boolean;
+  alreadyCurrent?: boolean;
   crossAccount?: boolean;
   locale: Locale;
 }) {
   const msg = t(locale).result;
   const description = removed
     ? removeData && !warnings.length ? msg.removedWithData : msg.removedOnly
-    : crossAccount ? msg.crossAccountDesc : launchIssue ? msg.launchIssueDesc : msg.readyDesc;
+    : provisionedOnly ? (crossAccount ? msg.crossAccountDesc : msg.machineDesc) : launchIssue ? msg.launchIssueDesc : msg.readyDesc;
   const title = removed ? warnings.length ? msg.uninstallPartial : msg.uninstallDone
-    : crossAccount ? msg.provisioned : launchIssue ? msg.launchIssue : warnings.length ? msg.installWarning : msg.installDone;
+    : alreadyCurrent && !launchIssue ? msg.current : provisionedOnly ? msg.provisioned : launchIssue ? msg.launchIssue : warnings.length ? msg.installWarning : msg.installDone;
   return (
     <>
       <Heading icon={launchIssue || warnings.length ? <Warning24Regular /> : <CheckmarkCircle24Regular />} title={title}
-        description={description} tone={launchIssue || warnings.length || crossAccount ? 'brand' : 'success'} />
+        description={description} tone={launchIssue || warnings.length || provisionedOnly ? 'brand' : 'success'} />
       {!removed && (
         <div className="surface complete-package">
           <img src={officialIcon} alt="" width="52" height="52" />
           <div><strong>ChatGPT</strong><p>{version ? msg.versionLabel(version) : msg.desktopEdition}</p></div>
-          <Badge color={crossAccount ? 'informative' : 'success'} appearance="tint">{crossAccount ? msg.signIn : msg.installedBadge}</Badge>
+          <Badge color={provisionedOnly ? 'informative' : 'success'} appearance="tint">{provisionedOnly ? msg.signIn : msg.personal}</Badge>
         </div>
       )}
       {warnings.map((warning, index) => (
@@ -441,7 +461,9 @@ export function ScreenContent({ state, installer, editDirectory }: {
         <ResultScreen
           version={screen.version}
           warnings={screen.warnings}
-          crossAccount={screen.provisionedOnly}
+          crossAccount={state.app?.cross_account_admin}
+          provisionedOnly={screen.provisionedOnly}
+          alreadyCurrent={screen.alreadyCurrent}
           launchIssue={state.launchStatus === 'failed'}
           locale={locale}
         />

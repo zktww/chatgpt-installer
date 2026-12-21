@@ -96,4 +96,16 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/deployment/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/deployment/" />
   </url>
+  <url>
+    <loc>https://installer.zktww.cn/guides/smartscreen/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/smartscreen/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/smartscreen/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/smartscreen/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/en/guides/smartscreen/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/smartscreen/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/smartscreen/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/smartscreen/" />
+  </url>
 </urlset>

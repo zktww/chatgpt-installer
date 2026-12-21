@@ -41,7 +41,7 @@ try {
     await dialog.getByRole('button', { name, exact: true }).click();
   };
   await checkWebsite(browser);
-  await page.goto(url + '/?lang=zh&pending=1');
+  await page.goto(url + '/?lang=zh&pending=1&scenario=signed');
   await button('继续任务').waitFor();
   assert.ok(await page.locator('.footer-actions .primary-cta').evaluate(el => {
     const style = getComputedStyle(el);
@@ -210,6 +210,38 @@ try {
   await button('Cancel').click();
   await button('Step by step').waitFor();
   assert.equal(await button('Update Now').count(), 0);
+  for (const [profile, label] of [
+    ['first', 'Download portable EXE'], ['setup', 'Download setup wizard'],
+    ['signed', 'Verify and update'], ['admin', 'View upgrade instructions'],
+  ]) {
+    await page.goto(url + '/?lang=en&scenario=' + profile);
+    await page.locator('.update-pill-cta').click();
+    await dialog.getByRole('button', { name: label, exact: true }).waitFor();
+    assert.equal(await button('Verify and update').count(), Number(profile === 'signed'));
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), profile);
+    if (profile === 'setup') await capture('setup-update');
+  }
+  await scenario('admin', 'en');
+  await button('Update Now').click();
+  await button('Current user only').waitFor();
+  assert.ok(await page.locator('.footer-inner').evaluate(el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await page.locator('.scope-options').evaluate(el =>
+    el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  await capture('scope-en');
+  await button('Current user only').click();
+  await page.getByText('Current user', { exact: true }).waitFor();
+  await button('Launch ChatGPT').waitFor();
+  await scenario('admin');
+  await button('安装本地包…').click();
+  await button('安装').click();
+  await button('仅当前用户').waitFor();
+  assert.ok(await page.locator('.scope-options').evaluate(el =>
+    el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth));
+  await capture('scope-zh');
+  await button('确认整机预置').click();
+  await page.getByRole('heading', { name: '已完成整机预置' }).waitFor();
+  assert.equal(await button('启动 ChatGPT').count(), 0);
+  await capture('scope-done');
   await scenario('changed');
   await button('一键更新').click();
   await button('重新检查更新').click();

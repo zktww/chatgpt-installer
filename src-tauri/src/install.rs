@@ -16,8 +16,6 @@ use crate::download::download_license;
 use crate::errors::AppError;
 use crate::i18n::pick;
 #[cfg(windows)]
-use crate::i18n::{current_lang, Lang};
-#[cfg(windows)]
 use crate::ps;
 
 /// 复用已有离线授权，绝不清理用户的文件。
@@ -318,35 +316,6 @@ pub fn provision_all_users_strict(msix: &Path, license: &Path) -> Result<(), App
     Ok(())
 }
 
-/// 整机预置（同账号管理员模式：当前用户注册已成功时，预置失败只返回警告文本，不中断主流程）。
-#[cfg(windows)]
-pub fn provision_all_users(msix: &Path, license: &Path) -> Vec<String> {
-    let lang = current_lang();
-    let mut warnings = Vec::new();
-    let script = format!(
-        "Add-AppxProvisionedPackage -Online -PackagePath {} -LicensePath {} -ErrorAction Stop",
-        ps::quote_literal(&msix.to_string_lossy()),
-        ps::quote_literal(&license.to_string_lossy())
-    );
-    match ps::run(&script) {
-        Ok(o) if o.status.success() => {}
-        Ok(o) => {
-            let snip = ps::snippet(&o, 200);
-            warnings.push(match lang {
-                Lang::Zh => format!("整机预置未成功（不影响当前用户使用）：{snip}"),
-                Lang::En => format!(
-                    "Machine-wide provisioning skipped (current user install succeeded): {snip}"
-                ),
-            });
-        }
-        Err(e) => warnings.push(match lang {
-            Lang::Zh => format!("整机预置跳过：{e}"),
-            Lang::En => format!("Machine-wide provisioning skipped: {e}"),
-        }),
-    }
-    warnings
-}
-
 #[cfg(not(windows))]
 pub fn install_for_user(
     _msix: &Path,
@@ -374,15 +343,6 @@ pub fn provision_all_users_strict(_msix: &Path, _license: &Path) -> Result<(), A
         ),
         "",
     ))
-}
-
-#[cfg(not(windows))]
-pub fn provision_all_users(_msix: &Path, _license: &Path) -> Vec<String> {
-    vec![pick(
-        "预置仅支持 Windows",
-        "Provisioning is only supported on Windows",
-    )
-    .to_string()]
 }
 
 /// Restrict shutdown to the package's installation path. Never kill unrelated CLI sessions.

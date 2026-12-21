@@ -224,6 +224,8 @@ function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: Entry
               <div>
                 <div className="setting-title-inline">
                   <h3>{s.selfRowTitle}</h3>
+                  {selfEnabled && selfLatest && selfLatest === state.selfUpdate?.current_version &&
+                    <Badge appearance="tint" color="success" size="small">{s.selfCurrent}</Badge>}
                   {selfHasUpdate && selfLatest && (
                     <Badge appearance="tint" color="brand" size="small" className="digits">{s.availableSuffix(selfLatest)}</Badge>
                   )}
