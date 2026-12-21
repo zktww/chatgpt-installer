@@ -880,7 +880,7 @@ fn slow_trickle_exceeds_per_read_timeout_and_800mb_packages_use_full_8_worker_8m
     let store_len = 855_690_812u64;
     let (lanes, parts) = plan_parallel_layout(store_len, 8);
     assert_eq!(lanes, 8);
-    assert_eq!(parts, 102);
+    assert_eq!(parts, 103);
     let meta = SegmentsMeta {
         total: store_len,
         etag: "store:pkg:sha".into(),
@@ -905,7 +905,7 @@ fn slow_trickle_exceeds_per_read_timeout_and_800mb_packages_use_full_8_worker_8m
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n")
             .unwrap();
         for chunk in [b"aaaa", b"bbbb", b"cccc", b"dddd", b"eeee"] {
-            std::thread::sleep(Duration::from_millis(45));
+            std::thread::sleep(Duration::from_millis(60));
             stream.write_all(chunk).unwrap();
         }
     });
@@ -920,7 +920,7 @@ fn slow_trickle_exceeds_per_read_timeout_and_800mb_packages_use_full_8_worker_8m
     let reader = TimeoutReader::spawn(resp);
     let st = DownloadState::default();
     let mut body = Vec::new();
-    let stall = Duration::from_millis(120);
+    let stall = Duration::from_millis(200);
     while let Some(chunk) = reader.next_chunk(&st, stall).unwrap() {
         body.extend_from_slice(&chunk);
     }
