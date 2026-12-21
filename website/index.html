@@ -39,7 +39,14 @@
     gtag('config', 'G-EZ3T142P8H');
   </script>
   <script>
-    window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+    // Lock the file and its checksum together even before deferred scripts load.
+    for (const type of ['pointerdown', 'click', 'contextmenu']) {
+      document.addEventListener(type, event => {
+        if (event.target.closest('a[href^="/dl/"], [data-copy-portable], [data-github-portable]')) {
+          document.documentElement.setAttribute('data-release-locked', '');
+        }
+      }, true);
+    }
   </script>
   <link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/">
   <link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/">
@@ -110,7 +117,7 @@
             "name": "这是 OpenAI 官方出品的工具吗？会收集数据吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。"
+              "text": "安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机分享的官网链接带有统一的来源标记，不包含个人标识。"
             }
           },
           {
@@ -187,8 +194,8 @@
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
           GitHub
         </a>
-        <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">免费下载</a>
-        <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器打开即可下载">复制链接</button>
+        <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe?version=1.8.0">免费下载</a>
+        <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/?lang=zh&amp;utm_source=mobile&amp;utm_medium=copy" data-done="已复制" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器打开即可下载">复制链接</button>
       </div>
     </div>
   </header>
@@ -213,11 +220,11 @@
           </div>
 
           <div class="cta-row">
-            <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">
+            <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe?version=1.8.0">
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16h12"/></svg>
               下载便携版助手 <small>约 7 MB</small>
             </a>
-            <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制链接，请在电脑上打开" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器即可一键下载">
+            <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/?lang=zh&amp;utm_source=mobile&amp;utm_medium=copy" data-done="已复制链接，请在电脑上打开" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器即可一键下载">
               复制电脑端下载链接
             </button>
             <a class="btn btn-ghost" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
@@ -227,10 +234,10 @@
           </div>
 
           <p class="alt-dl pc-only">
-            其他渠道：<a href="/dl/chatgpt-installer-setup.exe">安装向导版 (2.4 MB)</a> · <a data-github-portable href="https://github.com/zktww/chatgpt-installer/releases/latest/download/chatgpt-installer.exe">GitHub 发布直链</a> · <a href="/dl/SHA256SUMS.txt">SHA-256 校验和</a> · <a href="#cli">PowerShell 一行启动</a>
+            其他渠道：<a href="/dl/chatgpt-installer-setup.exe?version=1.8.0">安装向导版 (2.4 MB)</a> · <a data-github-portable href="https://github.com/zktww/chatgpt-installer/releases/download/v1.8.0/chatgpt-installer.exe">GitHub 发布直链</a> · <a href="/dl/SHA256SUMS.txt?version=1.8.0">SHA-256 校验和</a> · <a href="#cli">PowerShell 一行启动</a>
           </p>
           <p class="alt-dl h5-only">
-            <a href="/dl/chatgpt-installer.exe">下载 Windows 便携版 .exe</a> · <button type="button" data-copy-portable data-copy="https://installer.zktww.cn/dl/chatgpt-installer.exe" data-done="已复制直链" data-toast="已复制 .exe 下载直链">复制 .exe 直链</button>
+            <a href="/dl/chatgpt-installer.exe?version=1.8.0">下载 Windows 便携版 .exe</a> · <button type="button" data-copy-portable data-copy="https://installer.zktww.cn/dl/chatgpt-installer.exe?version=1.8.0" data-done="已复制直链" data-toast="已复制 .exe 下载直链">复制 .exe 直链</button> · <a href="/dl/SHA256SUMS.txt?version=1.8.0">SHA-256</a>
           </p>
 
           <div class="meta">
@@ -495,7 +502,7 @@
           </div>
         </div>
         <p class="cmd-note">
-          审核期间请使用<a href="/dl/chatgpt-installer.exe">便携版</a>或<a href="/dl/chatgpt-installer-setup.exe">安装向导版</a>。多台电脑部署请参阅<a href="https://github.com/zktww/chatgpt-installer/blob/main/docs/enterprise-deployment.md" target="_blank" rel="noopener">离线套件导出与企业部署指南</a>。
+          审核期间请使用<a href="/dl/chatgpt-installer.exe?version=1.8.0">便携版</a>或<a href="/dl/chatgpt-installer-setup.exe?version=1.8.0">安装向导版</a>。多台电脑部署请参阅<a href="https://github.com/zktww/chatgpt-installer/blob/main/docs/enterprise-deployment.md" target="_blank" rel="noopener">离线套件导出与企业部署指南</a>。
         </p>
       </div>
     </section>
@@ -509,7 +516,7 @@
         <div class="faq">
           <details open>
             <summary>这是 OpenAI 官方出品的工具吗？会收集数据吗？</summary>
-            <p>安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。</p>
+            <p>安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机分享的官网链接带有统一的来源标记，不包含个人标识。</p>
           </details>
           <details>
             <summary>便携版和安装向导版怎么选？支持 ARM64 电脑吗？</summary>
@@ -550,8 +557,8 @@
           <p>6.9 MB 单文件免安装 · 直连官方源 · 本地四重签名核验</p>
         </div>
         <div class="band-actions">
-          <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe">高速下载 Windows 便携版</a>
-          <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn" data-done="已复制链接" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器打开即可下载">复制电脑端下载链接</button>
+          <a class="btn btn-primary pc-only" href="/dl/chatgpt-installer.exe?version=1.8.0">高速下载 Windows 便携版</a>
+          <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/?lang=zh&amp;utm_source=mobile&amp;utm_medium=copy" data-done="已复制链接" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器打开即可下载">复制电脑端下载链接</button>
           <a class="btn btn-outline-light" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener"><span>查看更新日志 <span hidden data-release-tag>v1.8.0</span></span></a>
         </div>
       </div>

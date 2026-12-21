@@ -80,6 +80,8 @@ Update the bilingual release notes and both README summaries, including download
 
 Review both languages, then run `npm test` and `npm run test:gui`. Include the generated images from `docs/` and `website/assets/` with the HTML and Markdown updates.
 
+After verifying both EXEs and the checksum list on the published stable release, run `npm run sync-version -- --published` from the matching version on main. Review and commit the two HTML files together. This pins the fallback links used while release metadata loads or is unavailable. The normal version bump leaves them on the last published release.
+
 ## License
 
 By contributing to this repository, you agree that your contributions will be licensed under the [MIT License](LICENSE).

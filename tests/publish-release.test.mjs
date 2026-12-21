@@ -142,3 +142,25 @@ test('verification entry point never publishes and checks the build version', t 
   writeFileSync(join(f.root, 'package.json'), JSON.stringify({ version: '1.2.4' }));
   assert.match(run('--verify-only').stderr, /matching setup/);
 });
+
+test('a published pin updates both languages and mirrors independently of version metadata', t => {
+  const root = mkdtempSync(join(tmpdir(), 'published links '));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pages = ['website/index.html', 'website/en/index.html'];
+  mkdirSync(join(root, 'scripts'));
+  mkdirSync(join(root, 'website/en'), { recursive: true });
+  for (const path of ['scripts/sync-version.mjs', ...pages]) {
+    writeFileSync(join(root, path), readFileSync(new URL('../' + path, import.meta.url)));
+  }
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '12.3.4' }));
+  const result = spawnSync(process.execPath, ['scripts/sync-version.mjs', '--published'], { cwd: root, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  for (const page of pages) {
+    const html = readFileSync(join(root, page), 'utf8');
+    const links = [...html.matchAll(/(?:href="|data-copy="https:\/\/installer\.zktww\.cn)\/dl\/([^"]+)"/g)];
+    assert.ok(links.length >= 8);
+    assert.ok(links.every(([, path]) => path.endsWith('?version=12.3.4')));
+    assert.ok(html.includes('/releases/download/v12.3.4/chatgpt-installer.exe'));
+    assert.ok(!html.includes('data-release-tag>v12.3.4'));
+  }
+});

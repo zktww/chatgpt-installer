@@ -19,6 +19,14 @@ async function resolveLatestVersion(signal) {
   return parseVersionFromLocation(res.headers.get('location'));
 }
 
+function matchesIfRange(value, headers) {
+  // Some asset hosts honor Range but ignore If-Range. Never join two releases.
+  if (/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(value)) return value === headers.get('etag');
+  const modified = headers.get('last-modified');
+  const timestamp = Date.parse(value);
+  return value === modified && Number.isFinite(timestamp) && new Date(timestamp).toUTCString() === modified;
+}
+
 async function handle(request) {
   const url = new URL(request.url);
   const rawKind = url.searchParams.get('kind');
@@ -31,6 +39,13 @@ async function handle(request) {
   let upstreamUrl = kind === 'setup' ? LATEST_RELEASE_URL : PORTABLE_LATEST_URL;
   let filename = 'chatgpt-installer.exe';
 
+  const range = request.headers.get('range');
+  const ifRange = range && request.headers.get('if-range');
+  // A redirect would replay the original range at a host that may ignore its validator.
+  const fallback = () => ifRange
+    ? new Response(null, { status: 502, headers: { 'Cache-Control': 'no-store' } })
+    : Response.redirect(upstreamUrl, 302);
+
   try {
     if (kind === 'checksums') {
       upstreamUrl = CHECKSUMS_LATEST_URL;
@@ -38,7 +53,7 @@ async function handle(request) {
     } else if (kind === 'setup') {
       const ver = version || await resolveLatestVersion(request.signal);
       if (!ver) {
-        return Response.redirect(LATEST_RELEASE_URL, 302);
+        return fallback();
       }
       filename = `chatgpt-installer_${ver}_x64-setup.exe`;
       upstreamUrl = `https://github.com/${REPO}/releases/download/v${ver}/${filename}`;
@@ -48,18 +63,27 @@ async function handle(request) {
       upstreamUrl = `https://github.com/${REPO}/releases/download/v${version}/${filename}`;
     }
 
-    const reqHeaders = { 'User-Agent': 'chatgpt-installer-site/1.0' };
-    const range = request.headers.get('range');
-    const ifRange = request.headers.get('if-range');
-    if (range) reqHeaders.Range = range;
-    if (ifRange) reqHeaders['If-Range'] = ifRange;
-
-    const upstream = await fetch(upstreamUrl, {
+    const fetchAsset = (partial) => fetch(upstreamUrl, {
       method: request.method === 'HEAD' ? 'HEAD' : 'GET',
       redirect: 'follow',
-      headers: reqHeaders,
+      headers: {
+        'User-Agent': 'chatgpt-installer-site/1.0',
+        ...(partial && range && { Range: range }),
+        ...(partial && ifRange && { 'If-Range': ifRange }),
+      },
       signal: request.signal,
     });
+
+    let upstream = await fetchAsset(true);
+    if (ifRange && (upstream.status === 412 ||
+        ([206, 416].includes(upstream.status) && !matchesIfRange(ifRange, upstream.headers)))) {
+      await upstream.body?.cancel();
+      upstream = await fetchAsset(false);
+      if (upstream.status !== 200 && upstream.status !== 404) {
+        await upstream.body?.cancel();
+        return fallback();
+      }
+    }
 
     if (upstream.status === 404) {
       return new Response(request.method === 'HEAD' ? null : 'Release asset not found', {
@@ -79,9 +103,9 @@ async function handle(request) {
       return new Response(null, { status: 416, headers: rangeHeaders });
     }
 
-    if (!upstream.ok && upstream.status !== 206) {
+    if (!upstream.ok) {
       console.error(`[download] upstream status=${upstream.status} url=${upstreamUrl}`);
-      return Response.redirect(upstreamUrl, 302);
+      return fallback();
     }
 
     const headers = new Headers();
@@ -99,7 +123,8 @@ async function handle(request) {
       if (val) headers.set(key, val);
     }
 
-    if (upstream.status === 200 && !range) {
+    if (range) headers.set('Cache-Control', 'no-store');
+    else if (upstream.status === 200) {
       headers.set('Cache-Control', version
         ? 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
         : 'public, max-age=0, s-maxage=60, must-revalidate');
@@ -111,7 +136,7 @@ async function handle(request) {
     });
   } catch (error) {
     console.error('[download] proxy error:', error);
-    return Response.redirect(upstreamUrl, 302);
+    return fallback();
   }
 }
 

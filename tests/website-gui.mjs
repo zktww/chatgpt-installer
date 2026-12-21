@@ -16,6 +16,7 @@ export async function checkWebsite(browser) {
   const pausedScripts = [];
   let delayAnalytics = false;
   let response;
+  let holdLatest;
   try {
     page.setDefaultTimeout(5000);
     page.on('pageerror', e => errors.push(String(e)));
@@ -28,6 +29,7 @@ export async function checkWebsite(browser) {
         return;
       }
       if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/api/latest' && holdLatest) return holdLatest(route);
       if (url.pathname === '/api/latest') return response ? route.fulfill({ json: response }) : route.abort();
       const file = files.get(url.pathname);
       if (!file) return route.abort();
@@ -45,6 +47,21 @@ export async function checkWebsite(browser) {
         return false;
       };
     });
+    // A click while /api/latest is pending freezes the checksum and all mirrors.
+    const held = new Promise(resolve => { holdLatest = resolve; });
+    await page.goto(origin + '/en/', { waitUntil: 'domcontentloaded' });
+    const lookup = await held;
+    holdLatest = undefined;
+    const early = page.locator('.cta-row a.pc-only');
+    const fallback = new URL(await early.evaluate(link => link.href)).searchParams.get('version');
+    assert.match(fallback, /^\d+\.\d+\.\d+$/);
+    await early.evaluate(link => link.addEventListener('click', e => e.preventDefault(), { once: true }));
+    await early.click();
+    await lookup.fulfill({ json: { tag, official } });
+    await page.locator('[data-official-ver]').filter({ hasText: official.version }).waitFor();
+    assert.ok(await page.locator('a[href*="/dl/"]').evaluateAll((links, version) =>
+      links.length > 0 && links.every(link => new URL(link.href).searchParams.get('version') === version), fallback));
+
     for (const [lang, width, payload] of [
       ['zh', 1280, { tag, official }],
       ['en', 390, { tag, official }],
@@ -79,16 +96,17 @@ export async function checkWebsite(browser) {
       assert.equal(await page.locator('.pill').getAttribute('href'), releases + (pinned ? '/tag/' + tag : '/latest'));
       const downloads = await page.locator('a').evaluateAll(links =>
         links.filter(link => link.pathname.startsWith('/dl/')).map(link => link.href));
-      const query = pinned ? '?version=' + tag.slice(1) : '';
+      const query = '?version=' + (pinned ? tag.slice(1) : fallback);
       for (const name of ['chatgpt-installer.exe', 'chatgpt-installer-setup.exe', 'SHA256SUMS.txt']) {
         assert.ok(downloads.includes(origin + '/dl/' + name + query));
       }
       assert.ok(downloads.every(href => new URL(href).search === query));
       assert.equal(await page.locator('[data-github-portable]').getAttribute('href'),
-        releases + (pinned ? '/download/' + tag : '/latest/download') + '/chatgpt-installer.exe');
+        releases + '/download/' + (pinned ? tag : 'v' + fallback) + '/chatgpt-installer.exe');
       if (width === 390) {
         // The two providers are still loading. Version lookup, downloads and copying must work now.
-        const direct = page.locator('.alt-dl.h5-only a');
+        const direct = page.locator('.alt-dl.h5-only a[href*=".exe"]');
+        assert.ok(await page.locator('.alt-dl.h5-only a[href*="SHA256SUMS"]').isVisible());
         assert.ok(await direct.isVisible());
         assert.equal(await direct.evaluate(link => link.href), origin + '/dl/chatgpt-installer.exe' + query);
         await direct.evaluate(link => link.addEventListener('click', e => e.preventDefault(), { once: true }));
@@ -116,21 +134,38 @@ export async function checkWebsite(browser) {
         ];
         assert.deepEqual(await page.evaluate(() => window.dataLayer.filter(e => e[0] === 'event')
           .map(e => [e[1], e[2]])), events);
-        assert.deepEqual(await page.evaluate(() => window.vaq.map(([, e]) => [e.name, e.data])), events);
+        assert.equal(await page.evaluate(() => window.vaq?.length ?? 0), 0);
         assert.equal(pausedScripts.length, 2);
         await Promise.all(pausedScripts.splice(0).map(route => route.abort()));
         await page.waitForLoadState('load');
 
-        // Either analytics client can throw without breaking the other client or the clipboard.
-        await page.evaluate(lang => {
+        await page.evaluate(() => {
           window.denyCopy = false;
-          window[lang === 'zh' ? 'gtag' : 'va'] = () => { throw new Error('Blocked analytics'); };
-        }, lang);
-        const copySite = page.locator('.cta-row [data-copy]');
-        await copySite.click();
-        assert.equal(await page.evaluate(() => window.copied), await copySite.getAttribute('data-copy'));
-        assert.equal(await page.evaluate(lang => lang === 'zh'
-          ? window.vaq.at(-1)[1].name : window.dataLayer.at(-1)[1], lang), 'copy_success');
+          window.gtag = () => { throw new Error('Blocked analytics'); };
+        });
+        await page.locator('.cta-row [data-copy]').click();
+        const copied = await page.evaluate(() => window.copied);
+        const path = lang === 'zh' ? '/?lang=zh&' : '/en/?';
+        assert.equal(copied, 'https://installer.zktww.cn' + path + 'utm_source=mobile&utm_medium=copy');
+        delayAnalytics = false;
+        await page.evaluate(() => localStorage.clear());
+        await page.goto(copied.replace('https://installer.zktww.cn', origin));
+        assert.equal(new URL(page.url()).pathname, page_path);
+        for (const size of [320, 390, 768, 1280]) {
+          await page.setViewportSize({ width: size, height: 850 });
+          const code = page.locator('.cmd-row code').first();
+          const selected = await code.evaluate(el => {
+            const selection = getSelection();
+            selection.selectAllChildren(el);
+            const value = selection.toString();
+            selection.removeAllRanges();
+            return value;
+          });
+          assert.match(selected, /Hash\)  chatgpt-installer.exe/);
+          assert.equal(selected, await page.locator('.cmd-row button').first().getAttribute('data-copy'));
+          assert.ok(await code.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1));
+        }
+        await page.setViewportSize({ width, height: 850 });
       }
       assert.equal(await page.locator('.matrix tbody tr').count(), 4);
       assert.ok(await page.locator('.matrix').evaluate(el => el.scrollWidth <= el.clientWidth + 1));

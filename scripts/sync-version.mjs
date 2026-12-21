@@ -6,11 +6,26 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pkgPath = path.join(root, 'package.json');
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-const nextVer = (process.argv[2] || pkg.version).trim().replace(/^v/i, '');
+// The site may deploy before the release job finishes. Only pin the fallback
+// after publication, independently of the normal version bump.
+const published = process.argv[2] === '--published';
+const nextVer = ((published ? pkg.version : process.argv[2]) || pkg.version).trim().replace(/^v/i, '');
 
 if (!/^\d+\.\d+\.\d+$/.test(nextVer)) {
   console.error(`Invalid version "${nextVer}" (expected x.y.z)`);
   process.exit(1);
+}
+
+if (published) {
+  for (const rel of ['website/index.html', 'website/en/index.html']) {
+    const file = path.join(root, rel);
+    const html = fs.readFileSync(file, 'utf8')
+      .replace(/(\/dl\/[\w.-]+\?version=)\d+\.\d+\.\d+(?=")/g, `$1${nextVer}`)
+      .replace(/(data-github-portable href="[^"]+\/download\/v)\d+\.\d+\.\d+\//g, `$1${nextVer}/`);
+    fs.writeFileSync(file, html);
+  }
+  console.log(`Pinned fallback downloads to published v${nextVer}`);
+  process.exit(0);
 }
 
 // 1. package.json & package-lock.json

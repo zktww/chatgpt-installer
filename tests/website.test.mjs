@@ -22,7 +22,7 @@ test('installer metadata does not wait for the MSIX provider and pins all assets
 
 test('versioned proxies use the same release and preserve range headers', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, {
-    status: 206, headers: { 'content-range': 'bytes 1-2/3' },
+    status: 206, headers: { etag: '"tag"', 'content-range': 'bytes 1-2/3' },
   }));
   for (const [kind, name] of Object.entries({
     portable: 'chatgpt-installer.exe', setup: 'chatgpt-installer_2.3.4_x64-setup.exe', checksums: 'SHA256SUMS.txt',
@@ -35,9 +35,56 @@ test('versioned proxies use the same release and preserve range headers', async 
     assert.equal(init.headers.Range, 'bytes=1-2');
     assert.equal(init.headers['If-Range'], '"tag"');
     assert.equal(response.headers.get('content-range'), 'bytes 1-2/3');
-    assert.equal(response.headers.get('cache-control'), null);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
   }
   assert.equal(fetch.mock.callCount(), 3);
+});
+
+test('only a matching strong tag or exact HTTP date can resume a release', async t => {
+  const modified = 'Mon, 05 Jan 2026 12:00:00 GMT';
+  let partial;
+  const fetch = t.mock.method(globalThis, 'fetch', async (_, init) => {
+    if (init.headers.Range) return partial;
+    assert.equal(init.headers['If-Range'], undefined);
+    return new Response(init.method === 'HEAD' ? null : 'full', { headers: { etag: '"new"' } });
+  });
+  for (const [value, responseHeaders, status, valid] of [
+    ['"old"', { etag: '"new"' }, 206, false],
+    ['"old"', {}, 206, false],
+    ['W/"new"', { etag: 'W/"new"' }, 206, false],
+    [modified, { 'Last-Modified': modified }, 206, true],
+    [modified, { 'Last-Modified': modified.replace('12:', '13:') }, 206, false],
+    ['"old"', {}, 416, false], ['"new"', { etag: '"new"' }, 416, true],
+    ['"old"', {}, 412, false],
+  ]) {
+    for (const [method, path] of [['GET', '?kind=portable'], ['HEAD', '?kind=checksums&version=1.8.0']]) {
+      partial = new Response(method === 'GET' ? 'part' : null, { status, headers: responseHeaders });
+      const before = fetch.mock.callCount();
+      const result = await (method === 'HEAD' ? HEAD : download)(request('/api/download' + path, {
+        method, headers: { range: 'bytes=1-', 'if-range': value },
+      }));
+      assert.equal(result.status, valid ? status : 200);
+      assert.equal(fetch.mock.callCount() - before, valid ? 1 : 2);
+      assert.equal(await result.text(), method === 'HEAD' || result.status === 416 ? '' : valid ? 'part' : 'full');
+      if (!valid && method === 'GET') assert.equal(partial.bodyUsed, true);
+    }
+  }
+});
+
+test('failed full retries never redirect a stale range or return unverified bytes', async t => {
+  t.mock.method(console, 'error', () => {});
+  let retry;
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    if (init.headers.Range) return new Response('unrelated', { status: 206 });
+    if (!retry) throw new Error('offline');
+    return new Response('unexpected', { status: retry });
+  });
+  for (retry of [206, 416, 503, null]) {
+    const result = await download(request('/api/download', { headers: { Range: 'bytes=1-', 'If-Range': '"old"' } }));
+    assert.equal(result.status, 502);
+    assert.equal(result.headers.get('location'), null);
+    assert.equal(result.headers.get('cache-control'), 'no-store');
+  }
 });
 
 test('unsatisfiable ranges preserve 416 and the upstream length without a redirect or error log', async t => {
@@ -132,7 +179,7 @@ test('both site translations keep release sync markers without claiming live dat
     assert.doesNotMatch(html, /data-official-ver>v\d/);
     assert.match(html, /class="live-dot"[^>]* hidden>/);
     assert.match(html, /src="\/_vercel\/insights\/script\.js"/);
-    assert.match(html, /window\.va\s*=/);
+
     assert.match(faq.mainEntity[0].acceptedAnswer.text, /Google Analytics/);
     assert.match(faq.mainEntity[0].acceptedAnswer.text, /Vercel Web Analytics/);
     assert.match(html, /<p>[^<]*Google Analytics[^<]*Vercel Web Analytics/);

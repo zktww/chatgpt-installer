@@ -2,9 +2,8 @@
   let hideCopySuccess;
 
   function track(eventName, params) {
-    // A blocked or broken provider must not interrupt the other provider or the user action.
+    // Custom events go to Google Analytics only. Keep the action usable when blocked.
     try { window.gtag?.('event', eventName, params); } catch {}
-    try { window.va?.('event', { name: eventName, data: params }); } catch {}
   }
 
   function syncLanguageLinks() {
@@ -104,8 +103,8 @@
 
   function pinInstallerRelease(tag) {
     const labels = document.querySelectorAll('[data-release-tag]');
-    // HTML can be deployed ahead of a GitHub release or outlive an API cache entry.
-    // Keep the working latest links and omit the badge when the versions conflict.
+    // Keep the last published fallback for the entire page once a file has been selected.
+    if (document.documentElement.hasAttribute('data-release-locked')) return;
     if (typeof tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(tag) ||
         [...labels].some(el => compareVersion(tag, el.textContent) < 0)) return;
     const releases = 'https://github.com/zktww/chatgpt-installer/releases';
