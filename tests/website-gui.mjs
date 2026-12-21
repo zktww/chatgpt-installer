@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { guides } from '../scripts/guide-content.mjs';
 
 const origin = 'https://installer.test';
 const releases = 'https://github.com/zktww/chatgpt-installer/releases';
-const assets = ['/styles.css', '/app.js', '/assets/icon-64.png', '/assets/favicon.ico',
+const assets = ['/styles.css', '/guides.css', '/app.js', '/assets/icon-64.png', '/assets/favicon.ico',
   '/assets/apple-touch-icon.png', '/assets/screenshot-home.webp', '/assets/screenshot-home.png',
   '/assets/screenshot-home-en.webp', '/assets/screenshot-home-en.png'];
 const files = new Map([['/', '/index.html'], ['/en/', '/en/index.html'], ...assets.map(p => [p, p])]);
+
+for (const { slug } of guides) {
+  for (const prefix of ['/', '/en/']) {
+    const path = prefix + 'guides/' + slug + '/';
+    files.set(path, path + 'index.html');
+  }
+}
 
 export async function checkWebsite(browser) {
   const page = await browser.newPage({ locale: 'en-US', serviceWorkers: 'block' });
@@ -52,7 +60,7 @@ export async function checkWebsite(browser) {
     await page.goto(origin + '/en/', { waitUntil: 'domcontentloaded' });
     const lookup = await held;
     holdLatest = undefined;
-    const early = page.locator('.cta-row a.pc-only');
+    const early = page.locator('.cta-row a.btn-primary.pc-only');
     const fallback = new URL(await early.evaluate(link => link.href)).searchParams.get('version');
     assert.match(fallback, /^\d+\.\d+\.\d+$/);
     await early.evaluate(link => link.addEventListener('click', e => e.preventDefault(), { once: true }));
@@ -206,8 +214,77 @@ export async function checkWebsite(browser) {
     await page.evaluate(() => { location.hash = 'faq'; });
     await page.locator('footer a[hreflang="en"]').click();
     await page.waitForURL(origin + '/en/?' + campaign + '#faq');
+    // Simulate the OS share sheet without opening or sending to a real application.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'canShare', { value: () => !location.search.includes('unsupported') });
+      Object.defineProperty(navigator, 'share', { value: async payload => {
+        window.shared = payload;
+        if (window.shareError) throw new DOMException('Sharing stopped', window.shareError);
+      } });
+    });
+    response = { tag, official };
+    for (const lang of ['zh', 'en']) {
+      const base = lang === 'zh' ? '/?lang=zh&' : '/en/?';
+      await page.setViewportSize({ width: 320, height: 720 });
+      await page.goto(origin + base + 'unsupported=1');
+      assert.ok(!await page.locator('[data-share]').isVisible());
+      assert.ok(await page.locator('[data-message]').isVisible());
+      await page.goto(origin + base + 'private=never-forward');
+      const share = page.locator('[data-share]');
+      const message = page.locator('[data-message]');
+      assert.ok(await page.locator('.nav .wrap').evaluate(el => el.scrollHeight <= el.clientHeight));
+      assert.ok(await share.isVisible());
+      await share.click();
+      const shared = await page.evaluate(() => window.shared);
+      assert.equal(shared.url, 'https://installer.zktww.cn' + base + 'utm_source=mobile&utm_medium=share');
+      await message.click();
+      const copied = await page.evaluate(() => window.copied);
+      assert.equal(copied, shared.text + '\n' + shared.url.replace('medium=share', 'medium=message'));
+      await page.evaluate(() => { window.shareError = 'AbortError'; window.copied = null; });
+      await share.click();
+      assert.equal(await page.evaluate(() => window.copied), null);
+      assert.ok(!await page.getByRole('dialog').isVisible());
+      await page.evaluate(() => { window.shareError = 'NotAllowedError'; });
+      await share.click();
+      assert.equal(await page.getByRole('dialog').getByRole('textbox').inputValue(), copied);
+      await page.keyboard.press('Escape');
+      const events = await page.evaluate(() => window.dataLayer.filter(e => e[0] === 'event'));
+      assert.deepEqual(events.map(e => e[1]), ['share_action', 'share', 'copy_action', 'copy_success',
+        'share_action', 'share_cancel', 'share_action', 'share_manual_fallback']);
+      assert.equal(events[2][2].action_type, 'share_message');
+      assert.ok(!JSON.stringify(events).includes(shared.text));
+      assert.ok(!JSON.stringify(events).includes('never-forward'));
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.goto(shared.url.replace('https://installer.zktww.cn', origin));
+      const link = page.locator('.cta-row a.pc-only[href*=".exe"]');
+      await link.evaluate(el => el.addEventListener('click', e => e.preventDefault(), { once: true }));
+      await link.click();
+      assert.deepEqual(await page.evaluate(() => window.dataLayer.filter(e => e[0] === 'event').map(e => e[1])),
+        ['mobile_link_open', 'download_installer', 'mobile_link_download']);
+      await page.locator('.guide-links a').first().click();
+      await page.locator('article h1').waitFor();
+      await page.locator('.contents a[href="#step-2"]').click();
+      await page.locator('.lang-switch').click();
+      assert.equal(new URL(page.url()).pathname, (lang === 'zh' ? '/en/' : '/') + 'guides/install/');
+      assert.equal(new URL(page.url()).hash, '#step-2');
+      await page.locator('.nav-cta a.btn').click();
+      assert.equal(new URL(page.url()).pathname, lang === 'zh' ? '/en/' : '/');
+      assert.equal(new URL(page.url()).hash, '#download');
+    }
+
+    for (const path of files.keys()) {
+      if (!path.includes('/guides/')) continue;
+      await page.goto(origin + path);
+      for (const width of [320, 390, 768, 1024, 1280]) {
+        await page.setViewportSize({ width, height: 780 });
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+          [...document.querySelectorAll('article, pre, .nav .wrap')].every(el => el.scrollWidth <= el.clientWidth + 1)),
+          path + ' overflow at ' + width);
+      }
+    }
     assert.deepEqual(errors, []);
-    console.log('Website passed: release links, offline fallback, mobile downloads, copy outcomes, delayed analytics and language switching.');
+    console.log('Website passed: downloads, copy and share fallbacks, analytics, bilingual guides and responsive layouts.');
   } finally {
     await page.close();
   }

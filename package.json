@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "guides": "node scripts/build-guides.mjs",
     "test": "node --import ./scripts/ts-loader.mjs --test tests/installer.test.ts tests/website.test.mjs tests/publish-release.test.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",

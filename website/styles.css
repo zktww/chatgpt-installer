@@ -169,6 +169,7 @@ svg {
 }
 
 .nav-cta {
+  flex-shrink: 0;
   display: flex;
   gap: 8px;
   align-items: center;
@@ -1105,7 +1106,6 @@ footer {
   }
   .nav-cta {
     gap: 6px;
-    flex-shrink: 0;
   }
   .nav-cta .btn,
   .lang-switch {
@@ -1389,4 +1389,95 @@ footer {
     align-items: flex-start;
     gap: 10px;
   }
+}
+
+/* Guide directory and mobile download handoff */
+.guide-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.guide-links a {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 18px 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.guide-links a:hover {
+  border-color: var(--brand);
+}
+
+.guide-number {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--tint);
+  color: var(--brand-ink);
+  font: 650 14px/1 ui-monospace, Consolas, monospace;
+}
+
+.guide-links small {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.guide-links a > :last-child {
+  margin-left: auto;
+  color: var(--brand-ink);
+  font-size: 20px;
+}
+
+.guide-links a:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+[data-share][hidden],
+[data-message]:not([data-copy]) {
+  display: none;
+}
+
+@media (max-width: 1180px) {
+  .nav-links { gap: 14px; }
+  .nav-links a[href="#features"], .nav-links a[href="#security"] { display: none; }
+}
+
+@media (max-width: 370px) {
+  .nav .logo small { display: none; }
+  .hero h1 { font-size: 28px; }
+  .hero h1 em { white-space: normal; }
+}
+
+@media (max-width: 760px) {
+  .guide-links { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .guide-links a { padding: 14px; gap: 11px; }
+  .guide-links small { font-size: 13px; }
+  .hero .wrap > div:first-child {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .hero .official-live { order: 1; margin: 0 0 12px; }
+  .hero .meta { order: 2; }
+  .cta-row { width: 100%; margin-bottom: 0; }
+  .cta-row .btn-primary { flex: 1; width: auto; padding: 0 10px; background: var(--brand-hover); }
+  .cta-row [data-share] { width: auto; padding: 0 14px; }
+  .alt-dl.h5-only { line-height: 2; }
+  .handoff { gap: 8px 16px; flex-wrap: wrap; align-items: center; margin: 4px 0 10px; }
+  .handoff > * {
+    padding: 9px 0;
+    color: var(--brand-ink);
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .toast { width: max-content; border-radius: 14px; }
 }

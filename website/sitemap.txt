@@ -1,2 +1,16 @@
 https://installer.zktww.cn/
 https://installer.zktww.cn/en/
+https://installer.zktww.cn/guides/install/
+https://installer.zktww.cn/en/guides/install/
+https://installer.zktww.cn/guides/without-store/
+https://installer.zktww.cn/en/guides/without-store/
+https://installer.zktww.cn/guides/errors/
+https://installer.zktww.cn/en/guides/errors/
+https://installer.zktww.cn/guides/offline/
+https://installer.zktww.cn/en/guides/offline/
+https://installer.zktww.cn/guides/ltsc/
+https://installer.zktww.cn/en/guides/ltsc/
+https://installer.zktww.cn/guides/update/
+https://installer.zktww.cn/en/guides/update/
+https://installer.zktww.cn/guides/deployment/
+https://installer.zktww.cn/en/guides/deployment/

@@ -11,7 +11,7 @@
       if (link.origin !== location.origin) continue;
       const destination = new URL(location.href);
       destination.pathname = link.pathname;
-      if (link.hreflang === 'en') destination.searchParams.delete('lang');
+      if (link.pathname !== '/') destination.searchParams.delete('lang');
       else destination.searchParams.set('lang', 'zh');
       link.href = destination.href;
     }
@@ -163,8 +163,45 @@
     }
   }
 
-  // The script is deferred. Start before the large product screenshots finish loading.
-  void syncLatestVersion();
+  // Carry only these fixed campaign labels into analytics, never an arbitrary URL.
+  const query = new URLSearchParams(location.search);
+  const medium = query.get('utm_medium');
+  const handoff = query.get('utm_source') === 'mobile' && ['copy', 'message', 'share'].includes(medium);
+  const share = document.querySelector('[data-share]');
+  const message = document.querySelector('[data-message]');
+  if (message && share) {
+    // Build from the public link in the page, not from a visitor's query string.
+    const url = new URL(document.querySelector('.cta-row [data-copy]').dataset.copy);
+    url.searchParams.set('utm_medium', 'message');
+    message.dataset.copy = message.dataset.message + '\n' + url.href;
+    url.searchParams.set('utm_medium', 'share');
+    const payload = { title: document.title, text: message.dataset.message, url: url.href };
+    if (window.isSecureContext && typeof navigator.share === 'function') {
+      try { share.hidden = !!navigator.canShare && !navigator.canShare(payload); } catch {}
+    }
+    share.addEventListener('click', async () => {
+      const params = { method: 'native', page_path: location.pathname };
+      try {
+        // Start inside the tap gesture, before analytics can consume activation.
+        const result = navigator.share(payload);
+        track('share_action', params);
+        await result;
+        track('share', params);
+      } catch (error) {
+        if (error?.name === 'AbortError') {
+          track('share_cancel', params);
+          return;
+        }
+        hideCopySuccess?.();
+        showManualCopy(message.dataset.copy);
+        track('share_manual_fallback', params);
+      }
+    });
+  }
+  if (document.querySelector('[data-official-ver]')) {
+    void syncLatestVersion();
+    if (handoff) track('mobile_link_open', { method: medium, page_path: location.pathname });
+  }
   syncLanguageLinks();
   window.addEventListener('hashchange', syncLanguageLinks);
 
@@ -186,7 +223,9 @@
     const dlLink = event.target.closest('a[href]');
     if (dlLink) {
       const href = dlLink.getAttribute('href') || '';
-      if (dlLink.pathname.endsWith('.exe')) {
+      if (dlLink.origin === location.origin && dlLink.pathname.includes('/guides/') && !langLink && !href.startsWith('#')) {
+        track('guide_click', { guide: dlLink.pathname.split('/').at(-2), page_path: location.pathname });
+      } else if (dlLink.pathname.endsWith('.exe')) {
         const isSetup = dlLink.pathname.endsWith('setup.exe');
         const channel = dlLink.origin === location.origin && dlLink.pathname.startsWith('/dl/')
           ? 'edge_direct'
@@ -196,6 +235,7 @@
           channel,
           page_path: window.location.pathname,
         });
+        if (handoff) track('mobile_link_download', { method: medium, channel, page_path: location.pathname });
       } else if (href.includes('github.com/zktww/chatgpt-installer')) {
         track('click_github', {
           link_url: href,
@@ -209,7 +249,7 @@
     event.preventDefault();
 
     const value = trigger.getAttribute('data-copy');
-    const actionType = value.startsWith('winget ')
+    const actionType = trigger === message ? 'share_message' : value.startsWith('winget ')
       ? 'winget'
       : (value.startsWith('curl.exe ') || value.includes('Start-Process '))
         ? 'powershell'

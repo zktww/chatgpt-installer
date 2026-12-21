@@ -117,7 +117,7 @@
             "name": "这是 OpenAI 官方出品的工具吗？会收集数据吗？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机分享的官网链接带有统一的来源标记，不包含个人标识。"
+              "text": "安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机链接只附带通用来源标记。我们统计指南点击、分享操作、链接打开和下载点击，不记录分享对象或消息内容。"
             }
           },
           {
@@ -185,6 +185,7 @@
         <a href="#why">如何选择</a>
         <a href="#features">核心功能</a>
         <a href="#steps">使用步骤</a>
+        <a href="#guides">安装指南</a>
         <a href="#security">安全验签</a>
         <a href="#faq">常见问题</a>
       </nav>
@@ -201,7 +202,7 @@
   </header>
 
   <main>
-    <section class="hero">
+    <section class="hero" id="download">
       <div class="wrap">
         <div>
           <a class="pill" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">
@@ -209,8 +210,9 @@
             <span class="pc-only">查看发布记录与文件校验值</span>
             <span class="h5-only">查看发布记录</span>
           </a>
-          <h1>不用微软商店，<br>直装<em>官方 ChatGPT</em></h1>
-          <p class="lead">下载约 7 MB 的开源助手，打开后选择「一键安装」或「仅下载」。助手会从 OpenAI 获取适合本机的 ChatGPT 安装包（通常约 700 MB 或更大），在本机验签。已有 .msix 文件可直接拖入。</p>
+          <h1><span class="pc-only">不用微软商店，<br>直装<em>官方 ChatGPT</em></span><span class="h5-only">在电脑上安装<br><em>Windows 版 ChatGPT</em></span></h1>
+          <p class="lead pc-only">下载约 7 MB 的开源助手，打开后选择「一键安装」或「仅下载」。助手会从 OpenAI 获取适合本机的 ChatGPT 安装包（通常约 700 MB 或更大），在本机验签。已有 .msix 文件可直接拖入。</p>
+          <p class="lead h5-only">复制链接，发到微信文件传输助手或 QQ。在 Windows 电脑上打开链接，下载并运行助手，选择「一键安装」。</p>
 
           <div class="official-live" role="status" aria-atomic="true">
             <span class="live-dot" aria-hidden="true" hidden></span>
@@ -224,13 +226,19 @@
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16h12"/></svg>
               下载便携版助手 <small>约 7 MB</small>
             </a>
-            <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/?lang=zh&amp;utm_source=mobile&amp;utm_medium=copy" data-done="已复制链接，请在电脑上打开" data-toast="已复制官网地址 installer.zktww.cn，发到电脑浏览器即可一键下载">
-              复制电脑端下载链接
+            <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/?lang=zh&amp;utm_source=mobile&amp;utm_medium=copy" data-done="链接已复制" data-toast="已复制，请发到电脑浏览器打开">复制电脑端链接</button>
+            <button type="button" class="btn btn-ghost h5-only" data-share hidden>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m8 6 4-4 4 4M12 2v13M6 10H4v11h16V10h-2"/></svg>分享
             </button>
-            <a class="btn btn-ghost" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
+            <a class="btn btn-ghost pc-only" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
               查看 GitHub 源码
             </a>
+          </div>
+
+          <div class="handoff h5-only">
+            <button type="button" data-message="在 Windows 电脑上打开下方链接，下载并核对便携版助手。运行助手，选择「一键安装」即可安装 ChatGPT。" data-toast="已复制说明和链接，可粘贴到聊天窗口">复制微信 / QQ 文案</button>
+            <a href="#guides">安装指南 ↓</a>
           </div>
 
           <p class="alt-dl pc-only">
@@ -450,7 +458,55 @@
       </div>
     </section>
 
-    <section class="block" id="security">
+    <section class="block" id="guides" aria-labelledby="guide-title">
+      <div class="wrap">
+        <div class="head">
+          <div class="kicker">安装指南</div>
+          <h2 id="guide-title">你在哪一步需要帮助？</h2>
+        </div>
+        <div class="guide-links">
+          <!-- guides:start -->
+          <a href="/guides/install/">
+            <span class="guide-number">01</span>
+            <span><strong>首次安装</strong><small>选择助手版本，核对文件并完成首次启动</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/guides/without-store/">
+            <span class="guide-number">02</span>
+            <span><strong>无法使用微软商店</strong><small>区分商店连接故障与 Windows 部署限制</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/guides/errors/">
+            <span class="guide-number">03</span>
+            <span><strong>安装错误排查</strong><small>查找 0x80073CFD、0x80073D02 等错误码</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/guides/offline/">
+            <span class="guide-number">04</span>
+            <span><strong>离线安装</strong><small>为另一台电脑准备 x64 或 ARM64 安装包</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/guides/ltsc/">
+            <span class="guide-number">05</span>
+            <span><strong>Windows LTSC</strong><small>检查系统内部版本与 AppX 部署服务</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/guides/update/">
+            <span class="guide-number">06</span>
+            <span><strong>更新 ChatGPT</strong><small>手动检查、定时提醒与助手自身升级</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/guides/deployment/">
+            <span class="guide-number">07</span>
+            <span><strong>企业部署</strong><small>在受管电脑上验证套件并分批静默安装</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <!-- guides:end -->
+        </div>
+      </div>
+    </section>
+
+    <section class="block block-tight-top" id="security">
       <div class="wrap sec">
         <div>
           <div class="kicker">安全校验机制</div>
@@ -516,7 +572,7 @@
         <div class="faq">
           <details open>
             <summary>这是 OpenAI 官方出品的工具吗？会收集数据吗？</summary>
-            <p>安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机分享的官网链接带有统一的来源标记，不包含个人标识。</p>
+            <p>安装助手是独立的 MIT 开源项目，与 OpenAI 无隶属关系。桌面助手无遥测，直接从 OpenAI 下载 ChatGPT 原包，在本机验签。助手自身查版会访问 installer.zktww.cn，失败时尝试 GitHub Releases，可在设置中关闭。本网站使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机链接只附带通用来源标记。我们统计指南点击、分享操作、链接打开和下载点击，不记录分享对象或消息内容。</p>
           </details>
           <details>
             <summary>便携版和安装向导版怎么选？支持 ARM64 电脑吗？</summary>
@@ -574,6 +630,7 @@
           <a href="https://github.com/zktww/chatgpt-installer/releases" target="_blank" rel="noopener">历史版本</a>
           <a href="https://github.com/zktww/chatgpt-installer/issues" target="_blank" rel="noopener">问题反馈</a>
           <a href="https://linux.do/" target="_blank" rel="noopener">LINUX DO</a>
+          <a href="#guides">安装指南</a>
           <a href="/llms.txt">llms.txt</a>
           <a href="/en/" hreflang="en" lang="en">English</a>
         </div>

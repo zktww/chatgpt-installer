@@ -96,7 +96,7 @@
             "name": "Is this an official OpenAI tool? Does it collect data?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile sharing links use a common source label without a personal identifier."
+              "text": "This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile links use a common source label. We count guide clicks, sharing actions, link opens and download clicks without recording recipients or message contents."
             }
           },
           {
@@ -164,6 +164,7 @@
         <a href="#why">Why This Tool</a>
         <a href="#features">Features</a>
         <a href="#steps">How It Works</a>
+        <a href="#guides">Guides</a>
         <a href="#security">Security</a>
         <a href="#faq">FAQ</a>
       </nav>
@@ -180,7 +181,7 @@
   </header>
 
   <main>
-    <section class="hero">
+    <section class="hero" id="download">
       <div class="wrap">
         <div>
           <a class="pill" href="https://github.com/zktww/chatgpt-installer/releases/latest" target="_blank" rel="noopener">
@@ -188,8 +189,9 @@
             <span class="pc-only">Release notes and checksums</span>
             <span class="h5-only">Release notes</span>
           </a>
-          <h1>Install Official <em>ChatGPT</em><br>Without Microsoft Store</h1>
-          <p class="lead">Download the open-source Windows helper (~7 MB). Choose Install Now or Download only. The helper gets ChatGPT from OpenAI (typically 700 MB or more) and verifies the package on your PC. You can also drop in a local .msix file.</p>
+          <h1><span class="pc-only">Install Official <em>ChatGPT</em><br>Without Microsoft Store</span><span class="h5-only">Install <em>ChatGPT</em><br>on Windows</span></h1>
+          <p class="lead pc-only">Download the open-source Windows helper (~7 MB). Choose Install Now or Download only. The helper gets ChatGPT from OpenAI (typically 700 MB or more) and verifies the package on your PC. You can also drop in a local .msix file.</p>
+          <p class="lead h5-only">Send the link to yourself. Open it on your Windows PC, download the helper and choose Install Now.</p>
 
           <div class="official-live" role="status" aria-atomic="true">
             <span class="live-dot" aria-hidden="true" hidden></span>
@@ -203,13 +205,19 @@
               <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10m0 0 4-4m-4 4-4-4M4 16h12"/></svg>
               Download Installer <small>~7 MB portable</small>
             </a>
-            <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/en/?utm_source=mobile&amp;utm_medium=copy" data-done="Copied — Open on Your PC" data-toast="Copied installer.zktww.cn/en/ — open on your Windows PC to download">
-              Copy Download Link for PC
+            <button type="button" class="btn btn-primary h5-only" data-copy="https://installer.zktww.cn/en/?utm_source=mobile&amp;utm_medium=copy" data-done="Link copied" data-toast="Link copied. Open it on your PC.">Copy link for PC</button>
+            <button type="button" class="btn btn-ghost h5-only" data-share hidden>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m8 6 4-4 4 4M12 2v13M6 10H4v11h16V10h-2"/></svg>Share
             </button>
-            <a class="btn btn-ghost" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
+            <a class="btn btn-ghost pc-only" href="https://github.com/zktww/chatgpt-installer" target="_blank" rel="noopener">
               <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.5-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.22 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
               View on GitHub
             </a>
+          </div>
+
+          <div class="handoff h5-only">
+            <button type="button" data-message="Install ChatGPT on Windows. Open this link on your PC, download and verify the portable helper, then choose Install Now." data-toast="Instructions and link copied">Copy instructions and link</button>
+            <a href="#guides">Guides ↓</a>
           </div>
 
           <p class="alt-dl pc-only">
@@ -429,7 +437,55 @@
       </div>
     </section>
 
-    <section class="block" id="security">
+    <section class="block" id="guides" aria-labelledby="guide-title">
+      <div class="wrap">
+        <div class="head">
+          <div class="kicker">Guides</div>
+          <h2 id="guide-title">What do you need help with?</h2>
+        </div>
+        <div class="guide-links">
+          <!-- guides:start -->
+          <a href="/en/guides/install/">
+            <span class="guide-number">01</span>
+            <span><strong>First installation</strong><small>Choose a build, verify it and launch the app</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/en/guides/without-store/">
+            <span class="guide-number">02</span>
+            <span><strong>Without Microsoft Store</strong><small>Separate Store outages from deployment restrictions</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/en/guides/errors/">
+            <span class="guide-number">03</span>
+            <span><strong>Installation errors</strong><small>Look up 0x80073CFD, 0x80073D02 and other codes</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/en/guides/offline/">
+            <span class="guide-number">04</span>
+            <span><strong>Offline installation</strong><small>Prepare an x64 or ARM64 MSIX for another PC</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/en/guides/ltsc/">
+            <span class="guide-number">05</span>
+            <span><strong>Windows LTSC</strong><small>Check the build number and AppX services</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/en/guides/update/">
+            <span class="guide-number">06</span>
+            <span><strong>Update ChatGPT</strong><small>Manual checks, reminders and helper releases</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <a href="/en/guides/deployment/">
+            <span class="guide-number">07</span>
+            <span><strong>Managed deployment</strong><small>Validate bundles and pilot silent installs</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
+          <!-- guides:end -->
+        </div>
+      </div>
+    </section>
+
+    <section class="block block-tight-top" id="security">
       <div class="wrap sec">
         <div>
           <div class="kicker">Package verification</div>
@@ -495,7 +551,7 @@
         <div class="faq">
           <details open>
             <summary>Is this an official OpenAI tool? Does it collect data?</summary>
-            <p>This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile sharing links use a common source label without a personal identifier.</p>
+            <p>This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It downloads ChatGPT directly from OpenAI and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile links use a common source label. We count guide clicks, sharing actions, link opens and download clicks without recording recipients or message contents.</p>
           </details>
           <details>
             <summary>Which download should I choose? Can I use it on ARM64?</summary>
@@ -553,6 +609,7 @@
           <a href="https://github.com/zktww/chatgpt-installer/releases" target="_blank" rel="noopener">Releases</a>
           <a href="https://github.com/zktww/chatgpt-installer/issues" target="_blank" rel="noopener">Issues</a>
           <a href="https://linux.do/" target="_blank" rel="noopener">LINUX DO</a>
+          <a href="#guides">Guides</a>
           <a href="/llms.txt">llms.txt</a>
           <a href="/?lang=zh" hreflang="zh-CN" lang="zh-CN">简体中文</a>
         </div>

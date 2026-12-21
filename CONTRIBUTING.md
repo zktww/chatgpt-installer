@@ -82,6 +82,14 @@ Review both languages, then run `npm test` and `npm run test:gui`. Include the g
 
 After verifying both EXEs and the checksum list on the published stable release, run `npm run sync-version -- --published` from the matching version on main. Review and commit the two HTML files together. This pins the fallback links used while release metadata loads or is unavailable. The normal version bump leaves them on the last published release.
 
+## Website guides and mobile links
+
+Edit both translations in `scripts/guide-content.mjs`. Run `npm run guides` and commit the static pages, both home directories of guide links, sitemaps and `llms.txt` together. Run `npm test` to check for drift, broken anchors, missing translations and incorrect canonical URLs. The website deploys the committed HTML directly. Guide URLs must work without JavaScript.
+
+In GA4, compare `mobile_link_open` and `mobile_link_download` for desktop devices in the same period. Filter for the shared source `mobile` and split by `copy`, `message` or `share`. Count users who triggered each event separately. A tagged click also fires `download_installer`, so never add the two counts. A share sheet resolving does not establish message delivery. Shared links can be reopened or forwarded. These events cannot identify a person across devices or confirm installation.
+
+Compare guide landing pages and `guide_click` with search impressions and clicks in Search Console. For a new page, verify the public URL and sitemap entry before interpreting an absence of traffic.
+
 ## License
 
 By contributing to this repository, you agree that your contributions will be licensed under the [MIT License](LICENSE).

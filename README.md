@@ -4,7 +4,7 @@
 
 [![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.8.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
 
-**简体中文** · [English](README_EN.md) · [官方网站](https://installer.zktww.cn) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
+**简体中文** · [English](README_EN.md) · [官方网站](https://installer.zktww.cn/?lang=zh) · [安装指南](https://installer.zktww.cn/?lang=zh#guides) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
 **[v1.8.0 更新说明](docs/release-notes-v1.8.0.md)** · 首页可一键安装或仅下载，网络中断后可继续任务。安装遇阻时，[安装诊断](#任务恢复诊断和缓存)会把需要处理的问题排在前面。多台电脑可参考[离线部署指南](docs/enterprise-deployment.md)。
 
@@ -245,7 +245,7 @@ Windows 部署错误码的完整说明见 [Microsoft Learn](https://learn.micros
 ## 隐私与安全声明 (Privacy Policy)
 
 - **桌面助手**不含统计埋点，不上传安装历史和诊断日志。将日志贴到公开问题前请检查路径及环境信息。
-- **项目网站**使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机分享的官网链接带有统一的来源标记，不包含个人标识。下载点击数不能代表安装成功数。
+- **项目网站**使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机链接只附带通用来源标记。我们统计指南点击、分享操作、链接打开和下载点击，不记录分享对象或消息内容。下载点击数不能代表安装成功数。
 - **网络请求完全透明**：程序在启动查版、环境诊断、下载或导出离线套件时，直接连接 OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置或导出时按需获取 `ChatGPT-License.xml`）；开启「ChatGPT 自动更新」后，计划任务按所选间隔查版。此外，窗口启动时会请求本项目官网公开版本接口（`https://installer.zktww.cn/api/latest?installer=1`，失败时回退 GitHub Releases `HEAD`）以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。主动升级助手时会从 GitHub Releases 获取指定版本的文件和校验清单。
 - **非官方声明**：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属关系；安装完成后使用 ChatGPT 仍需登录你自己的 OpenAI 账号。
 

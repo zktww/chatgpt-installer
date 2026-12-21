@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { guides } from '../scripts/guide-content.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { GET as latest } from '../website/api/latest.mjs';
@@ -186,26 +189,58 @@ test('both site translations keep release sync markers without claiming live dat
   }
 });
 
-test('language pages, search metadata and sitemaps agree on the two public URLs', () => {
+test('generated guides and both sitemaps stay in sync with the source', () => {
+  execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/build-guides.mjs', import.meta.url)), '--check']);
+});
+
+test('every article is linked, has reciprocal language metadata, and points to real sections', () => {
   const read = file => readFileSync(new URL('../website/' + file, import.meta.url), 'utf8');
   const home = 'https://installer.zktww.cn/';
-  const pages = [home, home + 'en/'];
+  const roots = [home, home + 'en/'];
+  const pages = [...roots, ...guides.flatMap(({ slug }) => roots.map(root => root + 'guides/' + slug + '/'))];
+  assert.equal(new Set(pages).size, 16);
   const xml = read('sitemap.xml');
   assert.deepEqual(read('sitemap.txt').trim().split(/\r?\n/), pages);
   assert.deepEqual(Array.from(xml.matchAll(/<loc>(.*?)<\/loc>/g), m => m[1]), pages);
+  const page = url => read(new URL(url).pathname.slice(1) + 'index.html');
+  const titles = new Set();
   for (const url of pages) {
-    const html = read(url === home ? 'index.html' : 'en/index.html');
+    const html = page(url);
     const graph = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1])['@graph'];
-    assert.equal(graph.find(item => item['@type'] === 'SoftwareApplication').url, url);
+    const en = url.startsWith(roots[1]);
+    const relative = url.slice(roots[Number(en)].length);
+    const zhUrl = home + relative;
+    const block = xml.split('<loc>' + url + '</loc>')[1].split('</url>')[0];
     assert.ok(html.includes('<link rel="canonical" href="' + url + '">'));
-    for (const [lang, href] of [['zh-CN', home], ['en', pages[1]], ['x-default', home]]) {
-      assert.ok(html.includes('hreflang="' + lang + '" href="' + href + '"'));
+    assert.ok(html.includes('property="og:url" content="' + url + '"'));
+    for (const [lang, href] of [['zh-CN', zhUrl], ['en', roots[1] + relative], ['x-default', zhUrl]]) {
+      const link = 'hreflang="' + lang + '" href="' + href + '"';
+      assert.ok(html.includes(link) && block.includes(link), url + ' ' + link);
     }
+    titles.add(html.match(/<title>(.*?)<\/title>/)[1]);
+    if (relative) {
+      const article = graph.find(item => item['@type'] === 'TechArticle');
+      assert.equal(article.url, url);
+      assert.ok(html.includes('<h1>' + article.headline + '</h1>'));
+      assert.equal(article.inLanguage, en ? 'en' : 'zh-CN');
+      const crumbs = graph.find(item => item['@type'] === 'BreadcrumbList').itemListElement;
+      assert.equal(crumbs.at(-1).item, url);
+      assert.ok(page(roots[Number(en)]).includes('href="' + new URL(url).pathname + '"'));
+      assert.ok(read('llms.txt').includes(url));
+      for (const [, href] of html.matchAll(/<a [^>]*href="([/#][^"]+)"/g)) {
+        const target = new URL(href, url);
+        assert.ok(pages.includes(target.origin + target.pathname), href);
+        if (target.hash) assert.ok(page(target).includes('id="' + target.hash.slice(1) + '"'), href);
+      }
+      continue;
+    }
+    assert.equal(graph.find(item => item['@type'] === 'SoftwareApplication').url, url);
     const questions = graph.find(item => item['@type'] === 'FAQPage').mainEntity;
     const architecture = questions.find(q => q.name.includes('ARM64'));
     assert.ok(html.includes('<p>' + architecture.acceptedAnswer.text + '</p>'));
     assert.doesNotMatch(html, /data-copy="winget install /, 'Do not offer an unapproved WinGet command');
   }
+  assert.equal(titles.size, pages.length);
 });
 
 test('README links and website images match the release and language', () => {

@@ -1,20 +1,99 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-        xmlns:xhtml="http://www.w3.org/1999/xhtml">
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
   <url>
     <loc>https://installer.zktww.cn/</loc>
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/" />
     <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/" />
-    <changefreq>weekly</changefreq>
-    <priority>1.0</priority>
   </url>
   <url>
     <loc>https://installer.zktww.cn/en/</loc>
     <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/" />
     <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/" />
-    <changefreq>weekly</changefreq>
-    <priority>0.9</priority>
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/guides/install/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/install/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/install/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/install/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/en/guides/install/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/install/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/install/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/install/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/guides/without-store/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/without-store/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/without-store/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/without-store/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/en/guides/without-store/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/without-store/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/without-store/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/without-store/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/guides/errors/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/errors/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/errors/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/errors/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/en/guides/errors/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/errors/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/errors/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/errors/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/guides/offline/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/offline/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/offline/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/offline/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/en/guides/offline/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/offline/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/offline/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/offline/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/guides/ltsc/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/ltsc/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/ltsc/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/ltsc/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/en/guides/ltsc/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/ltsc/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/ltsc/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/ltsc/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/guides/update/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/update/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/update/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/update/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/en/guides/update/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/update/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/update/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/update/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/guides/deployment/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/deployment/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/deployment/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/deployment/" />
+  </url>
+  <url>
+    <loc>https://installer.zktww.cn/en/guides/deployment/</loc>
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://installer.zktww.cn/guides/deployment/" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://installer.zktww.cn/en/guides/deployment/" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://installer.zktww.cn/guides/deployment/" />
   </url>
 </urlset>

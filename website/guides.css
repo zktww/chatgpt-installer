@@ -1,0 +1,99 @@
+.guide-page {
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+.guide-page .wrap { max-width: 1120px; }
+.guide-page .nav { background: rgba(255,255,255,.94); }
+.guide-page .btn-primary { background: var(--brand-hover); }
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 14px;
+  color: var(--muted);
+  padding: 26px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.crumbs [aria-current] { color: var(--brand-ink); font-weight: 600; }
+
+.reading-layout {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 252px;
+  gap: clamp(40px, 6vw, 92px);
+  padding: 42px 0 68px;
+}
+.guide-page h1 {
+  font-size: clamp(30px, 3.3vw, 44px);
+  margin: 0 0 20px;
+  line-height: 1.23;
+  text-wrap: balance;
+}
+.guide-page article p {
+  line-height: 1.87;
+  color: #334d43;
+}
+.guide-page .intro {
+  font-size: 18px;
+  color: var(--muted);
+}
+.guide-page section { margin-top: 36px; }
+.guide-page h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 22px;
+  line-height: 1.4;
+  margin: 0 0 12px;
+}
+.guide-page pre {
+  padding: 16px 20px;
+  border-radius: 10px;
+  background: #112f26;
+  color: #e6f6f0;
+  font: 14px/1.7 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-top: 14px;
+}
+.contents {
+  position: sticky;
+  top: 92px;
+  background: var(--bg);
+  border-radius: 16px;
+  padding: 22px;
+  font-size: 14px;
+  display: grid;
+  gap: 14px;
+}
+.contents a { color: var(--muted); }
+.contents .all-guides {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--brand-ink);
+  font-weight: 650;
+}
+.sources, .related {
+  margin-top: 30px;
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  font-size: 14px;
+}
+.sources a, .related a, .guide-page footer a { color: var(--brand-ink); }
+.related { font-size: 16px; font-weight: 650; }
+.guide-page main a:hover, .guide-page footer a:hover { text-decoration: underline; }
+.guide-page footer { background: var(--bg); }
+
+@media (max-width: 860px) {
+  .reading-layout { display: block; padding: 24px 0 42px; }
+  .contents { display: none; }
+  .crumbs { padding: 17px 0; font-size: 13px; }
+  .guide-page .intro { font-size: 16px; }
+  .guide-page h2 { font-size: 19px; gap: 9px; }
+  .guide-page section { margin-top: 26px; }
+  .guide-page pre { font-size: 13px; padding: 14px; }
+}
