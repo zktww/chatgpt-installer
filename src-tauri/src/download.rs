@@ -32,6 +32,8 @@ const MAX_CONSECUTIVE_RETRIES: u32 = 3;
 const MAX_TOTAL_RETRIES: u32 = 8;
 /// 单次尝试推进超过该字节数视为“有实质进展”，重置连续失败计数。
 const PROGRESS_RESET_BYTES: u64 = 512 * 1024;
+/// 单次尝试已稳定推进超过 4 MiB 时，偶发瞬断重试不永久削减并发连接数。
+const KEEP_CONCURRENCY_BYTES: u64 = 4 * 1024 * 1024;
 /// 多线程模式下落盘保存 `.segments.json` 检查点的最小间隔。
 const CHECKPOINT_INTERVAL: Duration = Duration::from_millis(800);
 
@@ -264,6 +266,7 @@ pub fn download_license(url: &str, dest: &Path) -> Result<(), AppError> {
     let client = crate::cdn::client()?;
     let response = client
         .get(url)
+        .timeout(Duration::from_secs(30))
         .send()
         .map_err(|e| AppError::network(e.to_string()))?
         .error_for_status()
@@ -695,7 +698,8 @@ fn run_download_inner(
         } else {
             after_bytes
         };
-        if after_bytes.saturating_sub(attempt.before) >= PROGRESS_RESET_BYTES {
+        let gained = after_bytes.saturating_sub(attempt.before);
+        if gained >= PROGRESS_RESET_BYTES {
             consecutive_retries = 0;
         }
         if consecutive_retries >= MAX_CONSECUTIVE_RETRIES || attempt.retry >= MAX_TOTAL_RETRIES {
@@ -710,7 +714,9 @@ fn run_download_inner(
             };
             return Err(err);
         }
-        cfg.connections = (cfg.connections / 2).max(1);
+        if gained < KEEP_CONCURRENCY_BYTES {
+            cfg.connections = (cfg.connections / 2).max(1);
+        }
         let delay_ms = if cfg!(test) {
             5
         } else {
@@ -844,7 +850,8 @@ fn run_store_download_inner(
         } else {
             after_bytes
         };
-        if after_bytes.saturating_sub(attempt.before) >= PROGRESS_RESET_BYTES {
+        let gained = after_bytes.saturating_sub(attempt.before);
+        if gained >= PROGRESS_RESET_BYTES {
             consecutive_retries = 0;
         }
         if consecutive_retries >= MAX_CONSECUTIVE_RETRIES || attempt.retry >= MAX_TOTAL_RETRIES {
@@ -859,7 +866,7 @@ fn run_store_download_inner(
             };
             return Err(err);
         }
-        if !url_refreshed_only {
+        if !url_refreshed_only && gained < KEEP_CONCURRENCY_BYTES {
             cfg.connections = (cfg.connections / 2).max(1);
         }
         let delay_ms = if cfg!(test) {

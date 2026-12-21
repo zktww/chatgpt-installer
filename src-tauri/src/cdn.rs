@@ -11,8 +11,10 @@ use crate::errors::AppError;
 const TTL: Duration = Duration::from_secs(30);
 static CLIENT: LazyLock<Result<Client, AppError>> = LazyLock::new(|| {
     Client::builder()
+        .http1_only()
+        .pool_max_idle_per_host(8)
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| AppError::network(e.to_string()))
 });

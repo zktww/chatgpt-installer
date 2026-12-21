@@ -874,3 +874,51 @@ fn store_sha256_mismatch_removes_corrupt_part_and_preserves_existing_package() {
     assert!(!segments_meta_path(&dest).exists());
     assert_eq!(fs::read(&dest).unwrap(), b"previous-good-msix");
 }
+
+#[test]
+fn slow_trickle_exceeds_per_read_timeout_and_800mb_packages_use_full_8_worker_8mib_layout() {
+    let store_len = 855_690_812u64;
+    let (lanes, parts) = plan_parallel_layout(store_len, 8);
+    assert_eq!(lanes, 8);
+    assert_eq!(parts, 102);
+    let meta = SegmentsMeta {
+        total: store_len,
+        etag: "store:pkg:sha".into(),
+        segments: partition_range(0, store_len, parts),
+    };
+    assert!(meta.is_valid_for(store_len, "store:pkg:sha"));
+
+    // Verify read_timeout resets per received chunk so slow cold-cache streams are not cut off
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/trickle", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(&stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                break;
+            }
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        for chunk in [b"aaaa", b"bbbb", b"cccc", b"dddd", b"eeee"] {
+            std::thread::sleep(Duration::from_millis(45));
+            stream.write_all(chunk).unwrap();
+        }
+    });
+
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .http1_only()
+        .read_timeout(Duration::from_millis(120))
+        .build()
+        .unwrap();
+    let mut resp = client.get(&url).send().unwrap();
+    let mut body = Vec::new();
+    resp.read_to_end(&mut body).unwrap();
+    assert_eq!(body, b"aaaabbbbccccddddeeee");
+    server.join().unwrap();
+}

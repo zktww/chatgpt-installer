@@ -117,6 +117,7 @@ fn probe_parallel_target(
             let resp = match client
                 .get(&plan.url)
                 .header(reqwest::header::RANGE, "bytes=0-0")
+                .timeout(Duration::from_secs(15))
                 .send()
             {
                 Ok(r) => r,
@@ -174,6 +175,12 @@ fn probe_parallel_target(
     }
 }
 
+pub(super) fn plan_parallel_layout(total: u64, max_connections: usize) -> (usize, usize) {
+    let lanes = max_connections.min(total.div_ceil(64 * 1024 * 1024).clamp(2, 8) as usize);
+    let parts = (total.div_ceil(8 * 1024 * 1024) as usize).clamp(max_connections, 128);
+    (lanes, parts)
+}
+
 pub(super) fn run_parallel_or_fallback(
     client: &reqwest::blocking::Client,
     target: ActiveTarget<'_>,
@@ -195,11 +202,9 @@ pub(super) fn run_parallel_or_fallback(
         Ok(p) => p,
         Err(outcome) => return outcome,
     };
-    // Queue smaller ranges so a slow connection cannot hold up a quarter of a large package.
-    let lanes = cfg
-        .connections
-        .min(total.div_ceil(128 * 1024 * 1024).clamp(2, 8) as usize);
-    let parts = (total.div_ceil(32 * 1024 * 1024) as usize).clamp(cfg.connections, 128);
+    // Queue 8 MiB ranges across up to 8 independent HTTP/1.1 TCP connections so a slow
+    // cold-cache edge slice cannot stall the tail of an 800 MiB package.
+    let (lanes, parts) = plan_parallel_layout(total, cfg.connections);
     let part = dest.with_extension("part");
     let etag_file = dest.with_extension("part.etag");
     let stored_etag = part_etag(dest);
