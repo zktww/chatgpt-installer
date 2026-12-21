@@ -2,7 +2,7 @@
 
 在一台没有 Microsoft Store 的 Windows 电脑上装 ChatGPT，最费心的往往是找到合适的安装包。下载中断了，能不能续传？手里已经有一个 `.msix` 文件，怎么确认它来自 OpenAI，又能装在这台电脑上？
 
-我用 Rust 和 Tauri v2 写了 **ChatGPT 桌面版安装助手**。它从 OpenAI 的分发源下载官方安装包，在本机核对签名和包信息，再交给 Windows 安装。这是一个按 [MIT 协议](../LICENSE)开源的独立项目，与 OpenAI、Microsoft 无隶属关系。
+我用 Rust 和 Tauri v2 写了 **ChatGPT 桌面版安装助手**。它并行比对 OpenAI 官方分发源与 Microsoft Store 官方目录中的最新版本，下载原版安装包并在本机核对签名和包信息，再交给 Windows 安装。这是一个按 [MIT 协议](../LICENSE)开源的独立项目，与 OpenAI、Microsoft 无隶属关系。
 
 [项目官网](https://installer.zktww.cn/) · [GitHub 源码](https://github.com/zktww/chatgpt-installer) · [最新版与校验清单](https://github.com/zktww/chatgpt-installer/releases/latest)
 
@@ -60,6 +60,6 @@
 
 [发布流程](https://github.com/zktww/chatgpt-installer/actions/workflows/build-windows.yml)会在独立的 Windows 环境里核对两个 EXE 的摘要，测试便携版启动以及安装向导版的安装、启动和卸载。这些测试覆盖助手本身。要确认 ChatGPT 在特定的 Windows 10、Windows 11、ARM64 设备或跨账户环境下能安装并正常使用，还需要按 [Windows 验收清单](windows-acceptance.md)在目标机器上实测。
 
-桌面助手没有统计埋点，不会自动上传安装历史或诊断日志。查版、诊断、下载和导出时会按需访问 OpenAI 的分发源。助手自身的新版提醒会查询项目官网，失败时再查询 GitHub Releases，可以在设置中关闭。项目官网使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。
+桌面助手没有统计埋点，不会自动上传安装历史或诊断日志。查版、诊断、下载和导出时会按需访问 OpenAI 官方分发源与 Microsoft Store 官方目录/分发服务。助手自身的新版提醒会查询项目官网，失败时再查询 GitHub Releases，可以在设置中关闭。项目官网使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。
 
 如果你试过后发现哪一步仍然让人摸不着头脑，欢迎告诉我当时选了哪个入口、看到了什么提示，以及你希望下一步怎么做。

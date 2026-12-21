@@ -2,11 +2,11 @@
 
 独立开源的 Windows 安装助手。自动比对 OpenAI 官方 CDN 与 Microsoft Store 双官方源的最新版 ChatGPT 桌面应用，在本机完成四重数字签名校验后安装或更新，无需打开微软商店客户端。助手与 OpenAI、Microsoft 无隶属关系。
 
-[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.8.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
+[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.9.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
 
 **简体中文** · [English](README_EN.md) · [官方网站](https://installer.zktww.cn/?lang=zh) · [安装指南](https://installer.zktww.cn/?lang=zh#guides) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
-**[v1.8.1 更新说明](docs/release-notes-v1.8.1.md)** · 暂停时即使下载刚好完成，助手也会保留文件，等你确认再继续。一键更新会复查版本，换用其他管理员账户时会先请你确认安装范围。
+**[v1.9.0 更新说明](docs/release-notes-v1.9.0.md)** · 新增 Microsoft Store 作为第二官方 MSIX 下载源，支持与 OpenAI CDN 双源并行查版、自动择优与断连回退，落盘前强制核验商店源 SHA-256 摘要，并优化管理员安装范围确认与冷启动稳定性。
 
 ![安装助手首页，提供分步安装、安装本地包、仅下载和一键安装](website/assets/screenshot-home.png)
 
@@ -35,7 +35,7 @@
 >
 > **架构要求**　两种助手均为 x64 程序。ARM64 电脑需要系统支持 x64 模拟运行。助手可下载原生 ARM64 版 ChatGPT。
 >
-> **从旧版升级助手** 时，退出便携版后替换 EXE，或直接运行新版安装向导。无需卸载 ChatGPT。v1.8.1 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
+> **从旧版升级助手** 时，退出便携版后替换 EXE，或直接运行新版安装向导。无需卸载 ChatGPT。v1.9.0 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
 >
 > [SmartScreen 提示与文件校验](https://installer.zktww.cn/guides/smartscreen/) · [升级指南](https://installer.zktww.cn/guides/update/)
 
@@ -142,7 +142,9 @@
 - **检查助手更新**。即使关闭启动提醒，也能在「设置 → 助手更新」手动检查和重试。下载、发布说明和校验清单对应同一版本。计划任务副本会提示更新原助手。
 - **安装诊断**。展开「助手版本与部署记录」可查看签名、权限、预置状态、上次部署范围和最近失败代码。普通权限不查询整机预置。
 
-## v1.8.1 的下载与安装行为
+## v1.9.0 的下载与安装行为
+
+- 并行查询 OpenAI 官方 CDN 与 Microsoft Store 正式版目录（`9PLM9XGG6VKS`），四段版本号高者优先，同版优先 OpenAI CDN。从商店源下载的分片在转正前会先核对目录与 SFS 双端一致的 `SHA-256` 摘要，若临时签名链接过期（`401`/`403`）会自动重取并在同包下续传。
 
 - 若下载期间商店已装好同一版本，一键安装会跳过重复安装和关闭应用的提示。仍可主动选择重新安装。
 - 若安装前检测到更新包版本或账户注册状态已变化，可选择“重新检查更新”。助手会保留安装包，重新查询后等待确认。
