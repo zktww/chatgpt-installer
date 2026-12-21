@@ -682,7 +682,8 @@ mod tests {
         let subject = format!("CN={EXPECTED_PUBLISHER_CN}");
         let issuer = format!("CN=Marketplace CA, {EXPECTED_ISSUER_O}");
         let ok = verify_content(&msix, PACKAGE_BYTES, "x64", Lang::En, |_, locale| {
-            let out = serde_json::json!({ "Status": "Valid", "Subject": subject, "Issuer": issuer });
+            let out =
+                serde_json::json!({ "Status": "Valid", "Subject": subject, "Issuer": issuer });
             parse_and_validate_sig_output(true, &out.to_string(), "", locale)
         })
         .unwrap();

@@ -608,8 +608,7 @@ pub fn run_download_for_arch(
                             crate::store::PackageSource::Store.host_hint()
                         ));
                         discard_corrupt_part(dest);
-                        let plan =
-                            crate::store::resolve_store_download_plan(arch, store_entry)?;
+                        let plan = crate::store::resolve_store_download_plan(arch, store_entry)?;
                         return run_store_download_inner(
                             plan,
                             &|| crate::store::resolve_store_download_plan(arch, None),

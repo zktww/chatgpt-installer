@@ -413,8 +413,8 @@ fn check_disk(app: &AppHandle, lang: Lang, download_arch: Option<&str>) -> EnvIt
     let dl_label = drive_label(&dir, lang);
     let dl_free = crate::sys::free_bytes(&dir);
     if let Some(arch) = download_arch {
-        let required =
-            crate::download::target_for(app, arch).map_or(DOWNLOAD_DRIVE_BYTES, |(url, dest)| {
+        let required = crate::download::target_for(app, arch)
+            .map_or(DOWNLOAD_DRIVE_BYTES, |(url, dest)| {
                 crate::download::download_space_for_arch(arch, &url, &dest)
             });
         let mib = required.div_ceil(1024 * 1024);

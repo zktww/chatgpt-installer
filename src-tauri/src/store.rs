@@ -649,7 +649,11 @@ pub fn match_sfs_download_plan(
 
     let matched = entries
         .into_iter()
-        .find(|f| f.file_moniker.trim().eq_ignore_ascii_case(&catalog.package_full_name))
+        .find(|f| {
+            f.file_moniker
+                .trim()
+                .eq_ignore_ascii_case(&catalog.package_full_name)
+        })
         .ok_or_else(|| {
             AppError::new(
                 "STORE_SYNC_MISMATCH",
@@ -799,10 +803,11 @@ pub fn cached_selected_store_entry(arch: &str) -> Option<StoreCatalogEntry> {
     let openai_meta = msix_url_for_arch(arch).and_then(crate::cdn::cached_metadata);
     match openai_meta {
         Some(meta) if meta.success() => match meta.version.as_deref() {
-            Some(ov) if parse_four_part_version(ov).is_some() => {
-                matches!(cmp_versions(&store.version, ov), Some(std::cmp::Ordering::Greater))
-                    .then_some(store)
-            }
+            Some(ov) if parse_four_part_version(ov).is_some() => matches!(
+                cmp_versions(&store.version, ov),
+                Some(std::cmp::Ordering::Greater)
+            )
+            .then_some(store),
             _ => Some(store),
         },
         _ => Some(store),
@@ -866,7 +871,9 @@ pub fn probe_store_catalog(arch: &str) -> Result<(StoreCatalogEntry, u128), AppE
     })?;
     let cache = store_cache_for(target_arch).unwrap();
     let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    let fresh = guard.as_ref().filter(|(when, _, _)| when.elapsed() < CACHE_TTL);
+    let fresh = guard
+        .as_ref()
+        .filter(|(when, _, _)| when.elapsed() < CACHE_TTL);
     if let Some((_, ms, entry)) = fresh {
         return Ok((entry.clone(), *ms));
     }
@@ -1056,7 +1063,10 @@ pub fn select_remote_source(report: &DualSourceReport, lang: Lang) -> SelectedRe
     match (valid_openai, valid_store) {
         (Some(oa), Some(st)) => match oa.version.clone() {
             Some(ov) => {
-                if matches!(cmp_versions(&st.version, &ov), Some(std::cmp::Ordering::Greater)) {
+                if matches!(
+                    cmp_versions(&st.version, &ov),
+                    Some(std::cmp::Ordering::Greater)
+                ) {
                     SelectedRemote::Versioned {
                         source: PackageSource::Store,
                         version: st.version.clone(),
@@ -1164,9 +1174,13 @@ pub fn best_remote_cdn_info(arch: &str) -> Option<(PackageSource, CdnInfo)> {
                 },
             ))
         }
-        SelectedRemote::EtagOnly { etag, .. } => {
-            Some((PackageSource::OpenAi, CdnInfo { version: None, etag }))
-        }
+        SelectedRemote::EtagOnly { etag, .. } => Some((
+            PackageSource::OpenAi,
+            CdnInfo {
+                version: None,
+                etag,
+            },
+        )),
         SelectedRemote::Unavailable { .. } => None,
     }
 }

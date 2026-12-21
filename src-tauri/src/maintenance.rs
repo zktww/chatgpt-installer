@@ -302,7 +302,11 @@ fn export_bundle(
     let msix = tmp.path().join(file);
     fs::copy(&source, &msix).map_err(io)?;
     if source.with_extension("sha256").is_file() {
-        fs::copy(source.with_extension("sha256"), msix.with_extension("sha256")).map_err(io)?;
+        fs::copy(
+            source.with_extension("sha256"),
+            msix.with_extension("sha256"),
+        )
+        .map_err(io)?;
     }
     let verified = verify_copy(&msix, arch)?;
     let _ = fs::remove_file(msix.with_extension("sha256"));

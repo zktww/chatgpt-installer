@@ -736,15 +736,14 @@ fn store_parallel_download_verifies_sha256_writes_sidecar_and_redacts_query_from
 fn store_expired_url_refreshes_and_resumes_same_package_or_restarts_on_version_change() {
     // Part A: Same package + hash -> refreshes expired 403 URL and resumes remaining bytes only
     let payload = b"0123456789abcdef".to_vec();
-    let (expired_url, srv1) = scripted_server(vec![
-        ("range: bytes=8-", "403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-    ]);
-    let (fresh_url, srv2) = scripted_server(vec![
-        (
-            "range: bytes=8-",
-            "206 Partial Content\r\nContent-Length: 8\r\nContent-Range: bytes 8-15/16\r\nConnection: close\r\n\r\n89abcdef",
-        ),
-    ]);
+    let (expired_url, srv1) = scripted_server(vec![(
+        "range: bytes=8-",
+        "403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    )]);
+    let (fresh_url, srv2) = scripted_server(vec![(
+        "range: bytes=8-",
+        "206 Partial Content\r\nContent-Length: 8\r\nContent-Range: bytes 8-15/16\r\nConnection: close\r\n\r\n89abcdef",
+    )]);
     let initial_plan = make_store_plan(
         format!("{expired_url}?P4=expiredSig"),
         "26.1215.5372.0",
@@ -796,15 +795,14 @@ fn store_expired_url_refreshes_and_resumes_same_package_or_restarts_on_version_c
 
     // Part B: Newer version published during URL refresh -> discards old .part and restarts cleanly
     let new_payload = b"NEW_VERSION_DATA_20B".to_vec();
-    let (expired_url_b, srv_b1) = scripted_server(vec![
-        ("range: bytes=8-", "401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
-    ]);
-    let (fresh_url_b, srv_b2) = scripted_server(vec![
-        (
-            "get ",
-            "200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nNEW_VERSION_DATA_20B",
-        ),
-    ]);
+    let (expired_url_b, srv_b1) = scripted_server(vec![(
+        "range: bytes=8-",
+        "401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+    )]);
+    let (fresh_url_b, srv_b2) = scripted_server(vec![(
+        "get ",
+        "200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\nNEW_VERSION_DATA_20B",
+    )]);
     let old_plan = make_store_plan(expired_url_b, "26.1215.5372.0", &payload);
     let newer_plan = make_store_plan(fresh_url_b, "26.1220.100.0", &new_payload);
     let dest_b = tmp.path().join("ChatGPT-arm64.msix");

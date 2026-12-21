@@ -461,7 +461,10 @@ fn download_segment_once(
 
     if status == 200 {
         // If-Range 未命中说明云端版本已更新；若 ETag 仍相同则说明服务端/代理忽略了 Range 头
-        return if wire_etag.zip(resp_etag).is_some_and(|(exp, got)| exp != got) {
+        return if wire_etag
+            .zip(resp_etag)
+            .is_some_and(|(exp, got)| exp != got)
+        {
             WorkerOutcome::VersionChanged
         } else {
             WorkerOutcome::FallbackSingle
@@ -479,7 +482,10 @@ fn download_segment_once(
         });
     }
 
-    if wire_etag.zip(resp_etag).is_some_and(|(exp, got)| exp != got) {
+    if wire_etag
+        .zip(resp_etag)
+        .is_some_and(|(exp, got)| exp != got)
+    {
         return WorkerOutcome::VersionChanged;
     }
     if content_range_total(&resp, cursor) != Some(total) {
