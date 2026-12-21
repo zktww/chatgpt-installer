@@ -163,7 +163,29 @@ fn cache_and_local_file(app: &AppHandle, root: &Path) {
     assert_eq!(fs::read(&path).unwrap(), b"fixture");
     clear_local_msix(app.clone());
     assert!(!active_msix_target(app).unwrap().1);
-    assert!(block_on(install_package(app.clone(), None, None, None, None, None)).is_err());
+    // The isolated profile differs from LOCALAPPDATA on elevated Windows runners.
+    // Confirming scope must precede even recording an installation attempt.
+    let attempt = |confirmed| match block_on(install_package(
+        app.clone(),
+        None,
+        None,
+        None,
+        None,
+        confirmed,
+    )) {
+        Err(error) => error.code,
+        Ok(_) => panic!("installation without a package must fail"),
+    };
+    if is_cross_account_elevation(app) {
+        let before = maintenance::pending(app);
+        for consent in [None, Some(false)] {
+            assert_eq!(attempt(consent), "MACHINE_CONFIRMATION_REQUIRED");
+            assert_eq!(maintenance::pending(app), before);
+        }
+        assert_eq!(attempt(Some(true)), "CROSS_ACCOUNT_PATH_UNREACHABLE");
+    } else {
+        assert_eq!(attempt(None), "NO_PACKAGE");
+    }
     assert_eq!(maintenance::pending(app).unwrap().phase, "install");
     let file = pkg_dir(app).unwrap().join("ChatGPT-arm64.msix");
     fs::write(&file, b"invalid").unwrap();
