@@ -6,6 +6,7 @@ Cargo.lock.bak
 # 前端依赖与构建产物
 /node_modules/
 /dist/
+website/_dl/
 
 # 系统文件
 .DS_Store

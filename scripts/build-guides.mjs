@@ -154,3 +154,86 @@ ${alternate(slug).map(a => '    <xhtml:link ' + a + ' />').join('\n')}
 const heading = '## 安装指南 / Guides';
 output('llms.txt', read('llms.txt').replace(/^- Current Version: v[\d.]+/m, `- Current Version: v${published.version}`).split(heading)[0].trimEnd() + '\n\n' + heading + '\n\n' +
   guides.map(g => `- [${g.zh.label}](${base}${path('zh', g.slug)}) · [${g.en.label}](${base}${path('en', g.slug)})`).join('\n') + '\n');
+
+const ver = published.version;
+const setupFile = `chatgpt-installer_${ver}_x64-setup.exe`;
+const pinQuery = [{ type: 'query', key: 'version', value: ver }];
+output('vercel.json', JSON.stringify({
+  $schema: 'https://openapi.vercel.sh/vercel.json',
+  buildCommand: 'node ../scripts/stage-website-dl.mjs',
+  regions: ['hkg1'],
+  rewrites: [
+    { source: '/:key([a-f0-9]{32}).txt', destination: '/api/indexnow?key=:key' },
+    { source: '/dl/chatgpt-installer.exe', has: pinQuery, destination: `/_dl/v${ver}/chatgpt-installer.exe` },
+    { source: '/dl/chatgpt-installer-setup.exe', has: pinQuery, destination: `/_dl/v${ver}/${setupFile}` },
+    { source: '/dl/SHA256SUMS.txt', has: pinQuery, destination: `/_dl/v${ver}/SHA256SUMS.txt` },
+    { source: '/dl/chatgpt-installer.exe', destination: '/api/download?kind=portable' },
+    { source: '/dl/chatgpt-installer-setup.exe', destination: '/api/download?kind=setup' },
+    { source: '/dl/SHA256SUMS.txt', destination: '/api/download?kind=checksums' },
+    { source: '/favicon.ico', destination: '/assets/favicon.ico' },
+  ],
+  headers: [
+    {
+      source: '/(.*)',
+      headers: [
+        { key: 'X-Content-Type-Options', value: 'nosniff' },
+        { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+        { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+        { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
+      ],
+    },
+    {
+      source: '/dl/chatgpt-installer.exe',
+      has: pinQuery,
+      headers: [
+        { key: 'Content-Type', value: 'application/octet-stream' },
+        { key: 'Content-Disposition', value: 'attachment; filename="chatgpt-installer.exe"' },
+        { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+      ],
+    },
+    {
+      source: '/dl/chatgpt-installer-setup.exe',
+      has: pinQuery,
+      headers: [
+        { key: 'Content-Type', value: 'application/octet-stream' },
+        { key: 'Content-Disposition', value: `attachment; filename="${setupFile}"` },
+        { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+      ],
+    },
+    {
+      source: '/dl/SHA256SUMS.txt',
+      has: pinQuery,
+      headers: [
+        { key: 'Content-Type', value: 'text/plain; charset=utf-8' },
+        { key: 'Content-Disposition', value: 'inline; filename="SHA256SUMS.txt"' },
+        { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+      ],
+    },
+    {
+      source: '/_dl/(.*)',
+      headers: [
+        { key: 'X-Robots-Tag', value: 'noindex' },
+        { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+      ],
+    },
+    {
+      source: '/assets/(.*)',
+      headers: [
+        { key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=86400' },
+      ],
+    },
+    {
+      source: '/(llms|sitemap)\\.txt',
+      headers: [
+        { key: 'Content-Type', value: 'text/plain; charset=utf-8' },
+      ],
+    },
+    {
+      source: '/sitemap\\.xml',
+      headers: [
+        { key: 'Content-Type', value: 'application/xml; charset=utf-8' },
+      ],
+    },
+  ],
+}, null, 2) + '\n');

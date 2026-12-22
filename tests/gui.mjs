@@ -251,6 +251,10 @@ try {
   await dialog.getByText(/这是计划任务副本/).waitFor();
   await button('下载新版便携版').waitFor();
   assert.equal(await button('验证并升级').count(), 0);
+  await button('下载新版便携版').click();
+  await dialog.getByText(/已下载并通过 SHA-256 校验/).waitFor();
+  await button('打开所在文件夹').click();
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
   await page.goto(url + '/?lang=zh&scenario=admin&running=1');
   await button('安装本地包…').click();
   await button('安装').click();

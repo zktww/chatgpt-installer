@@ -126,7 +126,7 @@ async function handle(request) {
     if (range) headers.set('Cache-Control', 'no-store');
     else if (upstream.status === 200) {
       headers.set('Cache-Control', version
-        ? 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+        ? 'public, max-age=31536000, s-maxage=31536000, immutable'
         : 'public, max-age=0, s-maxage=60, must-revalidate');
     }
 

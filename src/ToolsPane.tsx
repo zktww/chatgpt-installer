@@ -1,4 +1,4 @@
-import { Badge, Button, MessageBar, MessageBarBody, Select, Spinner } from '@fluentui/react-components';
+import { Badge, Button, MessageBar, MessageBarBody, ProgressBar, Select, Spinner } from '@fluentui/react-components';
 import { useEffect, useState } from 'react';
 import { appError } from './backend';
 import type { Architecture, Overview, ToolRequest } from './backend';
@@ -60,6 +60,10 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
   const version = update?.has_update ? update.latest_version : null;
   const tag = update?.latest_version;
   const checking = update?.status === 'checking';
+  const selfDl = state.selfDownload;
+  const dlActive = selfDl?.status === 'downloading' ? selfDl : null;
+  const dlReady = selfDl?.status === 'ready' && selfDl.result.version === version && selfDl.result.kind === asset
+    ? selfDl.result : null;
   const suggestion = data?.suggestion;
   const labels: Record<string, string> = {
     unknown: tr('版本未确认', 'Unconfirmed'), absent: tr('未安装', 'Not installed'),
@@ -71,7 +75,7 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
   };
   return (
     <div className="tool-pane">
-      {busy && <Spinner size="tiny" label={tr('正在处理…', 'Working…')} />}
+      {busy && !dlActive && <Spinner size="tiny" label={tr('正在处理…', 'Working…')} />}
       {message && <MessageBar intent={message.intent} layout="multiline"><MessageBarBody>{message.text}</MessageBarBody></MessageBar>}
       {page === 'cache' && data && <>
         <div className="tool-line">
@@ -154,10 +158,37 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
           : kind === 'signed'
           ? tr('升级前将核对摘要、版本和签名证书。新版启动失败时，助手会尝试从已验证的备份恢复。', 'The helper checks the checksum, version and signing certificate. If startup fails, it tries to restore the verified backup.')
           : kind === 'setup'
-          ? tr('核对同版校验清单后，退出助手并运行新版安装向导。无需卸载 ChatGPT。', 'Compare the file with the matching checksums, close this helper and run the new setup wizard. Keep ChatGPT installed.')
+          ? tr('内置多连接加速下载并自动核验 SHA-256。完成后退出当前助手并运行新版安装向导，无需卸载 ChatGPT。', 'Downloads in-app with multi-connection acceleration and automatic SHA-256 verification. Close this helper and run the new setup wizard without uninstalling ChatGPT.')
           : kind === 'portable'
-          ? tr('未确认便携版的有效签名。请在发布页核对同版 SHA-256，退出旧助手后手动替换 EXE。', 'A valid portable signature could not be confirmed. Compare the SHA-256 with the matching release, close this helper, then replace the EXE.')
+          ? tr('未确认便携版的有效签名。将在助手内多连接加速下载并自动核验 SHA-256，完成后退出旧助手手动替换 EXE。', 'A valid portable signature could not be confirmed. Downloads in-app with multi-connection acceleration and automatic SHA-256 verification; close this helper and replace the EXE manually.')
           : tr('无法确认安装方式，请从发布页选择合适的文件。', 'Check Releases to choose the correct file for your installation.')}</p>}
+        {dlActive && (
+          <section className="tool-package self-dl-card" role="status">
+            <div className="self-dl-head">
+              <strong>{tr('正在多连接加速下载并校验 SHA-256…', 'Accelerating download & verifying SHA-256…')}</strong>
+              {dlActive.progress.total > 0 && <span className="digits">{dlActive.progress.percent.toFixed(0)}%</span>}
+            </div>
+            <ProgressBar thickness="medium" shape="rounded"
+              value={dlActive.progress.total > 0 ? dlActive.progress.percent / 100 : undefined} />
+            <p className="digits">
+              {dlActive.progress.total > 0
+                ? `${mb(dlActive.progress.downloaded)} / ${mb(dlActive.progress.total)}`
+                : tr('正在连接官网边缘加速节点…', 'Connecting to official edge mirror…')}
+            </p>
+          </section>
+        )}
+        {dlReady && (
+          <MessageBar intent="success" layout="multiline">
+            <MessageBarBody>
+              {tr(`已下载并通过 SHA-256 校验：${dlReady.filename}（${mb(dlReady.size)}）。`, `Downloaded and SHA-256 verified: ${dlReady.filename} (${mb(dlReady.size)}). `)}
+              {kind === 'scheduled'
+                ? tr('请退出后更新原助手并打开一次以刷新计划任务副本。', 'Close this window, update the original helper and reopen it once.')
+                : asset === 'setup'
+                ? tr('请退出当前助手后运行新版安装向导。', 'Close this helper and run the new setup wizard.')
+                : tr('请退出当前助手后替换旧版 EXE。', 'Close this helper and replace the old EXE.')}
+            </MessageBarBody>
+          </MessageBar>
+        )}
         <div className="tool-actions">
           <Button appearance={version && !elevated && (manual || kind === 'signed') ? 'secondary' : 'primary'}
             disabled={busy} onClick={() => void installer.openRepoUrl(tag ? `download:release:${tag}` : 'releases')}>
@@ -166,10 +197,23 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
           {tag && <Button disabled={busy} onClick={() => void installer.openRepoUrl(`download:checksums:${tag}`)}>
             {tr('校验清单', 'Checksums')}
           </Button>}
-          {version && !elevated && manual &&
-            <Button appearance="primary" disabled={busy} onClick={() => void installer.openRepoUrl(`download:${asset}:${version}`)}>
-              {asset === 'setup' ? tr('下载新版安装程序', 'Download setup wizard') : tr('下载新版便携版', 'Download portable EXE')}
-            </Button>}
+          {version && !elevated && manual && (
+            <>
+              <Button appearance={dlReady ? 'secondary' : 'primary'} disabled={busy}
+                onClick={() => void run(async () => { await installer.downloadSelfUpdate(version, asset); })}>
+                {asset === 'setup' ? tr('下载新版安装程序', 'Download setup wizard') : tr('下载新版便携版', 'Download portable EXE')}
+              </Button>
+              {dlReady ? (
+                <Button appearance="primary" disabled={busy} onClick={() => void run(() => installer.revealSelfUpdate())}>
+                  {tr('打开所在文件夹', 'Show in folder')}
+                </Button>
+              ) : (
+                <Button appearance="subtle" disabled={busy} onClick={() => void installer.openRepoUrl(`download:${asset}:${version}`)}>
+                  {tr('浏览器下载', 'Browser download')}
+                </Button>
+              )}
+            </>
+          )}
           {version && !elevated && kind === 'signed' &&
             <Button appearance="primary" disabled={busy || !canStart}
               onClick={() => void run(() => installer.updateInstaller(version))}>{tr('验证并升级', 'Verify and update')}</Button>}

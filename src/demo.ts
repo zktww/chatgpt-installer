@@ -106,6 +106,25 @@ export function createDemoBackend(): InstallerBackend {
   }
   const handlers: CommandHandlers = {
     update_installer: () => { throw new Error(effectiveLang === 'zh' ? '演示模式无法升级' : 'Updates disabled in demo mode'); },
+    download_self_update: async ({ version, kind }) => {
+      const size = kind === 'setup' ? 2_465_638 : 7_055_872;
+      const filename = kind === 'setup'
+        ? `chatgpt-installer_${version}_x64-setup.exe`
+        : `chatgpt-installer_v${version}.exe`;
+      for (const pct of [0.35, 0.75, 1]) {
+        await wait(70);
+        emit('self-update-progress', { downloaded: Math.round(size * pct), total: size, percent: pct * 100 });
+      }
+      return {
+        version,
+        kind,
+        filename,
+        path: `C:\\Users\\demo\\Downloads\\${filename}`,
+        sha256: '94e5f7d6494aa54e59e8bf69ab6b18f5456e251d6880fa1fe6529c0723f0dc96',
+        size,
+      };
+    },
+    reveal_self_update: () => {},
     tools_action: async ({ action, arch = 'x64', value }) => {
       if (action === 'diagnose') return diagnose();
       if (action === 'limit') limit = value ?? 0;

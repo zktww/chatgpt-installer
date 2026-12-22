@@ -125,6 +125,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             self_update::update_installer,
+            self_update::download_self_update,
+            self_update::reveal_self_update,
             maintenance::tools_action,
             app_info,
             show_window,

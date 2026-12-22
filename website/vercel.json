@@ -1,10 +1,46 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "regions": ["hkg1"],
+  "buildCommand": "node ../scripts/stage-website-dl.mjs",
+  "regions": [
+    "hkg1"
+  ],
   "rewrites": [
     {
       "source": "/:key([a-f0-9]{32}).txt",
       "destination": "/api/indexnow?key=:key"
+    },
+    {
+      "source": "/dl/chatgpt-installer.exe",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.9.1"
+        }
+      ],
+      "destination": "/_dl/v1.9.1/chatgpt-installer.exe"
+    },
+    {
+      "source": "/dl/chatgpt-installer-setup.exe",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.9.1"
+        }
+      ],
+      "destination": "/_dl/v1.9.1/chatgpt-installer_1.9.1_x64-setup.exe"
+    },
+    {
+      "source": "/dl/SHA256SUMS.txt",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.9.1"
+        }
+      ],
+      "destination": "/_dl/v1.9.1/SHA256SUMS.txt"
     },
     {
       "source": "/dl/chatgpt-installer.exe",
@@ -27,29 +63,138 @@
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
-        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
-        { "key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains; preload" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        },
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=63072000; includeSubDomains; preload"
+        }
+      ]
+    },
+    {
+      "source": "/dl/chatgpt-installer.exe",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.9.1"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"chatgpt-installer.exe\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/dl/chatgpt-installer-setup.exe",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.9.1"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"chatgpt-installer_1.9.1_x64-setup.exe\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/dl/SHA256SUMS.txt",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.9.1"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "inline; filename=\"SHA256SUMS.txt\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/_dl/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
       ]
     },
     {
       "source": "/assets/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=604800, stale-while-revalidate=86400" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800, stale-while-revalidate=86400"
+        }
       ]
     },
     {
       "source": "/(llms|sitemap)\\.txt",
       "headers": [
-        { "key": "Content-Type", "value": "text/plain; charset=utf-8" }
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        }
       ]
     },
     {
       "source": "/sitemap\\.xml",
       "headers": [
-        { "key": "Content-Type", "value": "application/xml; charset=utf-8" }
+        {
+          "key": "Content-Type",
+          "value": "application/xml; charset=utf-8"
+        }
       ]
     }
   ]

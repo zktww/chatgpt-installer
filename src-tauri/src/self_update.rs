@@ -1,28 +1,129 @@
-//! User-initiated updates of a signed portable installer. Never run an unsigned replacement.
-use crate::{cmds, errors::AppError, i18n::pick};
-#[cfg(windows)]
-use crate::{maintenance, ps};
-use tauri::AppHandle;
+//! User-initiated updates of the installer helper.
+//! In-place execution requires a matching valid signature; unsigned builds download and
+//! verify SHA-256 only, never executing an unsigned replacement automatically.
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-#[cfg(any(windows, test))]
-fn checksum(list: &str) -> Option<String> {
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+
+#[cfg(windows)]
+use crate::ps;
+use crate::{cmds, errors::AppError, i18n::pick, maintenance};
+
+const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
+const RANGE_SEGMENT_BYTES: u64 = 1024 * 1024;
+const PARALLEL_WORKERS: usize = 6;
+const HEADER_TIMEOUT: Duration = Duration::from_secs(15);
+const CHUNK_TIMEOUT: Duration = Duration::from_secs(20);
+
+static SELF_DOWNLOADING: AtomicBool = AtomicBool::new(false);
+static LAST_VERIFIED_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+struct SelfDownloadGuard;
+
+impl Drop for SelfDownloadGuard {
+    fn drop(&mut self) {
+        SELF_DOWNLOADING.store(false, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AssetKind {
+    Portable,
+    Setup,
+}
+
+impl AssetKind {
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "portable" => Some(Self::Portable),
+            "setup" => Some(Self::Setup),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Portable => "portable",
+            Self::Setup => "setup",
+        }
+    }
+
+    pub(crate) fn upstream_filename(self, version: &str) -> String {
+        match self {
+            Self::Portable => String::from("chatgpt-installer.exe"),
+            Self::Setup => format!("chatgpt-installer_{version}_x64-setup.exe"),
+        }
+    }
+
+    pub(crate) fn saved_filename(self, version: &str) -> String {
+        match self {
+            Self::Portable => format!("chatgpt-installer_v{version}.exe"),
+            Self::Setup => format!("chatgpt-installer_{version}_x64-setup.exe"),
+        }
+    }
+
+    pub(crate) fn mirror_urls(self, version: &str) -> [String; 2] {
+        let site_file = match self {
+            Self::Portable => "chatgpt-installer.exe",
+            Self::Setup => "chatgpt-installer-setup.exe",
+        };
+        let gh_file = self.upstream_filename(version);
+        [
+            format!(
+                "{}/dl/{site_file}?version={version}",
+                crate::constants::SITE_URL_ZH
+            ),
+            format!(
+                "{}/releases/download/v{version}/{gh_file}",
+                crate::constants::REPO_URL
+            ),
+        ]
+    }
+}
+
+fn checksum_mirror_urls(version: &str) -> [String; 2] {
+    [
+        format!(
+            "{}/dl/SHA256SUMS.txt?version={version}",
+            crate::constants::SITE_URL_ZH
+        ),
+        format!(
+            "{}/releases/download/v{version}/SHA256SUMS.txt",
+            crate::constants::REPO_URL
+        ),
+    ]
+}
+
+fn checksum_for(list: &str, expected_name: &str) -> Option<String> {
     if list.len() > 8192 {
         return None;
     }
-    let mut portable = None;
+    let mut matched = None;
     for row in list.lines() {
         let (hash, name) = row.split_once("  ")?;
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        if name.trim().eq_ignore_ascii_case("chatgpt-installer.exe") {
-            if name != "chatgpt-installer.exe" || portable.is_some() {
+        if name.trim().eq_ignore_ascii_case(expected_name) {
+            if name != expected_name || matched.is_some() {
                 return None;
             }
-            portable = Some(hash.to_ascii_lowercase());
+            matched = Some(hash.to_ascii_lowercase());
         }
     }
-    portable
+    matched
+}
+
+#[cfg(test)]
+fn checksum(list: &str) -> Option<String> {
+    checksum_for(list, "chatgpt-installer.exe")
 }
 
 fn release_version(version: &str) -> bool {
@@ -55,22 +156,33 @@ pub(crate) fn download_url(asset: &str, current: &str) -> Option<String> {
     if !newer_release(version, current) {
         return None;
     }
-    let file = match kind {
-        "portable" => "chatgpt-installer.exe",
-        "setup" => "chatgpt-installer-setup.exe",
-        _ => return None,
-    };
-    Some(format!(
-        "{}/dl/{file}?version={version}",
-        crate::constants::SITE_URL_ZH
-    ))
+    let parsed = AssetKind::parse(kind)?;
+    let [primary, _] = parsed.mirror_urls(version);
+    Some(primary)
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Profile {
     pub build_kind: &'static str,
     pub signature_status: &'static str,
     pub task_source: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SelfUpdateDownload {
+    pub version: String,
+    pub kind: &'static str,
+    pub filename: String,
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SelfUpdateProgress {
+    downloaded: u64,
+    total: u64,
+    percent: f64,
 }
 
 #[cfg(any(windows, test))]
@@ -171,13 +283,436 @@ pub(crate) fn signal_ready() {
 }
 
 fn blocked() -> AppError {
-    AppError::new("UPDATE_UNVERIFIED",pick("无法安全更新安装助手","Cannot safely update the installer"),
-        pick("仅支持同一有效签名的便携版。未签名、证书变化或安装版请从发布页手动更新。","Requires a portable copy signed by the same valid certificate. For unsigned builds, certificate changes or setup installations use Releases."))
+    AppError::new(
+        "UPDATE_UNVERIFIED",
+        pick("无法安全更新安装助手", "Cannot safely update the installer"),
+        pick(
+            "仅支持同一有效签名的便携版。未签名、证书变化或安装版请从发布页手动更新。",
+            "Requires a portable copy signed by the same valid certificate. For unsigned builds, certificate changes or setup installations use Releases.",
+        ),
+    )
+}
+
+fn hash_mismatch() -> AppError {
+    AppError::new(
+        "HASH_MISMATCH",
+        pick(
+            "新版助手 SHA-256 校验未通过",
+            "Installer update SHA-256 check failed",
+        ),
+        pick(
+            "下载内容与官方校验清单不一致，已自动丢弃临时文件，请稍后重试。",
+            "Downloaded file did not match official SHA256SUMS.txt and was discarded. Please retry.",
+        ),
+    )
+}
+
+struct StreamHeaders {
+    status: u16,
+    content_length: Option<u64>,
+    content_range: Option<String>,
+    strong_etag: Option<String>,
+}
+
+fn open_watched_get(
+    url: &str,
+    range: Option<&str>,
+    if_range: Option<&str>,
+    header_timeout: Duration,
+) -> Result<(StreamHeaders, mpsc::Receiver<Result<Vec<u8>, String>>), AppError> {
+    let client = crate::cdn::client()?.clone();
+    let req_url = url.to_string();
+    let range_hdr = range.map(str::to_string);
+    let if_range_hdr = if_range.map(str::to_string);
+    let (hdr_tx, hdr_rx) = mpsc::sync_channel(1);
+    let (body_tx, body_rx) = mpsc::sync_channel(4);
+    std::thread::spawn(move || {
+        let mut req = client.get(&req_url);
+        if let Some(r) = &range_hdr {
+            req = req.header(reqwest::header::RANGE, r);
+        }
+        if let Some(ir) = &if_range_hdr {
+            req = req.header(reqwest::header::IF_RANGE, ir);
+        }
+        let mut resp = match req.send() {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = hdr_tx.send(Err(AppError::network(e.to_string())));
+                return;
+            }
+        };
+        let header_str = |h: reqwest::header::HeaderName| {
+            resp.headers()
+                .get(h)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let meta = StreamHeaders {
+            status: resp.status().as_u16(),
+            content_length: header_str(reqwest::header::CONTENT_LENGTH)
+                .and_then(|v| v.parse::<u64>().ok()),
+            content_range: header_str(reqwest::header::CONTENT_RANGE),
+            strong_etag: header_str(reqwest::header::ETAG)
+                .filter(|tag| tag.starts_with('"') && tag.ends_with('"') && tag.len() >= 2),
+        };
+        if hdr_tx.send(Ok(meta)).is_err() {
+            return;
+        }
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match resp.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if body_tx.send(Ok(buf[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = body_tx.send(Err(e.to_string()));
+                    break;
+                }
+            }
+        }
+    });
+    let headers = match hdr_rx.recv_timeout(header_timeout) {
+        Ok(res) => res?,
+        Err(_) => {
+            return Err(AppError::network(
+                pick(
+                    "连接更新服务器响应超时",
+                    "Timed out waiting for update server",
+                )
+                .to_string(),
+            ));
+        }
+    };
+    Ok((headers, body_rx))
+}
+
+fn recv_body_chunk(
+    rx: &mpsc::Receiver<Result<Vec<u8>, String>>,
+    idle_timeout: Duration,
+) -> Result<Option<Vec<u8>>, AppError> {
+    match rx.recv_timeout(idle_timeout) {
+        Ok(Ok(chunk)) => Ok(Some(chunk)),
+        Ok(Err(err)) => Err(AppError::network(err)),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(AppError::network(
+            pick("下载连接超时无响应", "Download connection stalled").to_string(),
+        )),
+    }
+}
+
+fn parse_exact_range_total(header: Option<&str>, start: u64, end: u64) -> Option<u64> {
+    let prefix = format!("bytes {start}-{end}/");
+    let total = header?.strip_prefix(&prefix)?.parse::<u64>().ok()?;
+    (end < total && total <= MAX_ASSET_BYTES).then_some(total)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn download_segment(
+    url: &str,
+    start: u64,
+    end: u64,
+    total: u64,
+    strong_etag: Option<&str>,
+    file_lock: &Mutex<&mut File>,
+    downloaded: &AtomicU64,
+    abort: &AtomicBool,
+    header_timeout: Duration,
+    chunk_timeout: Duration,
+    emit_progress: &(dyn Fn(u64, u64) + Sync),
+) -> Result<(), AppError> {
+    let range = format!("bytes={start}-{end}");
+    let (headers, rx) = open_watched_get(url, Some(&range), strong_etag, header_timeout)?;
+    if headers.status != 206
+        || parse_exact_range_total(headers.content_range.as_deref(), start, end) != Some(total)
+    {
+        return Err(AppError::network(format!(
+            "Unexpected segment response HTTP {}",
+            headers.status
+        )));
+    }
+    let expected_len = end - start + 1;
+    let mut written = 0_u64;
+    let result = (|| -> Result<(), AppError> {
+        while let Some(chunk) = recv_body_chunk(&rx, chunk_timeout)? {
+            if abort.load(Ordering::SeqCst) {
+                return Err(AppError::cancelled());
+            }
+            let next_written = written.saturating_add(chunk.len() as u64);
+            if next_written > expected_len {
+                return Err(AppError::network(String::from("Segment overflow")));
+            }
+            {
+                let mut guard = file_lock.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .seek(SeekFrom::Start(start + written))
+                    .map_err(maintenance::io)?;
+                guard.write_all(&chunk).map_err(maintenance::io)?;
+            }
+            written = next_written;
+            let delta = chunk.len() as u64;
+            let cur = downloaded.fetch_add(delta, Ordering::SeqCst) + delta;
+            emit_progress(cur, total);
+        }
+        if written != expected_len {
+            return Err(AppError::network(String::from("Truncated segment stream")));
+        }
+        Ok(())
+    })();
+    if result.is_err() && written > 0 {
+        downloaded.fetch_sub(written, Ordering::SeqCst);
+    }
+    result
+}
+
+fn download_from_url(
+    url: &str,
+    file: &mut File,
+    header_timeout: Duration,
+    chunk_timeout: Duration,
+    on_progress: &(dyn Fn(u64, u64) + Sync),
+) -> Result<u64, AppError> {
+    let (headers, rx) = open_watched_get(url, Some("bytes=0-0"), None, header_timeout)?;
+    if headers.status == 206 {
+        let Some(total) = parse_exact_range_total(headers.content_range.as_deref(), 0, 0) else {
+            return Err(AppError::network(String::from(
+                "Invalid Content-Range on probe",
+            )));
+        };
+        let mut first = Vec::with_capacity(1);
+        while let Some(chunk) = recv_body_chunk(&rx, chunk_timeout)? {
+            if first.len().saturating_add(chunk.len()) > 1 {
+                return Err(AppError::network(String::from("Oversized probe body")));
+            }
+            first.extend_from_slice(&chunk);
+        }
+        if first.len() != 1 {
+            return Err(AppError::network(String::from("Empty probe body")));
+        }
+        file.set_len(0).map_err(maintenance::io)?;
+        file.set_len(total).map_err(maintenance::io)?;
+        file.seek(SeekFrom::Start(0)).map_err(maintenance::io)?;
+        file.write_all(&first).map_err(maintenance::io)?;
+        on_progress(1, total);
+        if total == 1 {
+            file.sync_all().map_err(maintenance::io)?;
+            return Ok(1);
+        }
+
+        let mut segments = Vec::new();
+        let mut pos = 1_u64;
+        while pos < total {
+            let span = if pos == 1 {
+                RANGE_SEGMENT_BYTES - 1
+            } else {
+                RANGE_SEGMENT_BYTES
+            };
+            let end = pos.saturating_add(span - 1).min(total - 1);
+            segments.push((pos, end));
+            pos = end + 1;
+        }
+
+        let workers = segments.len().min(PARALLEL_WORKERS);
+        let next_idx = AtomicUsize::new(0);
+        let downloaded = AtomicU64::new(1);
+        let abort = AtomicBool::new(false);
+        let first_err: Mutex<Option<AppError>> = Mutex::new(None);
+        let file_lock = Mutex::new(file);
+        let etag_ref = headers.strong_etag.as_deref();
+
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| loop {
+                    if abort.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let idx = next_idx.fetch_add(1, Ordering::SeqCst);
+                    if idx >= segments.len() {
+                        break;
+                    }
+                    let (start, end) = segments[idx];
+                    let mut last_err = None;
+                    for attempt in 0..3 {
+                        if abort.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        match download_segment(
+                            url,
+                            start,
+                            end,
+                            total,
+                            etag_ref,
+                            &file_lock,
+                            &downloaded,
+                            &abort,
+                            header_timeout,
+                            chunk_timeout,
+                            on_progress,
+                        ) {
+                            Ok(()) => {
+                                last_err = None;
+                                break;
+                            }
+                            Err(err) => {
+                                last_err = Some(err);
+                                if attempt < 2 && !abort.load(Ordering::SeqCst) {
+                                    std::thread::sleep(Duration::from_millis(
+                                        250 * (attempt as u64 + 1),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    if let Some(err) = last_err {
+                        abort.store(true, Ordering::SeqCst);
+                        let mut slot = first_err.lock().unwrap_or_else(|e| e.into_inner());
+                        if slot.is_none() {
+                            *slot = Some(err);
+                        }
+                        break;
+                    }
+                });
+            }
+        });
+
+        if let Some(err) = first_err.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            return Err(err);
+        }
+        if downloaded.load(Ordering::SeqCst) != total {
+            return Err(AppError::network(String::from("Incomplete parallel stream")));
+        }
+        let file_ref = file_lock.into_inner().unwrap_or_else(|e| e.into_inner());
+        file_ref.sync_all().map_err(maintenance::io)?;
+        on_progress(total, total);
+        return Ok(total);
+    }
+
+    if headers.status == 200 {
+        if let Some(cl) = headers.content_length {
+            if cl == 0 || cl > MAX_ASSET_BYTES {
+                return Err(blocked());
+            }
+        }
+        file.set_len(0).map_err(maintenance::io)?;
+        file.seek(SeekFrom::Start(0)).map_err(maintenance::io)?;
+        let known_total = headers.content_length.unwrap_or(0);
+        let mut written = 0_u64;
+        while let Some(chunk) = recv_body_chunk(&rx, chunk_timeout)? {
+            written = written.saturating_add(chunk.len() as u64);
+            if written > MAX_ASSET_BYTES {
+                return Err(blocked());
+            }
+            file.write_all(&chunk).map_err(maintenance::io)?;
+            on_progress(written, known_total);
+        }
+        if written == 0 || headers.content_length.is_some_and(|cl| cl != written) {
+            return Err(AppError::network(String::from("Truncated download body")));
+        }
+        file.sync_all().map_err(maintenance::io)?;
+        on_progress(written, written);
+        return Ok(written);
+    }
+
+    Err(AppError::network(format!("HTTP {}", headers.status)))
+}
+
+fn fetch_expected_checksum(
+    checksum_urls: &[String],
+    expected_filename: &str,
+) -> Result<String, AppError> {
+    let mut last_err = None;
+    for url in checksum_urls {
+        let resp = crate::cdn::client()?
+            .get(url)
+            .timeout(HEADER_TIMEOUT)
+            .send()
+            .and_then(|r| r.error_for_status());
+        match resp {
+            Ok(ok_resp) => {
+                let mut list = String::new();
+                match ok_resp.take(8193).read_to_string(&mut list) {
+                    Ok(_) => match checksum_for(&list, expected_filename) {
+                        Some(hash) => return Ok(hash),
+                        None => last_err = Some(blocked()),
+                    },
+                    Err(err) => last_err = Some(AppError::network(err.to_string())),
+                }
+            }
+            Err(err) => {
+                last_err = Some(AppError::network(err.to_string()));
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(blocked))
+}
+
+fn download_verified_to_path(
+    urls: &[String],
+    expected_sha256: &str,
+    dest: &Path,
+    header_timeout: Duration,
+    chunk_timeout: Duration,
+    on_progress: &(dyn Fn(u64, u64) + Sync),
+) -> Result<u64, AppError> {
+    maintenance::cache_file_size(dest)?;
+    let parent = dest.parent().ok_or_else(blocked)?;
+    fs::create_dir_all(parent).map_err(maintenance::io)?;
+
+    let mut last_err = None;
+    for (idx, url) in urls.iter().enumerate() {
+        if idx > 0 {
+            on_progress(0, 0);
+        }
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(maintenance::io)?;
+        match download_from_url(
+            url,
+            temp.as_file_mut(),
+            header_timeout,
+            chunk_timeout,
+            on_progress,
+        ) {
+            Ok(size) => {
+                let actual = maintenance::sha256(temp.path())?;
+                if actual != expected_sha256 {
+                    last_err = Some(hash_mismatch());
+                    continue;
+                }
+                temp.persist(dest).map_err(|e| maintenance::io(e.error))?;
+                if maintenance::sha256(dest)? != expected_sha256 {
+                    let _ = fs::remove_file(dest);
+                    return Err(hash_mismatch());
+                }
+                return Ok(size);
+            }
+            Err(err) => {
+                last_err = Some(err);
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(blocked))
+}
+
+fn resolve_self_update_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
+    if let Some(profile_dir) = std::env::var_os("USERPROFILE") {
+        let downloads = PathBuf::from(profile_dir).join("Downloads");
+        if fs::symlink_metadata(&downloads).is_ok_and(|m| m.is_dir())
+            && tempfile::NamedTempFile::new_in(&downloads).is_ok()
+        {
+            return Ok(downloads);
+        }
+    }
+    let fallback = cmds::pkg_dir(app)?;
+    fs::create_dir_all(&fallback).map_err(maintenance::io)?;
+    Ok(fallback)
 }
 
 #[cfg(windows)]
 fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
-    use std::{io::Read, os::windows::process::CommandExt, process::Command};
+    use std::{os::windows::process::CommandExt, process::Command};
     if crate::sys::is_admin()
         || crate::autoupdate::is_running()
         || !newer_release(version, env!("CARGO_PKG_VERSION"))
@@ -218,43 +753,23 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     {
         return Err(blocked());
     }
-    let base = format!(
-        "{}/releases/download/v{version}",
-        crate::constants::REPO_URL
-    );
-    let fetch = |name: &str| {
-        crate::cdn::client()?
-            .get(format!("{base}/{name}"))
-            .send()
-            .and_then(|r| r.error_for_status())
-            .map_err(|e| AppError::network(e.to_string()))
-    };
-    let mut list = String::new();
-    fetch("SHA256SUMS.txt")?
-        .take(8193)
-        .read_to_string(&mut list)
-        .map_err(maintenance::io)?;
-    let expected = checksum(&list).ok_or_else(blocked)?;
+    let expected =
+        fetch_expected_checksum(&checksum_mirror_urls(version), "chatgpt-installer.exe")?;
     let dir = tempfile::Builder::new()
         .prefix("ChatGPT-Installer-backup-")
         .tempdir_in(parent)
         .map_err(maintenance::io)?;
     let new = dir.path().join("update.exe");
-    let mut file = std::fs::File::create_new(&new).map_err(maintenance::io)?;
-    const MAX_SIZE: u64 = 64 * 1024 * 1024;
-    let size = std::io::copy(
-        &mut fetch("chatgpt-installer.exe")?.take(MAX_SIZE + 1),
-        &mut file,
-    )
-    .map_err(maintenance::io)?;
-    if size == 0 || size > MAX_SIZE {
-        return Err(blocked());
-    }
-    file.sync_all().map_err(maintenance::io)?;
-    drop(file);
-    if maintenance::sha256(&new)? != expected {
-        return Err(blocked());
-    }
+    let urls = AssetKind::Portable.mirror_urls(version);
+    let noop = |_: u64, _: u64| {};
+    download_verified_to_path(
+        &urls,
+        &expected,
+        &new,
+        HEADER_TIMEOUT,
+        CHUNK_TIMEOUT,
+        &noop,
+    )?;
     let mut cmd = make_command();
     cmd.env("CG_UPDATE_NEW", &new)
         .env("CG_UPDATE_HASH", expected)
@@ -291,8 +806,146 @@ pub async fn update_installer(app: AppHandle, version: String) -> Result<(), App
     .await
 }
 
+/// Download and SHA-256 verify a newer installer release in-app via multi-connection
+/// HTTP/1.1 Range requests (website static edge primary -> GitHub Releases fallback).
+/// Never executes the downloaded binary automatically.
+#[tauri::command]
+pub async fn download_self_update(
+    app: AppHandle,
+    version: String,
+    kind: String,
+) -> Result<SelfUpdateDownload, AppError> {
+    cmds::blocking(move || {
+        cmds::ensure_not_downloading(&app)?;
+        if SELF_DOWNLOADING.swap(true, Ordering::SeqCst) {
+            return Err(AppError::busy());
+        }
+        let _guard = SelfDownloadGuard;
+
+        if crate::sys::is_admin()
+            || crate::autoupdate::is_running()
+            || !newer_release(&version, env!("CARGO_PKG_VERSION"))
+            || cmds::fetch_latest_self_version().as_deref() != Some(version.as_str())
+        {
+            return Err(blocked());
+        }
+        let asset_kind = AssetKind::parse(&kind).ok_or_else(blocked)?;
+        let upstream_name = asset_kind.upstream_filename(&version);
+        let expected = fetch_expected_checksum(&checksum_mirror_urls(&version), &upstream_name)?;
+        let dir = resolve_self_update_dir(&app)?;
+        let filename = asset_kind.saved_filename(&version);
+        let dest = dir.join(&filename);
+
+        let last_emit = Mutex::new(Instant::now() - Duration::from_secs(1));
+        let emit_progress = |downloaded: u64, total: u64| {
+            let force = downloaded == 0 || (total > 0 && downloaded >= total);
+            let should_emit = if force {
+                true
+            } else if let Ok(mut ts) = last_emit.try_lock() {
+                if ts.elapsed() >= Duration::from_millis(80) {
+                    *ts = Instant::now();
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if should_emit {
+                let percent = if total > 0 {
+                    (downloaded as f64 / total as f64 * 100.0).min(100.0)
+                } else {
+                    0.0
+                };
+                let _ = app.emit(
+                    "self-update-progress",
+                    SelfUpdateProgress {
+                        downloaded,
+                        total,
+                        percent,
+                    },
+                );
+            }
+        };
+
+        let urls = asset_kind.mirror_urls(&version);
+        let size = download_verified_to_path(
+            &urls,
+            &expected,
+            &dest,
+            HEADER_TIMEOUT,
+            CHUNK_TIMEOUT,
+            &emit_progress,
+        )?;
+        if let Ok(mut guard) = LAST_VERIFIED_FILE.lock() {
+            *guard = Some(dest.clone());
+        }
+        cmds::push_log(
+            &app,
+            &format!(
+                "[self-update] verified {} v{} ({} bytes, sha256={}) -> {}",
+                asset_kind.as_str(),
+                version,
+                size,
+                expected,
+                dest.display()
+            ),
+        );
+        Ok(SelfUpdateDownload {
+            version,
+            kind: asset_kind.as_str(),
+            filename,
+            path: dest.to_string_lossy().into_owned(),
+            sha256: expected,
+            size,
+        })
+    })
+    .await
+}
+
+/// Reveal the last SHA-256 verified installer download in Windows Explorer.
+/// Never accepts an arbitrary path from the frontend.
+#[tauri::command]
+pub async fn reveal_self_update() -> Result<(), AppError> {
+    cmds::blocking(move || {
+        let target = LAST_VERIFIED_FILE
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .ok_or_else(|| {
+                AppError::new(
+                    "FILE_NOT_FOUND",
+                    pick(
+                        "尚未下载新版安装助手",
+                        "No downloaded installer update to reveal",
+                    ),
+                    "",
+                )
+            })?;
+        crate::sys::reveal_local_file(&target)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    fn sha256_hex(data: &[u8]) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(data);
+        let mut out = String::with_capacity(64);
+        for b in hasher.finalize() {
+            use std::fmt::Write;
+            let _ = write!(out, "{b:02x}");
+        }
+        out
+    }
+
     #[test]
     fn manual_downloads_require_a_newer_release_and_known_asset() {
         for asset in [
@@ -315,6 +968,37 @@ mod tests {
                 format!("https://installer.zktww.cn/dl/{file}?version=1.8.2")
             );
         }
+    }
+
+    #[test]
+    fn mirror_urls_prioritize_official_site_and_fallback_to_github_release() {
+        let portable = AssetKind::Portable.mirror_urls("1.9.2");
+        assert_eq!(
+            portable[0],
+            "https://installer.zktww.cn/dl/chatgpt-installer.exe?version=1.9.2"
+        );
+        assert_eq!(
+            portable[1],
+            "https://github.com/zktww/chatgpt-installer/releases/download/v1.9.2/chatgpt-installer.exe"
+        );
+        assert_eq!(
+            AssetKind::Portable.saved_filename("1.9.2"),
+            "chatgpt-installer_v1.9.2.exe"
+        );
+
+        let setup = AssetKind::Setup.mirror_urls("1.9.2");
+        assert_eq!(
+            setup[0],
+            "https://installer.zktww.cn/dl/chatgpt-installer-setup.exe?version=1.9.2"
+        );
+        assert_eq!(
+            setup[1],
+            "https://github.com/zktww/chatgpt-installer/releases/download/v1.9.2/chatgpt-installer_1.9.2_x64-setup.exe"
+        );
+        assert_eq!(
+            AssetKind::Setup.saved_filename("1.9.2"),
+            "chatgpt-installer_1.9.2_x64-setup.exe"
+        );
     }
 
     #[test]
@@ -357,13 +1041,13 @@ mod tests {
             super::checksum(&format!("{line}{}  CHATGPT-INSTALLER.EXE", "b".repeat(64))).is_none()
         );
         assert!(super::checksum(&format!("{line}{}  setup.exe", "b".repeat(8192))).is_none());
-        let setup = format!(
-            "{}  chatgpt-installer_1.8.0_x64-setup.exe\r\n",
-            "B".repeat(64)
-        );
+        let setup_hash = "B".repeat(64);
+        let setup = format!("{setup_hash}  chatgpt-installer_1.8.0_x64-setup.exe\r\n");
+        let combined = format!("{setup}{line}");
+        assert_eq!(super::checksum(&combined), Some("a".repeat(64)));
         assert_eq!(
-            super::checksum(&format!("{setup}{line}")),
-            Some("a".repeat(64))
+            super::checksum_for(&combined, "chatgpt-installer_1.8.0_x64-setup.exe"),
+            Some("b".repeat(64))
         );
     }
 
@@ -397,5 +1081,160 @@ mod tests {
             String::from_utf16(&event).unwrap(),
             "Local\\ChatGPT-Installer-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0"
         );
+    }
+
+    #[test]
+    fn parallel_range_downloader_recovers_via_fallback_mirror_and_verifies_sha256() {
+        let raw_bytes: Vec<u8> = (0..2_400_000_usize)
+            .map(|i| ((i * 31 + 7) % 251) as u8)
+            .collect();
+        let payload = Arc::new(raw_bytes);
+        let expected_hash = sha256_hex(&payload);
+        let sums_body = format!(
+            "{expected_hash}  chatgpt-installer.exe\n{}  chatgpt-installer_1.9.2_x64-setup.exe\n",
+            "c".repeat(64)
+        );
+
+        let bad_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let bad_url = format!("http://{}/bad.exe", bad_listener.local_addr().unwrap());
+        let bad_server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                if let Ok((mut stream, _)) = bad_listener.accept() {
+                    let mut reader = BufReader::new(&stream);
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                            break;
+                        }
+                    }
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\ncorrupt"
+                    );
+                }
+            }
+        });
+
+        let range_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let range_addr = range_listener.local_addr().unwrap();
+        let good_url = format!("http://{range_addr}/good.exe");
+        let sums_url = format!("http://{range_addr}/SHA256SUMS.txt");
+        let range_calls = Arc::new(AtomicUsize::new(0));
+        let server_calls = Arc::clone(&range_calls);
+        let server_data = Arc::clone(&payload);
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let stop_flag = Arc::clone(&stop_server);
+        let good_server = std::thread::spawn(move || {
+            while !stop_flag.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = range_listener.accept() else {
+                    break;
+                };
+                if stop_flag.load(Ordering::SeqCst) {
+                    break;
+                }
+                let data = Arc::clone(&server_data);
+                let sums = sums_body.clone();
+                let calls = Arc::clone(&server_calls);
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(&stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut range_hdr = None;
+                    let mut line = String::new();
+                    loop {
+                        line.clear();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':') {
+                            if k.trim().eq_ignore_ascii_case("range") {
+                                range_hdr = Some(v.trim().to_string());
+                            }
+                        }
+                    }
+                    if req_line.contains("/SHA256SUMS.txt") {
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            sums.len(),
+                            sums
+                        );
+                        return;
+                    }
+                    let Some(r) = range_hdr else {
+                        return;
+                    };
+                    let Some(spec) = r.strip_prefix("bytes=") else {
+                        return;
+                    };
+                    let Some((s, e)) = spec.split_once('-') else {
+                        return;
+                    };
+                    let start: usize = s.parse().unwrap();
+                    let end: usize = e.parse().unwrap();
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let slice = &data[start..=end];
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 206 Partial Content\r\nETag: \"v192\"\r\nContent-Range: bytes {start}-{end}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        data.len(),
+                        slice.len()
+                    );
+                    let _ = stream.write_all(slice);
+                });
+            }
+        });
+
+        let fetched_hash = fetch_expected_checksum(
+            &[String::from("http://127.0.0.1:1/unreachable"), sums_url],
+            "chatgpt-installer.exe",
+        )
+        .unwrap();
+        assert_eq!(fetched_hash, expected_hash);
+
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("chatgpt-installer_v1.9.2.exe");
+        let last_total = AtomicU64::new(0);
+        let size = download_verified_to_path(
+            &[bad_url.clone(), good_url],
+            &fetched_hash,
+            &dest,
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            &|done, total| {
+                if total > 0 && done == total {
+                    last_total.store(total, Ordering::SeqCst);
+                }
+            },
+        )
+        .unwrap();
+
+        assert_eq!(size, payload.len() as u64);
+        assert_eq!(last_total.load(Ordering::SeqCst), payload.len() as u64);
+        // 1 probe (0-0) + 3 parallel segments covering [1..2_400_000) = 4 Range requests
+        assert_eq!(range_calls.load(Ordering::SeqCst), 4);
+        assert_eq!(fs::read(&dest).unwrap(), *payload);
+
+        // Tampered hash must reject and never create target file
+        let rejected = dir.path().join("rejected.exe");
+        let err = download_verified_to_path(
+            &[bad_url],
+            &"f".repeat(64),
+            &rejected,
+            Duration::from_secs(5),
+            Duration::from_secs(5),
+            &|_, _| {},
+        )
+        .unwrap_err();
+        assert!(!rejected.exists());
+        assert_eq!(err.code, "HASH_MISMATCH");
+
+        stop_server.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(range_addr);
+        bad_server.join().unwrap();
+        good_server.join().unwrap();
     }
 }

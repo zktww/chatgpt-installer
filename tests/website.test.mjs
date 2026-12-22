@@ -4,9 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { published, signing } from '../scripts/published-release.mjs';
 import { guides } from '../scripts/guide-content.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { GET as latest } from '../website/api/latest.mjs';
 import { GET as download, HEAD } from '../website/api/download.mjs';
+import { parseChecksums, stageRelease } from '../scripts/stage-website-dl.mjs';
 
 const request = (path, init) => new Request(new URL(path, 'https://example.test'), init);
 
@@ -380,4 +384,59 @@ test('both MSIX FAQs distinguish prerequisites, licensing, policy and resources 
     assert.match(advice.get('0x80073D02'), /资源.*占用|resources.*in use/i);
     assert.equal(answer.acceptedAnswer.text, [...advice].map(pair => pair.join(' ')).join(' '));
   }
+});
+
+test('versioned 200 downloads are immutable and stage-website-dl verifies SHA-256 checksums', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('exe-bytes', {
+    status: 200,
+    headers: { etag: '"v1"', 'content-length': '9' },
+  }));
+  const pinnedRes = await download(request('/api/download?kind=portable&version=1.9.1'));
+  assert.equal(pinnedRes.headers.get('cache-control'), 'public, max-age=31536000, s-maxage=31536000, immutable');
+  const latestRes = await download(request('/api/download?kind=portable'));
+  assert.equal(latestRes.headers.get('cache-control'), 'public, max-age=0, s-maxage=60, must-revalidate');
+
+  const vercel = JSON.parse(readFileSync(new URL('../website/vercel.json', import.meta.url), 'utf8'));
+  assert.equal(vercel.buildCommand, 'node ../scripts/stage-website-dl.mjs');
+  for (const dest of [
+    `/_dl/v${published.version}/chatgpt-installer.exe`,
+    `/_dl/v${published.version}/chatgpt-installer_${published.version}_x64-setup.exe`,
+    `/_dl/v${published.version}/SHA256SUMS.txt`,
+  ]) {
+    assert.ok(vercel.rewrites.some(r => r.destination === dest && r.has?.[0]?.value === published.version), dest);
+  }
+
+  const work = mkdtempSync(join(tmpdir(), 'stage-dl-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const portableBuf = Buffer.from('verified-portable-exe');
+  const setupBuf = Buffer.from('verified-setup-exe');
+  const sha = buf => createHash('sha256').update(buf).digest('hex');
+  const sums = `${sha(setupBuf)}  chatgpt-installer_2.4.0_x64-setup.exe\n${sha(portableBuf)}  chatgpt-installer.exe\n`;
+
+  let transient = true;
+  const mockFetch = async url => {
+    if (url.endsWith('/SHA256SUMS.txt')) return new Response(sums, { status: 200 });
+    if (url.endsWith('/chatgpt-installer.exe') && transient) {
+      transient = false;
+      return new Response('Gateway Error', { status: 502 });
+    }
+    if (url.endsWith('/chatgpt-installer.exe')) return new Response(portableBuf, { status: 200 });
+    return new Response(setupBuf, { status: 200 });
+  };
+  const staged = await stageRelease({ version: '2.4.0', baseDir: work, fetchImpl: mockFetch, retryDelayMs: 0 });
+  assert.deepEqual(readFileSync(join(staged.targetDir, 'chatgpt-installer.exe')), portableBuf);
+  assert.deepEqual(readFileSync(join(staged.targetDir, 'chatgpt-installer_2.4.0_x64-setup.exe')), setupBuf);
+
+  await assert.rejects(
+    () => stageRelease({
+      version: '2.4.0',
+      baseDir: work,
+      retryDelayMs: 0,
+      fetchImpl: async url => url.endsWith('/SHA256SUMS.txt')
+        ? new Response(sums, { status: 200 })
+        : new Response('tampered', { status: 200 }),
+    }),
+    /SHA-256 mismatch/,
+  );
+  assert.throws(() => parseChecksums('bad line', ['chatgpt-installer.exe']), /Malformed/);
 });

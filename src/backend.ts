@@ -52,6 +52,20 @@ export type ResumeAction = 'install' | 'install-force' | 'uninstall' | 'uninstal
 export type AutoMode = 'off' | 'notify' | 'auto';
 export type AutoUpdateInfo = { mode: AutoMode; task_ok: boolean; days?: number };
 export type RepoTarget = 'website' | 'repo' | 'releases' | 'issues' | `download:${'setup' | 'portable' | 'release' | 'checksums'}:${string}`;
+export type SelfUpdateKind = 'portable' | 'setup';
+export type SelfUpdateDownload = {
+  version: string;
+  kind: SelfUpdateKind;
+  filename: string;
+  path: string;
+  sha256: string;
+  size: number;
+};
+export type SelfUpdateProgress = {
+  downloaded: number;
+  total: number;
+  percent: number;
+};
 export type SelfUpdateInfo = Profile & {
   status?: 'checking' | 'failed' | 'checked';
   checkedAt?: number;
@@ -123,6 +137,8 @@ type Commands = {
   app_info: [AppInfo];
   tools_action: [ToolResult, ToolRequest];
   update_installer: [void, { version: string }];
+  download_self_update: [SelfUpdateDownload, { version: string; kind: SelfUpdateKind }];
+  reveal_self_update: [void];
   show_window: [void, { styled?: boolean }];
   set_language: [Locale, { language: LanguagePref }];
   take_resume_action: [ResumeAction | null];
@@ -163,6 +179,7 @@ export type InstallerEvents = {
   'install-warning': string;
   'uninstall-progress': { text: string };
   'auto-update-show': Record<string, never>;
+  'self-update-progress': SelfUpdateProgress;
 };
 
 type CommandName = keyof Commands;

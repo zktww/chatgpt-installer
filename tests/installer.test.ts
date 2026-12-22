@@ -37,6 +37,15 @@ function createMockHarness(overrides: Partial<CommandHandlers> = {}, app: Partia
     }),
     tools_action: () => ({ directory: 'D:\\Cache', entries: [], limit: 0, pending: null, suggestion: null, history: [], last_check: null, last_install: null }),
     update_installer: () => {},
+    download_self_update: ({ version, kind }) => ({
+      version,
+      kind,
+      filename: kind === 'setup' ? `chatgpt-installer_${version}_x64-setup.exe` : `chatgpt-installer_v${version}.exe`,
+      path: `C:\\Users\\demo\\Downloads\\chatgpt-installer_${version}.exe`,
+      sha256: 'a'.repeat(64),
+      size: 7_055_872,
+    }),
+    reveal_self_update: () => {},
     show_window: () => {},
     set_language: ({ language }) => (language === 'en' ? 'en' : 'zh'),
     take_resume_action: () => null,
@@ -1186,4 +1195,78 @@ test('dual-source Store download tracks active source and HASH_MISMATCH triggers
     await errScreen.retry();
   }
   assert.ok(calls.some((c) => c.name === 'discard_package'));
+});
+
+test('in-app self-update download tracks progress, guards permissions and reveals verified file', async () => {
+  let failOnce = true;
+  let resumeDownload!: () => void;
+  const { installer, emit, calls } = createMockHarness({
+    check_self_update: () => ({
+      enabled: true,
+      current_version: '1.9.0',
+      latest_version: '1.9.1',
+      has_update: true,
+      build_kind: 'scheduled',
+      task_source: 'portable',
+      signature_status: 'unsigned',
+    }),
+    download_self_update: async ({ version, kind }) => {
+      if (failOnce) {
+        failOnce = false;
+        throw { code: 'HASH_MISMATCH', message: 'SHA-256 mismatch', hint: 'Retry' };
+      }
+      await new Promise<void>((resolve) => { resumeDownload = resolve; });
+      return {
+        version,
+        kind,
+        filename: `chatgpt-installer_v${version}.exe`,
+        path: `C:\\Users\\demo\\Downloads\\chatgpt-installer_v${version}.exe`,
+        sha256: 'b'.repeat(64),
+        size: 7_055_872,
+      };
+    },
+  });
+  await installer.start();
+  await tick();
+
+  // Wrong version or wrong kind must be rejected before invoking IPC
+  assert.equal(await installer.downloadSelfUpdate('1.9.2', 'portable'), null);
+  assert.equal(await installer.downloadSelfUpdate('1.9.1', 'setup'), null);
+  await installer.revealSelfUpdate();
+  assert.ok(!calls.some((c) => c.name === 'download_self_update' || c.name === 'reveal_self_update'));
+
+  // Failure clears selfDownload state so retry is allowed
+  await assert.rejects(() => installer.downloadSelfUpdate('1.9.1', 'portable'));
+  assert.equal(installer.getSnapshot().selfDownload, null);
+
+  // Second attempt streams progress and completes into verified ready state
+  const pending = installer.downloadSelfUpdate('1.9.1', 'portable');
+  await tick();
+  emit('self-update-progress', { downloaded: 3_527_936, total: 7_055_872, percent: 50 });
+  const active = installer.getSnapshot().selfDownload;
+  assert.ok(active?.status === 'downloading' && active.progress.percent === 50);
+  // Concurrent duplicate call is ignored while downloading
+  assert.equal(await installer.downloadSelfUpdate('1.9.1', 'portable'), null);
+  resumeDownload();
+  const downloaded = await pending;
+  assert.equal(downloaded?.filename, 'chatgpt-installer_v1.9.1.exe');
+  assert.equal(installer.getSnapshot().selfDownload?.status, 'ready');
+
+  await installer.revealSelfUpdate();
+  assert.equal(calls.filter((c) => c.name === 'reveal_self_update').length, 1);
+
+  // Admin session never invokes manual download_self_update
+  const adminHarness = createMockHarness({
+    check_self_update: () => ({
+      enabled: true,
+      current_version: '1.9.0',
+      latest_version: '1.9.1',
+      has_update: true,
+      build_kind: 'portable',
+    }),
+  }, { admin: true });
+  await adminHarness.installer.start();
+  await tick();
+  assert.equal(await adminHarness.installer.downloadSelfUpdate('1.9.1', 'portable'), null);
+  assert.ok(!adminHarness.calls.some((c) => c.name === 'download_self_update'));
 });

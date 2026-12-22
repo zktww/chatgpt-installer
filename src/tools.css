@@ -11,3 +11,5 @@
 .tool-nav { padding-bottom: 10px; }
 .tool-nav button { flex: 1; }
 .tool-pane .tool-actions[role=alert] { padding: 10px; background: var(--shell-bg); border-radius: 8px; }
+.self-dl-card { display: grid; gap: 6px; }
+.self-dl-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

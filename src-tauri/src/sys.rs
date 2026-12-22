@@ -253,6 +253,53 @@ pub fn open_local_dir(_dir: &std::path::Path) -> Result<(), crate::errors::AppEr
     ))
 }
 
+/// 在 Windows 资源管理器中打开所在目录并高亮选中指定本地普通文件。
+#[cfg(windows)]
+pub fn reveal_local_file(path: &std::path::Path) -> Result<(), crate::errors::AppError> {
+    use crate::errors::AppError;
+    use crate::i18n::pick;
+    use std::os::windows::process::CommandExt;
+
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+        return Err(AppError::new(
+            "FILE_NOT_FOUND",
+            pick(
+                "找不到已下载的安装文件",
+                "Downloaded installer file not found",
+            ),
+            path.display().to_string(),
+        ));
+    }
+    let display = path.to_string_lossy();
+    if !display.contains('"') && !display.contains('\0') {
+        let mut cmd = std::process::Command::new("explorer.exe");
+        cmd.raw_arg(format!("/select,\"{display}\""));
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    if let Some(parent) = path.parent() {
+        return open_local_dir(parent);
+    }
+    Err(AppError::new(
+        "OPEN_DIR_FAILED",
+        pick("无法打开文件夹", "Unable to open folder"),
+        "",
+    ))
+}
+
+#[cfg(not(windows))]
+pub fn reveal_local_file(_path: &std::path::Path) -> Result<(), crate::errors::AppError> {
+    Err(crate::errors::AppError::new(
+        "UNSUPPORTED_OS",
+        crate::i18n::pick(
+            "仅支持在 Windows 上打开文件夹",
+            "Opening folders is only supported on Windows",
+        ),
+        "",
+    ))
+}
+
 #[cfg(any(windows, test))]
 pub(crate) fn is_chatgpt_package_path(path: &str) -> bool {
     path.to_ascii_lowercase()

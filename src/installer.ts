@@ -1,7 +1,7 @@
 import { appError } from './backend';
 import type {
   AppError, AppInfo, Architecture, PackageSourceId, Pending, ToolRequest, AutoMode, AutoUpdateInfo, DownloadProgress, DownloadStatus, EnvironmentCheck, FileDropPayload,
-  InstallerBackend, InstallProgress, RepoTarget, ResumeAction, SelfUpdateInfo, UpdateCheck, VerifiedPackage,
+  InstallerBackend, InstallProgress, RepoTarget, ResumeAction, SelfUpdateDownload, SelfUpdateInfo, SelfUpdateKind, SelfUpdateProgress, UpdateCheck, VerifiedPackage,
 } from './backend';
 import { detectBrowserLocale, t } from './i18n';
 import type { LanguagePref, Locale } from './i18n';
@@ -56,6 +56,11 @@ type UpdateState =
 
 type Notice = { intent: 'success' | 'info' | 'error'; text: string };
 
+export type SelfDownloadState =
+  | { status: 'downloading'; version: string; kind: SelfUpdateKind; progress: SelfUpdateProgress }
+  | { status: 'ready'; result: SelfUpdateDownload }
+  | null;
+
 export type InstallerState = {
   screen: Screen;
   mode: Mode;
@@ -69,6 +74,7 @@ export type InstallerState = {
   draggingFile: boolean;
   update: UpdateState;
   selfUpdate: SelfUpdateInfo | null;
+  selfDownload: SelfDownloadState;
   selfUpdateDismissed: boolean;
   download: DownloadState;
   verified: VerifiedPackage | null;
@@ -160,6 +166,7 @@ export class Installer {
     draggingFile: false,
     update: { status: 'checking' },
     selfUpdate: null,
+    selfDownload: null,
     selfUpdateDismissed: false,
     download: emptyDownload,
     verified: null,
@@ -273,6 +280,12 @@ export class Installer {
         if (screen.step === 'uninstall') this.patch({ screen: { ...screen, text } });
       }),
       this.backend.listen('auto-update-show', () => { void this.refreshAfterAutoUpdate(); }),
+      this.backend.listen('self-update-progress', (progress) => {
+        const cur = this.state.selfDownload;
+        if (cur?.status === 'downloading') {
+          this.patch({ selfDownload: { ...cur, progress } });
+        }
+      }),
       this.backend.onFileDrop((payload) => this.onFileDrop(payload)),
     ]);
 
@@ -441,6 +454,37 @@ export class Installer {
     if (this.state.screen.step !== 'welcome' || this.state.app?.auto_update_running || this.state.app?.admin ||
         !update?.has_update || update.latest_version !== version || update.build_kind !== 'signed') return;
     await this.backend.invoke('update_installer', { version });
+  }
+
+  async downloadSelfUpdate(version: string, kind: SelfUpdateKind): Promise<SelfUpdateDownload | null> {
+    const update = this.state.selfUpdate;
+    const effectiveKind = update?.build_kind === 'scheduled' ? update.task_source : update?.build_kind;
+    if (this.state.app?.auto_update_running || this.state.app?.admin || this.state.app?.cross_account_admin ||
+        !update?.has_update || update.latest_version !== version || effectiveKind !== kind ||
+        downloading(this.state.download) || this.state.selfDownload?.status === 'downloading') {
+      return null;
+    }
+    this.patch({
+      selfDownload: {
+        status: 'downloading',
+        version,
+        kind,
+        progress: { downloaded: 0, total: 0, percent: 0 },
+      },
+    });
+    try {
+      const result = await this.backend.invoke('download_self_update', { version, kind });
+      this.patch({ selfDownload: { status: 'ready', result } });
+      return result;
+    } catch (error) {
+      this.patch({ selfDownload: null });
+      throw error;
+    }
+  }
+
+  async revealSelfUpdate() {
+    if (this.state.selfDownload?.status !== 'ready') return;
+    await this.backend.invoke('reveal_self_update');
   }
 
   async begin(mode: Mode, arch?: Architecture, resume = false) {
@@ -897,8 +941,12 @@ export class Installer {
     try {
       const result = await this.backend.invoke('check_self_update', { manual });
       if (request !== this.selfUpdateRequest) return;
-      this.patch({ selfUpdate: { ...result, checkedAt: Date.now(),
-        status: result.latest_version ? 'checked' : 'failed' } });
+      const keepReady = this.state.selfDownload?.status === 'ready' &&
+        this.state.selfDownload.result.version === result.latest_version;
+      this.patch({
+        selfDownload: this.state.selfDownload?.status === 'downloading' || keepReady ? this.state.selfDownload : null,
+        selfUpdate: { ...result, checkedAt: Date.now(), status: result.latest_version ? 'checked' : 'failed' },
+      });
     } catch {
       if (request === this.selfUpdateRequest) {
         this.patch({ selfUpdate: { ...cleared, checkedAt: Date.now(), status: 'failed' } });
