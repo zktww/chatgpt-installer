@@ -583,7 +583,9 @@ fn download_from_url(
             return Err(err);
         }
         if downloaded.load(Ordering::SeqCst) != total {
-            return Err(AppError::network(String::from("Incomplete parallel stream")));
+            return Err(AppError::network(String::from(
+                "Incomplete parallel stream",
+            )));
         }
         let file_ref = file_lock.into_inner().unwrap_or_else(|e| e.into_inner());
         file_ref.sync_all().map_err(maintenance::io)?;
@@ -762,14 +764,7 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     let new = dir.path().join("update.exe");
     let urls = AssetKind::Portable.mirror_urls(version);
     let noop = |_: u64, _: u64| {};
-    download_verified_to_path(
-        &urls,
-        &expected,
-        &new,
-        HEADER_TIMEOUT,
-        CHUNK_TIMEOUT,
-        &noop,
-    )?;
+    download_verified_to_path(&urls, &expected, &new, HEADER_TIMEOUT, CHUNK_TIMEOUT, &noop)?;
     let mut cmd = make_command();
     cmd.env("CG_UPDATE_NEW", &new)
         .env("CG_UPDATE_HASH", expected)
