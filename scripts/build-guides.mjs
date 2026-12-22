@@ -161,6 +161,7 @@ const pinQuery = [{ type: 'query', key: 'version', value: ver }];
 output('vercel.json', JSON.stringify({
   $schema: 'https://openapi.vercel.sh/vercel.json',
   buildCommand: 'node ../scripts/stage-website-dl.mjs',
+  outputDirectory: '.',
   regions: ['hkg1'],
   rewrites: [
     { source: '/:key([a-f0-9]{32}).txt', destination: '/api/indexnow?key=:key' },

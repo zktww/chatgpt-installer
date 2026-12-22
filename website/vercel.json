@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "node ../scripts/stage-website-dl.mjs",
+  "outputDirectory": ".",
   "regions": [
     "hkg1"
   ],

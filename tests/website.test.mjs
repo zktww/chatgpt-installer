@@ -398,6 +398,7 @@ test('versioned 200 downloads are immutable and stage-website-dl verifies SHA-25
 
   const vercel = JSON.parse(readFileSync(new URL('../website/vercel.json', import.meta.url), 'utf8'));
   assert.equal(vercel.buildCommand, 'node ../scripts/stage-website-dl.mjs');
+  assert.equal(vercel.outputDirectory, '.');
   for (const dest of [
     `/_dl/v${published.version}/chatgpt-installer.exe`,
     `/_dl/v${published.version}/chatgpt-installer_${published.version}_x64-setup.exe`,
