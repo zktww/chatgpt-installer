@@ -307,6 +307,8 @@ fn hash_mismatch() -> AppError {
     )
 }
 
+type BodyStream = mpsc::Receiver<Result<Vec<u8>, String>>;
+
 struct StreamHeaders {
     status: u16,
     content_length: Option<u64>,
@@ -319,7 +321,7 @@ fn open_watched_get(
     range: Option<&str>,
     if_range: Option<&str>,
     header_timeout: Duration,
-) -> Result<(StreamHeaders, mpsc::Receiver<Result<Vec<u8>, String>>), AppError> {
+) -> Result<(StreamHeaders, BodyStream), AppError> {
     let client = crate::cdn::client()?.clone();
     let req_url = url.to_string();
     let range_hdr = range.map(str::to_string);
@@ -391,10 +393,7 @@ fn open_watched_get(
     Ok((headers, body_rx))
 }
 
-fn recv_body_chunk(
-    rx: &mpsc::Receiver<Result<Vec<u8>, String>>,
-    idle_timeout: Duration,
-) -> Result<Option<Vec<u8>>, AppError> {
+fn recv_body_chunk(rx: &BodyStream, idle_timeout: Duration) -> Result<Option<Vec<u8>>, AppError> {
     match rx.recv_timeout(idle_timeout) {
         Ok(Ok(chunk)) => Ok(Some(chunk)),
         Ok(Err(err)) => Err(AppError::network(err)),
