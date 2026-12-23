@@ -430,13 +430,9 @@ impl runner::Scheduler for AppHandle {
     }
 
     fn pending(&self) -> bool {
-        // Leave local files and manually selected native downloads to the user.
-        // Packages for another architecture have independent caches.
         crate::cmds::local_msix_override(self).is_some()
-            || crate::maintenance::pending(self).is_some_and(|job| {
-                crate::constants::msix_filename_for_arch(&job.arch)
-                    == crate::constants::msix_filename_for_arch(crate::sys::native_arch())
-            })
+            || crate::maintenance::pending(self)
+                .is_some_and(|job| job.is_native() && job.is_recent(crate::maintenance::now()))
     }
 
     fn running(&self) -> Option<bool> {
@@ -451,8 +447,10 @@ impl runner::Scheduler for AppHandle {
         Ok(())
     }
 
-    fn download(&self) -> Result<(), AppError> {
-        Transfer::prepare(self)?.finish().map(|_| ())
+    fn download(&self, expected: &str) -> Result<(), AppError> {
+        Transfer::prepare(self)?
+            .finish(Some(expected), crate::deployment::Scope::User)
+            .map(|_| ())
     }
 
     fn install(&self, expected: &str) -> Result<crate::deployment::InstallResult, AppError> {
@@ -472,9 +470,15 @@ pub fn run(app: &AppHandle) {
         return finish_silently(app, "disabled");
     }
 
+    let original = crate::maintenance::pending(app);
     let (outcome, version) = runner::execute(app, &mode);
     let (status, code) = outcome.history();
     crate::maintenance::record(app, "scheduled", status, version.as_deref(), code);
+    if let Some(job) = outcome.expired_pending(original, crate::maintenance::now()) {
+        if let Err(err) = crate::maintenance::clear_matching_pending(app, &job) {
+            push_log(app, &format!("[auto] pending cleanup failed: {err}"));
+        }
+    }
     if outcome == runner::Outcome::Installed {
         notify_updated_toast(app, version.as_deref());
     }

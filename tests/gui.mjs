@@ -191,6 +191,7 @@ try {
   await scenario('uninstall-uac');
   await settings('卸载…');
   const deleteData = dialog.getByRole('checkbox');
+  assert.equal(await button('卸载').isDisabled(), true);
   await deleteData.check();
   await button('卸载').click();
   await button('继续').click();
@@ -200,8 +201,10 @@ try {
   assert.equal(await deleteData.isChecked(), false);
   await button('取消').click();
   await button('重新确认卸载…').click();
+  assert.equal(await button('卸载').isDisabled(), true);
+  await deleteData.check();
   await button('卸载').click();
-  await page.getByText('已从本机移除 ChatGPT。', { exact: true }).waitFor();
+  await page.getByText('已从本机移除 ChatGPT 及其本地数据。', { exact: true }).waitFor();
   await scenario('slow');
   await button('打开 ChatGPT').waitFor();
   assert.equal(await page.getByText(/正在查询官方版本/).count(), 1);

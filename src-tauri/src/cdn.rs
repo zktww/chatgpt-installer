@@ -1,7 +1,8 @@
 //! Reuse a connection pool and collapse overlapping probes for the same package.
-//! Only successful HEAD responses are cached. Range requests still use If-Range.
-use std::sync::{LazyLock, Mutex};
+//! Only successful metadata responses are cached. Range requests still use If-Range.
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
 
 use reqwest::blocking::Client;
 use reqwest::header::{ACCEPT_RANGES, CONTENT_LENGTH, ETAG};
@@ -21,6 +22,37 @@ static CLIENT: LazyLock<Result<Client, AppError>> = LazyLock::new(|| {
 
 pub fn client() -> Result<&'static Client, AppError> {
     CLIENT.as_ref().map_err(Clone::clone)
+}
+
+pub fn download_client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .http1_only()
+        .pool_max_idle_per_host(8)
+        .connect_timeout(Duration::from_secs(10))
+}
+
+fn allowed_redirect(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("persistent.oaistatic.com")
+        && url.port_or_known_default() == Some(443)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path().starts_with("/codex-app-prod/")
+}
+
+pub fn download_client() -> Result<&'static reqwest::Client, AppError> {
+    static DOWNLOAD: LazyLock<Result<reqwest::Client, AppError>> = LazyLock::new(|| {
+        download_client_builder()
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 || !allowed_redirect(attempt.url()) {
+                    return attempt.error("untrusted OpenAI CDN redirect target");
+                }
+                attempt.follow()
+            }))
+            .build()
+            .map_err(|e| AppError::network(e.to_string()))
+    });
+    DOWNLOAD.as_ref().map_err(Clone::clone)
 }
 
 #[derive(Clone, Debug)]
@@ -46,8 +78,8 @@ impl Metadata {
 
 // A slow probe on one architecture must not stall the other or the cache UI.
 type Cache = Mutex<Option<(String, Instant, Metadata)>>;
-static X64: Cache = Mutex::new(None);
-static ARM64: Cache = Mutex::new(None);
+static X64: Cache = Mutex::const_new(None);
+static ARM64: Cache = Mutex::const_new(None);
 
 fn cache_for(url: &str) -> Option<&'static Cache> {
     match url {
@@ -73,32 +105,49 @@ pub fn cached_metadata(url: &str) -> Option<Metadata> {
 
 pub fn invalidate(url: &str) {
     let Some(cache) = cache_for(url) else { return };
-    let mut last = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = cache.blocking_lock();
     if last.as_ref().is_some_and(|(key, _, _)| key == url) {
         *last = None;
     }
 }
 
-pub fn probe(url: &str) -> Result<Metadata, AppError> {
+pub async fn probe(url: &str, allow_range_probe: bool) -> Result<Metadata, AppError> {
     match cache_for(url) {
-        Some(cache) => cached_probe(url, cache),
-        None => cached_probe(url, &Cache::default()),
+        Some(cache) => cached_probe(url, cache, allow_range_probe).await,
+        None => cached_probe(url, &Cache::default(), allow_range_probe).await,
     }
 }
 
-fn cached_probe(url: &str, cache: &Cache) -> Result<Metadata, AppError> {
-    let mut last = cache.lock().unwrap_or_else(|e| e.into_inner());
+async fn cached_probe(
+    url: &str,
+    cache: &Cache,
+    allow_range_probe: bool,
+) -> Result<Metadata, AppError> {
+    let mut last = cache.lock().await;
     if let Some((key, when, meta)) = &*last {
         if key == url && when.elapsed() < TTL {
             return Ok(meta.clone());
         }
     }
     let start = Instant::now();
-    let resp = client()?
+    let client = download_client()?;
+    let mut resp = client
         .head(url)
         .timeout(Duration::from_secs(15))
         .send()
-        .map_err(|e| AppError::network(e.to_string()))?;
+        .await
+        .map_err(|e| AppError::network(e.without_url().to_string()))?;
+    // A GET-only proxy can still validate the source before we select it.
+    // The transfer's own HEAD can fall straight through to its real Range GET.
+    if allow_range_probe && matches!(resp.status().as_u16(), 405 | 501) {
+        resp = client
+            .get(url)
+            .header(reqwest::header::RANGE, "bytes=0-0")
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .map_err(|e| AppError::network(e.without_url().to_string()))?;
+    }
     let header = |name: &str| {
         resp.headers()
             .get(name)?
@@ -111,9 +160,14 @@ fn cached_probe(url: &str, cache: &Cache) -> Result<Metadata, AppError> {
         status: resp.status().as_u16(),
         version: header("x-ms-meta-package_version").map(String::from),
         etag: header(ETAG.as_str()).map(String::from),
-        length: header(CONTENT_LENGTH.as_str())
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0),
+        length: if resp.status().as_u16() == 206 {
+            crate::download::content_range_total(&resp, 0)
+                .ok_or_else(|| AppError::network("Invalid CDN range response"))?
+        } else {
+            header(CONTENT_LENGTH.as_str())
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0)
+        },
         ranges: !header(ACCEPT_RANGES.as_str()).is_some_and(|s| s.eq_ignore_ascii_case("none")),
         latency_ms: start.elapsed().as_millis(),
     };
@@ -130,6 +184,22 @@ mod tests {
     use std::net::TcpListener;
 
     #[test]
+    fn redirects_stay_on_the_official_package_origin() {
+        assert!(allowed_redirect(
+            &reqwest::Url::parse(crate::constants::X64_URL).unwrap()
+        ));
+        for url in [
+            "http://persistent.oaistatic.com/codex-app-prod/test",
+            "https://persistent.oaistatic.com.example.net/codex-app-prod/test",
+            "https://persistent.oaistatic.com:8080/codex-app-prod/test",
+            "https://user@persistent.oaistatic.com/codex-app-prod/test",
+            "https://persistent.oaistatic.com/elsewhere/test",
+        ] {
+            assert!(!allowed_redirect(&reqwest::Url::parse(url).unwrap()));
+        }
+    }
+
+    #[test]
     fn cache_inventory_never_blocks_on_an_inflight_head() {
         use crate::constants::{ARM64_URL, X64_URL};
         assert!(cache_for("https://example.test/package").is_none());
@@ -137,7 +207,7 @@ mod tests {
             cache_for(ARM64_URL).unwrap(),
             cache_for(X64_URL).unwrap()
         ));
-        let _pending = ARM64.lock().unwrap();
+        let _pending = ARM64.blocking_lock();
         assert!(cached_version(ARM64_URL).is_none());
     }
 
@@ -163,15 +233,19 @@ mod tests {
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
-                    let meta = cached_probe(&url, &cache).unwrap();
+                    let meta =
+                        tauri::async_runtime::block_on(cached_probe(&url, &cache, true)).unwrap();
                     assert_eq!(meta.version.as_deref(), Some("1.0"));
                     assert_eq!(meta.length, 120);
                 });
             }
         });
-        cache.lock().unwrap().as_mut().unwrap().1 -= TTL;
+        cache.blocking_lock().as_mut().unwrap().1 -= TTL;
         assert_eq!(
-            cached_probe(&url, &cache).unwrap().version.as_deref(),
+            tauri::async_runtime::block_on(cached_probe(&url, &cache, true))
+                .unwrap()
+                .version
+                .as_deref(),
             Some("2.0")
         );
         server.join().unwrap();

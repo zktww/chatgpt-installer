@@ -89,7 +89,7 @@ pub fn quote_literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
     for c in s.chars() {
-        if matches!(c, '"' | '`' | '$' | '[' | ']' | '*' | '?') {
+        if matches!(c, '"' | '“' | '”' | '„' | '`' | '$' | '[' | ']' | '*' | '?') {
             out.push('`');
         }
         out.push(c);
@@ -98,10 +98,19 @@ pub fn quote_literal(s: &str) -> String {
     out
 }
 
-/// PowerShell 单引号字符串：只需把 ' 写成 ''。
+/// Windows PowerShell 也把弯引号当作分隔符。重复原字符以保留路径中的 Unicode 码点。
 #[cfg(any(windows, test))]
 pub fn quote_single(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        if matches!(c, '\'' | '‘' | '’' | '‚' | '‛') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
 }
 
 /// 按 Windows 命令行解析规则（CommandLineToArgvW）引用单个参数：
@@ -159,6 +168,22 @@ mod tests {
     #[test]
     fn quote_literal_escapes_wildcards() {
         assert_eq!(quote_literal("C:\\a[1]\\b$"), "\"C:\\a`[1`]\\b`$\"");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_round_trips_all_quote_characters() {
+        let path = r#"D:\‘资料’\'‚‛"“”„$[1]"#;
+        let expected = path
+            .encode_utf16()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        for quoted in [quote_single(path), quote_literal(path)] {
+            let result = run(&format!("[int[]][char[]]{quoted} -join ','")).unwrap();
+            assert!(result.status.success(), "{}", snippet(&result, 200));
+            assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), expected);
+        }
     }
 
     #[test]

@@ -15,6 +15,14 @@ pub(super) enum Outcome {
 }
 
 impl Outcome {
+    pub(super) fn expired_pending(
+        &self,
+        original: Option<crate::maintenance::Pending>,
+        now: u64,
+    ) -> Option<crate::maintenance::Pending> {
+        original.filter(|job| *self == Self::Installed && job.is_native() && !job.is_recent(now))
+    }
+
     pub(super) fn history(&self) -> (&'static str, Option<&str>) {
         match self {
             Self::Absent => ("absent", None),
@@ -48,7 +56,7 @@ pub(super) trait Scheduler {
     fn pending(&self) -> bool;
     fn running(&self) -> Option<bool>;
     fn preflight(&self) -> Result<(), AppError>;
-    fn download(&self) -> Result<(), AppError>;
+    fn download(&self, expected: &str) -> Result<(), AppError>;
     fn install(&self, version: &str) -> Result<crate::deployment::InstallResult, AppError>;
 }
 
@@ -89,12 +97,15 @@ fn apply(s: &impl Scheduler, expected: &str) -> Outcome {
                 _ => Outcome::Failed(error.code),
             };
         }
-        match s.download() {
+        match s.download(expected) {
             Ok(()) => break,
             Err(e) if attempt == 0 && e.code == "NETWORK_ERROR" => {
                 if !wait(s, "auto", 30) {
                     return Outcome::Deferred("INTERRUPTED");
                 }
+            }
+            Err(e) if e.code == "PACKAGE_VERSION_CHANGED" => {
+                return Outcome::Deferred("PACKAGE_VERSION_CHANGED")
             }
             Err(e) => return Outcome::Failed(e.code),
         }

@@ -349,7 +349,10 @@ pub(crate) fn provisioned_version() -> Result<Option<String>, AppError> {
     parse_provisioning(out.status.success(), &String::from_utf8_lossy(&out.stdout))
 }
 
-fn provisioning_state(version: Option<String>, expected: &str) -> Result<bool, AppError> {
+pub(crate) fn provisioning_state(
+    version: Option<String>,
+    expected: &str,
+) -> Result<bool, AppError> {
     let Some(version) = version else {
         return Ok(false);
     };
@@ -449,19 +452,19 @@ fn require_idle(force_shutdown: bool, scheduled: bool) -> Result<(), AppError> {
     Ok(())
 }
 
-fn verify_upgrade_target(package: &str, expected: Option<&str>) -> Result<(), AppError> {
+pub(crate) fn verify_upgrade_target(package: &str, expected: Option<&str>) -> Result<(), AppError> {
     if expected
         .is_some_and(|v| download::cmp_versions(v, package) != Some(std::cmp::Ordering::Equal))
     {
         return Err(AppError::new(
             "PACKAGE_VERSION_CHANGED",
             pick(
-                "签名包版本与检查结果不匹配",
-                "Verified package version differs from the update check",
+                "安装包版本与检查结果不匹配",
+                "Package version differs from the update check",
             ),
             pick(
-                "已保留安装包，请重新检查更新。",
-                "The package was kept. Check for updates again.",
+                "请重新检查更新后再试。",
+                "Check for updates again and retry.",
             ),
         ));
     }

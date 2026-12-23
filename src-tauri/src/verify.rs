@@ -49,6 +49,8 @@ fn dn_has(dn: &str, rdn: &str) -> bool {
         .any(|p| p.eq_ignore_ascii_case(rdn))
 }
 
+pub(crate) const MIN_PACKAGE_BYTES: u64 = 10 * 1024 * 1024;
+
 pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
     verify_for_arch(msix_path, crate::sys::native_arch())
 }
@@ -103,7 +105,7 @@ fn verify_content(
     lang: Lang,
     query_signature: impl FnOnce(&Path, Lang) -> Result<SigInfo, AppError>,
 ) -> Result<VerifyInfo, AppError> {
-    if size < 10 * 1024 * 1024 {
+    if size < MIN_PACKAGE_BYTES {
         return Err(AppError::new(
             "BAD_PACKAGE",
             pick(
@@ -388,7 +390,7 @@ pub(crate) struct ManifestIdentity {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn arch_matches_host(manifest_arch: &str, host_arch: &str) -> bool {
+pub(crate) fn arch_matches_host(manifest_arch: &str, host_arch: &str) -> bool {
     let a = manifest_arch.trim();
     if a.is_empty() || a.eq_ignore_ascii_case("neutral") {
         return true;
@@ -777,6 +779,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(valid.status, "Valid");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_signature_query_accepts_smart_quotes_in_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("‘资料’“测试”.exe");
+        std::fs::copy(crate::ps::powershell_exe(), &target).unwrap();
+        let signature = query_authenticode_signature(&target, Lang::Zh).unwrap();
+        assert_eq!(signature.status.trim(), "Valid");
     }
 
     #[cfg(windows)]

@@ -67,7 +67,7 @@ Whether downloaded online or selected offline via **"Local `.msix`…"** / **dra
   - Attempts standard-user registration first without UAC;
   - Requests elevation when necessary and asks before repairing local deployment services or enabling sideloading. Explicit Group Policy restrictions are respected. Silent installation returns exit code 2 when confirmation is required.
   - **Using a different administrator account**. The helper asks before provisioning ChatGPT for all users on the PC. The original user may need to sign in again. For a personal installation, exit and reopen the helper as the original user.
-- **Verified removal** checks both app registration and machine-wide provisioning. Optional cleanup targets only the original user’s ChatGPT package data.
+- **Verified removal** checks both app registration and machine-wide provisioning. Uninstalling permanently removes ChatGPT and its local data, including sign-in sessions, for all users. Back up first and check the confirmation box to proceed.
 - **Native Windows 11 Fluent 2 Bilingual UI**: Built with Rust, Tauri v2, and Fluent UI React v9 (~6.9 MB portable single `.exe`, ~2.4 MB NSIS setup). Auto-adapts to **English / Simplified Chinese** and system light/dark themes without startup white flash, with automatic PII username redaction in diagnostic logs.
 
 ### 5. Optional Scheduled Auto-Update (Off by Default)

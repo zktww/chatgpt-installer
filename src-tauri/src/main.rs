@@ -17,6 +17,8 @@ mod env_check;
 mod errors;
 mod i18n;
 mod install;
+#[cfg(windows)]
+mod instance_lock;
 mod maintenance;
 mod ps;
 mod self_update;
@@ -81,7 +83,24 @@ fn main() {
     let mut builder = tauri::Builder::default();
 
     // 单实例：再次双击时聚焦已有窗口，避免两个进程同时写同一个下载分片。
-    // 提权重启与无头命令跳过插件。CLI 写操作自行获取相同互斥锁，以便向调用方返回 BUSY。
+    // 提权接管与 CLI 写入也使用插件的锁。接管要等原窗口退出，CLI 则立即返回 BUSY。
+    let mut context = tauri::generate_context!();
+    #[cfg(windows)]
+    let _resume_lock = if resume_action.is_some() && cli_mode.is_none() {
+        match instance_lock::writer_lock(
+            &context.config().identifier,
+            std::time::Duration::from_secs(15),
+        ) {
+            Ok(guard) => Some(guard),
+            Err(_) => {
+                instance_lock::show_busy();
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
     #[cfg(windows)]
     {
         if resume_action.is_none() && cli_mode.is_none() {
@@ -105,7 +124,6 @@ fn main() {
         }
     }
 
-    let mut context = tauri::generate_context!();
     if cli_mode.is_some() {
         // 无头命令行模式（--check / --silent）跳过创建任何 WebView2 窗口：
         // 既免除浏览器引擎初始化开销，也根除退出时 Chromium 卸载窗口类向 stderr 写入 Error 1412。

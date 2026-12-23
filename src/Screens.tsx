@@ -291,7 +291,7 @@ function DownloadScreen({ state, editDirectory }: { state: InstallerState; editD
       <div className="surface download-card">
         <div className="file-heading">
           <span className="screen-emblem"><Box24Regular aria-hidden="true" /></span>
-          <div><h2>{filename}</h2><p>{sourceHost}</p></div>
+          <div><h2>{filename}</h2><p>{sourceHost}{data.version && <span className="digits"> · v{data.version}</span>}</p></div>
           {paused && <Badge appearance="tint" color="warning">{msg.pausedBadge}</Badge>}
         </div>
         <div className="progress-heading"><strong role="status">{title}</strong><strong className="digits">{percent}</strong></div>
@@ -422,12 +422,11 @@ function InstallScreen({ screen, locale }: {
   );
 }
 
-function ResultScreen({ version, warnings, removed, removeData, provisionedOnly, crossAccount, alreadyCurrent, launchIssue, locale }: {
+function ResultScreen({ version, warnings, removed, provisionedOnly, crossAccount, alreadyCurrent, launchIssue, locale }: {
   launchIssue?: boolean;
   version?: string | null;
   warnings: string[];
   removed?: boolean;
-  removeData?: boolean;
   provisionedOnly?: boolean;
   alreadyCurrent?: boolean;
   crossAccount?: boolean;
@@ -435,7 +434,7 @@ function ResultScreen({ version, warnings, removed, removeData, provisionedOnly,
 }) {
   const msg = t(locale).result;
   const description = removed
-    ? removeData && !warnings.length ? msg.removedWithData : msg.removedOnly
+    ? !warnings.length ? msg.removedWithData : msg.removedOnly
     : provisionedOnly ? (crossAccount ? msg.crossAccountDesc : msg.machineDesc) : launchIssue ? msg.launchIssueDesc : msg.readyDesc;
   const title = removed ? warnings.length ? msg.uninstallPartial : msg.uninstallDone
     : alreadyCurrent && !launchIssue ? msg.current : provisionedOnly ? msg.provisioned : launchIssue ? msg.launchIssue : warnings.length ? msg.installWarning : msg.installDone;
@@ -480,7 +479,7 @@ export function ScreenContent({ state, installer, editDirectory }: {
           locale={locale}
         />
       );
-    case 'uninstalled': return <ResultScreen removed removeData={screen.removeData} warnings={screen.warnings} locale={locale} />;
+    case 'uninstalled': return <ResultScreen removed warnings={screen.warnings} locale={locale} />;
     case 'uninstall':
       return (
         <>

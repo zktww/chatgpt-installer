@@ -4,12 +4,11 @@
 //! - 分段进度实时写入 `<dest>.segments.json`，暂停、断网或重启软件后精确从各分段游标续传；
 //! - 若服务端不支持 `Range`（回 `200 OK`）或缺少 `ETag`，自动无缝回退到单连接流式续传；
 //! - 全程校验 `ETag` 与 `Content-Range`：若续传期间官方发布了新版，立即丢弃旧分片重下，绝不拼接新旧版本；
-//! - 每个连接均配备 25s 静默断流看门狗（`TimeoutReader`）与指数退避自动重连，暂停响应 ≤ 200ms。
+//! - 每个连接均配备 25s 静默断流看门狗（响应头和正文）与指数退避自动重连，暂停响应 ≤ 200ms。
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -220,22 +219,62 @@ pub fn segments_meta_path(dest: &Path) -> PathBuf {
     dest.with_extension("segments.json")
 }
 
-/// 读取当前未完成下载的真实已下载字节数（兼容多线程 `.segments.json` 与单线程顺序 `.part`）。
-pub fn resumed_bytes(dest: &Path) -> u64 {
-    let part = dest.with_extension("part");
-    let Ok(metadata) = fs::metadata(&part) else {
-        return 0;
-    };
-    let meta_path = segments_meta_path(dest);
-    match fs::read(&meta_path) {
-        Ok(raw) => serde_json::from_slice::<SegmentsMeta>(&raw)
-            .ok()
-            .filter(|meta| meta.is_valid_for(metadata.len(), &meta.etag))
-            .map_or(0, |meta| meta.downloaded_bytes()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => metadata.len(),
-        // An unreadable checkpoint cannot establish progress for a sparse file.
-        Err(_) => 0,
+// A parallel checkpoint records actual writes and its own validator before
+// the separate tag file. Never treat a preallocated file's length as progress.
+#[derive(Default)]
+struct Checkpoint {
+    file_len: u64,
+    bytes: u64,
+    prefix: u64,
+    tag: Option<String>,
+    segments: Option<Vec<SegmentRecord>>,
+}
+
+impl Checkpoint {
+    fn source(&self) -> Option<crate::store::PackageSource> {
+        use crate::store::PackageSource;
+        if self.bytes == 0 {
+            return None;
+        }
+        match self.tag.as_deref()? {
+            tag if tag.starts_with("store:") => Some(PackageSource::Store),
+            tag if tag.starts_with("W/") => None,
+            _ => Some(PackageSource::OpenAi),
+        }
     }
+}
+
+// A sharing violation is temporary. Only a missing map allows us to interpret
+// the file as a sequential prefix and use its separate validator.
+fn checkpoint(dest: &Path) -> Result<Checkpoint, AppError> {
+    let Some(file_len) = crate::maintenance::cache_file_size(&dest.with_extension("part"))? else {
+        return Ok(Checkpoint::default());
+    };
+    match fs::read(segments_meta_path(dest)) {
+        Ok(raw) => Ok(serde_json::from_slice::<SegmentsMeta>(&raw)
+            .ok()
+            .filter(|meta| meta.is_valid_for(file_len, &meta.etag))
+            .map(|meta| Checkpoint {
+                file_len,
+                bytes: meta.downloaded_bytes(),
+                prefix: meta.contiguous_prefix(),
+                tag: Some(meta.etag),
+                segments: Some(meta.segments),
+            })
+            .unwrap_or_default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Checkpoint {
+            file_len,
+            bytes: file_len,
+            prefix: file_len,
+            tag: part_etag(dest)?,
+            segments: None,
+        }),
+        Err(e) => Err(crate::maintenance::io(e)),
+    }
+}
+
+pub fn resumed_bytes(dest: &Path) -> u64 {
+    checkpoint(dest).map_or(0, |saved| saved.bytes)
 }
 
 #[cfg(windows)]
@@ -303,7 +342,7 @@ pub fn download_license(url: &str, dest: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-fn header_u64(resp: &reqwest::blocking::Response, name: &str) -> Option<u64> {
+fn header_u64(resp: &reqwest::Response, name: &str) -> Option<u64> {
     resp.headers()
         .get(name)
         .and_then(|v| v.to_str().ok())
@@ -311,7 +350,7 @@ fn header_u64(resp: &reqwest::blocking::Response, name: &str) -> Option<u64> {
 }
 
 /// Validate the returned range before trusting a resume offset or mutating a checkpoint.
-fn content_range_total(resp: &reqwest::blocking::Response, offset: u64) -> Option<u64> {
+pub(crate) fn content_range_total(resp: &reqwest::Response, offset: u64) -> Option<u64> {
     let range = resp
         .headers()
         .get(reqwest::header::CONTENT_RANGE)?
@@ -353,11 +392,12 @@ pub fn cmp_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     Some(va.cmp(&vb))
 }
 
-fn read_etag(path: &Path) -> Option<String> {
-    fs::read_to_string(path)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+fn read_etag(path: &Path) -> Result<Option<String>, AppError> {
+    match fs::read_to_string(path) {
+        Ok(raw) => Ok(Some(raw.trim().to_owned()).filter(|s| !s.is_empty())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(crate::maintenance::io(e)),
+    }
 }
 
 /// 本地已完整的安装包是否已落后于双源（OpenAI CDN + Microsoft Store）中的最高版本。
@@ -383,7 +423,10 @@ fn stale_for(dest: &Path, cdn: CdnInfo) -> bool {
             }
         };
     }
-    match (cdn.etag, read_etag(&dest.with_extension("etag"))) {
+    match (
+        cdn.etag,
+        read_etag(&dest.with_extension("etag")).ok().flatten(),
+    ) {
         (Some(cur), Some(stored)) => cur != stored,
         _ => false,
     }
@@ -402,26 +445,33 @@ fn reusable_progress(dest: &Path, meta: &crate::cdn::Metadata) -> Option<u64> {
     for ext in ["part.etag", "etag"] {
         cache_file_size(&dest.with_extension(ext)).ok()?;
     }
-    if part_etag(dest).as_deref() != Some(tag) {
+    let sparse = cache_file_size(&segments_meta_path(dest)).ok()?.is_some();
+    let saved = checkpoint(dest).ok()?;
+    if saved.tag.as_deref() != Some(tag) {
         return None;
     }
-    let checkpoint = segments_meta_path(dest);
-    if cache_file_size(&checkpoint).ok()?.is_some() {
-        let saved: SegmentsMeta = serde_json::from_slice(&fs::read(checkpoint).ok()?).ok()?;
-        if len != meta.length || !saved.is_valid_for(meta.length, tag) {
+    if sparse {
+        if len != meta.length {
             return None;
         }
         return Some(if meta.length >= MIN_PARALLEL_BYTES {
-            saved.downloaded_bytes()
+            saved.bytes
         } else {
-            saved.contiguous_prefix()
+            saved.prefix
         });
     }
     (len < meta.length).then_some(len)
 }
 
+pub(crate) fn selected_store_entry(
+    arch: &str,
+    dest: &Path,
+) -> Option<crate::store::StoreCatalogEntry> {
+    crate::store::cached_selected_store_entry(arch, checkpoint(dest).ok()?.source())
+}
+
 pub(crate) fn download_space_for_arch(arch: &str, openai_url: &str, dest: &Path) -> u64 {
-    if let Some(store) = crate::store::cached_selected_store_entry(arch) {
+    if let Some(store) = selected_store_entry(arch, dest) {
         let synthetic = crate::cdn::Metadata {
             status: 200,
             version: Some(store.version.clone()),
@@ -541,15 +591,18 @@ impl<'a> ActiveTarget<'a> {
 }
 
 mod reader;
+mod sources;
 use reader::*;
 
 /// 双源（OpenAI CDN + Microsoft Store）自适应选源、多线程并发加速、断点续传与断流自动重连下载。
-/// 更高版本优先；同版本优先 OpenAI CDN，且当同版本 OpenAI CDN 传输失败时自动回退 Microsoft Store。
+/// 优先更高版本，同版本优先续传原来源。
 pub fn run_download_for_arch(
     app: &AppHandle,
     arch: &str,
     openai_url: &str,
     dest: &Path,
+    exact_version: Option<&str>,
+    scope: crate::deployment::Scope,
 ) -> Result<u64, AppError> {
     let state: State<DownloadState> = app.state();
     state.limit.store(
@@ -572,63 +625,29 @@ pub fn run_download_for_arch(
         on_log: &log_fn,
     };
 
-    if let Ok(report) = crate::store::probe_dual_sources(arch) {
-        match crate::store::select_remote_source(&report, current_lang()) {
-            crate::store::SelectedRemote::Versioned {
-                source: crate::store::PackageSource::Store,
-                store_entry: Some(entry),
-                ..
-            } => {
-                let plan = crate::store::resolve_store_download_plan(arch, Some(entry))?;
-                return run_store_download_inner(
-                    plan,
-                    &|| crate::store::resolve_store_download_plan(arch, None),
-                    dest,
-                    &hooks,
-                    ParallelConfig::default(),
-                );
-            }
-            crate::store::SelectedRemote::Versioned {
-                source: crate::store::PackageSource::OpenAi,
-                version,
-                store_entry,
-                ..
-            } => {
-                (hooks.on_log)(&format!(
-                    "[download] source={} v{version}",
-                    crate::store::PackageSource::OpenAi.host_hint()
-                ));
-                match run_download_inner(openai_url, dest, &hooks, ParallelConfig::default()) {
-                    Ok(bytes) => return Ok(bytes),
-                    Err(err)
-                        if !matches!(err.code.as_str(), "PAUSED" | "CANCELLED")
-                            && store_entry.as_ref().is_some_and(|st| {
-                                cmp_versions(&st.version, &version)
-                                    == Some(std::cmp::Ordering::Equal)
-                            }) =>
-                    {
-                        (hooks.on_log)(&format!(
-                            "[download] OpenAI CDN failed on equal version v{version} ({err}), falling back to {}",
-                            crate::store::PackageSource::Store.host_hint()
-                        ));
-                        discard_corrupt_part(dest);
-                        let plan = crate::store::resolve_store_download_plan(arch, store_entry)?;
-                        return run_store_download_inner(
-                            plan,
-                            &|| crate::store::resolve_store_download_plan(arch, None),
-                            dest,
-                            &hooks,
-                            ParallelConfig::default(),
-                        );
-                    }
-                    Err(err) => return Err(err),
-                }
-            }
-            _ => {}
-        }
-    }
-
-    run_download_inner(openai_url, dest, &hooks, ParallelConfig::default())
+    let sources = sources::Sources {
+        openai_url,
+        dest,
+        exact_version,
+        hooks: &hooks,
+        on_source: &|source| {
+            let _ = app.emit("download-source", source);
+        },
+    };
+    sources.run(
+        || interruptible(crate::store::probe_sources(arch), &state, None)?,
+        &|entry| {
+            interruptible(
+                crate::store::resolve_store_download_plan(arch, entry),
+                &state,
+                None,
+            )?
+        },
+        || match scope {
+            crate::deployment::Scope::Machine => crate::deployment::provisioned_version(),
+            _ => crate::install::installed_app_version(),
+        },
+    )
 }
 
 fn run_download_inner(
@@ -637,7 +656,7 @@ fn run_download_inner(
     hooks: &DownloadHooks<'_>,
     cfg: ParallelConfig,
 ) -> Result<u64, AppError> {
-    let client = crate::cdn::client()?;
+    let client = crate::cdn::download_client()?;
     let mut cfg = cfg;
     let mut consecutive_retries = 0u32;
     let mut force_single = cfg.connections <= 1;
@@ -653,7 +672,7 @@ fn run_download_inner(
         if hooks.state.cancel.load(Ordering::SeqCst) {
             return Err(interrupted(hooks.state));
         }
-        attempt.before = resumed_bytes(dest);
+        attempt.before = checkpoint(dest)?.bytes;
         let result = if force_single {
             run_single_download_once(client, target, dest, &attempt, false)
         } else {
@@ -691,13 +710,12 @@ fn run_download_inner(
         if hooks.state.cancel.load(Ordering::SeqCst) {
             return Err(interrupted(hooks.state));
         }
-        let after_bytes = resumed_bytes(dest);
-        let saved = if phase == DownloadPhase::Restarting
-            || part_etag(dest).is_none_or(|tag| tag.starts_with("W/"))
-        {
-            0
-        } else {
+        let progress = checkpoint(dest)?;
+        let after_bytes = progress.bytes;
+        let saved = if progress.source() == Some(crate::store::PackageSource::OpenAi) {
             after_bytes
+        } else {
+            0
         };
         let gained = after_bytes.saturating_sub(attempt.before);
         if gained >= PROGRESS_RESET_BYTES {
@@ -764,7 +782,7 @@ fn run_store_download_inner(
         if hooks.state.cancel.load(Ordering::SeqCst) {
             return Err(interrupted(hooks.state));
         }
-        attempt.before = resumed_bytes(dest);
+        attempt.before = checkpoint(dest)?.bytes;
         let result = {
             let target = ActiveTarget::Store { plan: &plan };
             if force_single {
@@ -833,6 +851,9 @@ fn run_store_download_inner(
                                 (DownloadPhase::Restarting, auth_err, false)
                             }
                         }
+                        Err(refresh_err) if refresh_err.code == "PACKAGE_VERSION_CHANGED" => {
+                            return Err(refresh_err)
+                        }
                         Err(refresh_err) => (DownloadPhase::Retrying, refresh_err, false),
                     }
                 }
@@ -842,11 +863,10 @@ fn run_store_download_inner(
         if hooks.state.cancel.load(Ordering::SeqCst) {
             return Err(interrupted(hooks.state));
         }
-        let after_bytes = resumed_bytes(dest);
+        let progress = checkpoint(dest)?;
+        let after_bytes = progress.bytes;
         let expected_tag = plan.checkpoint_prefix();
-        let saved = if phase == DownloadPhase::Restarting
-            || part_etag(dest).as_deref() != Some(expected_tag.as_str())
-        {
+        let saved = if progress.tag.as_deref() != Some(expected_tag.as_str()) {
             0
         } else {
             after_bytes
@@ -897,14 +917,12 @@ fn interrupted(state: &DownloadState) -> AppError {
 }
 
 // Keep the old complete package and its ETag together until replacement succeeds.
-fn part_etag(dest: &Path) -> Option<String> {
-    read_etag(&dest.with_extension("part.etag")).or_else(|| {
-        if dest.exists() {
-            None
-        } else {
-            read_etag(&dest.with_extension("etag"))
-        }
-    })
+fn part_etag(dest: &Path) -> Result<Option<String>, AppError> {
+    let tag = read_etag(&dest.with_extension("part.etag"))?;
+    if tag.is_some() || dest.try_exists().map_err(crate::maintenance::io)? {
+        return Ok(tag);
+    }
+    read_etag(&dest.with_extension("etag"))
 }
 
 fn discard_corrupt_part(dest: &Path) {
@@ -949,9 +967,10 @@ fn finalize(
         }
     }
 
-    let tag = store_plan
-        .map(|p| p.checkpoint_prefix())
-        .or_else(|| part_etag(dest));
+    let tag = match store_plan {
+        Some(plan) => Some(plan.checkpoint_prefix()),
+        None => part_etag(dest).map_err(AttemptFailure::Terminal)?,
+    };
     fs::rename(&part_path, dest).map_err(io_failure)?;
     let _ = fs::remove_file(segments_meta_path(dest));
     let _ = fs::remove_file(dest.with_extension("etag"));

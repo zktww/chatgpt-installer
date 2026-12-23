@@ -17,7 +17,10 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# blocking 模式：下载逻辑写在独立线程里，保持简单。
+# 下载任务使用 Tauri 的 Tokio 运行时，可在等待响应头或正文时取消请求。
+tokio = { version = "1", features = ["time", "sync"] }
+futures-util = { version = "0.3", default-features = false }
+bytes = "1"
 # TLS 用系统自带的 SChannel（native-tls）：无需编译 C 依赖，信任系统证书库（企业代理环境更友好）；
 # system-proxy：自动使用 Windows 系统代理设置
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "http2", "system-proxy"] }
@@ -37,6 +40,7 @@ tauri-plugin-single-instance = "2"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",

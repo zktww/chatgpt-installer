@@ -1,75 +1,61 @@
 use super::*;
-pub(super) struct TimeoutReader {
-    rx: mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,
-}
+use std::future::Future;
 
-impl TimeoutReader {
-    pub(super) fn spawn<R: Read + Send + 'static>(mut reader: R) -> Self {
-        let (tx, rx) = mpsc::sync_channel(4);
-        std::thread::spawn(move || {
-            let mut buf = vec![0u8; 256 * 1024];
-            loop {
-                match reader.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if tx.send(Ok(buf[..n].to_vec())).is_err() {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        break;
-                    }
-                }
-            }
-        });
-        Self { rx }
-    }
-
-    /// 读取下一块数据：每 200ms 轮询取消/暂停标记，连续超过 `stall_timeout` 无数据则判定断流。
-    pub(super) fn next_chunk(
-        &self,
-        state: &DownloadState,
-        stall_timeout: Duration,
-    ) -> Result<Option<Vec<u8>>, AttemptFailure> {
-        let idle_since = Instant::now();
+// Poll the same request across ticks. Dropping the future cancels the pending
+// operation, so a stalled peer cannot leave a blocked reader behind on retry.
+pub(super) fn interruptible<T>(
+    operation: impl Future<Output = T>,
+    state: &DownloadState,
+    abort: Option<&AtomicBool>,
+) -> Result<T, AppError> {
+    tauri::async_runtime::block_on(async {
+        let mut pending = std::pin::pin!(operation);
         loop {
-            if state.cancel.load(Ordering::SeqCst) {
-                return Err(AttemptFailure::Terminal(
-                    if state.paused.load(Ordering::SeqCst) {
-                        AppError::paused()
-                    } else {
-                        AppError::cancelled()
-                    },
-                ));
+            if state.cancel.load(Ordering::SeqCst)
+                || abort.is_some_and(|flag| flag.load(Ordering::Acquire))
+            {
+                return Err(interrupted(state));
             }
-            let remain = stall_timeout.saturating_sub(idle_since.elapsed());
-            if remain.is_zero() {
-                let secs = stall_timeout.as_secs();
-                return Err(AttemptFailure::Transient(AppError::network(
-                    match current_lang() {
-                        Lang::Zh => format!("连接超过 {secs} 秒无数据响应（已保留进度）"),
-                        Lang::En => format!("Connection stalled for {secs}s (progress saved)"),
-                    },
-                )));
-            }
-            let tick = remain.min(Duration::from_millis(200));
-            match self.rx.recv_timeout(tick) {
-                Ok(Ok(chunk)) => {
-                    state.throttle(chunk.len())?;
-                    return Ok(Some(chunk));
-                }
-                Ok(Err(e)) => {
-                    return Err(AttemptFailure::Transient(AppError::network(
-                        match current_lang() {
-                            Lang::Zh => format!("传输中断（已保留进度）：{e}"),
-                            Lang::En => format!("Transfer interrupted (progress saved): {e}"),
-                        },
-                    )));
-                }
-                Err(RecvTimeoutError::Disconnected) => return Ok(None),
-                Err(RecvTimeoutError::Timeout) => {}
+            if let Ok(result) =
+                tokio::time::timeout(Duration::from_millis(200), pending.as_mut()).await
+            {
+                return Ok(result);
             }
         }
+    })
+}
+
+pub(super) fn watched<T>(
+    operation: impl Future<Output = reqwest::Result<T>>,
+    state: &DownloadState,
+    abort: Option<&AtomicBool>,
+    stall_timeout: Duration,
+) -> Result<T, AttemptFailure> {
+    let timed = async { tokio::time::timeout(stall_timeout, operation).await };
+    match interruptible(timed, state, abort).map_err(AttemptFailure::Terminal)? {
+        Ok(result) => result
+            .map_err(|e| AttemptFailure::Transient(AppError::network(e.without_url().to_string()))),
+        Err(_) => {
+            let secs = stall_timeout.as_secs();
+            Err(AttemptFailure::Transient(AppError::network(
+                match current_lang() {
+                    Lang::Zh => format!("连接超过 {secs} 秒无数据响应（已保留进度）"),
+                    Lang::En => format!("Connection stalled for {secs}s (progress saved)"),
+                },
+            )))
+        }
     }
+}
+
+pub(super) fn next_chunk(
+    response: &mut reqwest::Response,
+    state: &DownloadState,
+    abort: Option<&AtomicBool>,
+    stall_timeout: Duration,
+) -> Result<Option<bytes::Bytes>, AttemptFailure> {
+    let chunk = watched(response.chunk(), state, abort, stall_timeout)?;
+    if let Some(bytes) = &chunk {
+        state.throttle(bytes.len())?;
+    }
+    Ok(chunk)
 }

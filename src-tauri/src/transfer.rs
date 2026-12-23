@@ -8,12 +8,16 @@ use crate::download::{self, DownloadInfo, DownloadState};
 use crate::errors::AppError;
 use crate::maintenance::cache_file_size;
 
-// A complete file stays in place until its replacement is finalized. Even if
-// the CDN cannot confirm a newer version, the old file cannot finish that job.
-pub(crate) fn reusable_cache_size(dest: &Path) -> Result<Option<u64>, AppError> {
+pub(crate) fn complete_cache_size(dest: &Path) -> Result<Option<u64>, AppError> {
     let complete = cache_file_size(dest)?.filter(|&len| len > 0);
     cache_file_size(&dest.with_extension("etag"))?;
     cache_file_size(&dest.with_extension("sha256"))?;
+    Ok(complete)
+}
+
+// Without a confirmed fallback version, an older package cannot finish a pending job.
+pub(crate) fn reusable_cache_size(dest: &Path) -> Result<Option<u64>, AppError> {
+    let complete = complete_cache_size(dest)?;
     if cache_file_size(&dest.with_extension("part"))?.is_some() {
         return Ok(None);
     }
@@ -79,7 +83,7 @@ impl Transfer {
             arch: norm_arch,
             url,
             dest,
-            source: crate::store::peek_cached_source(norm_arch),
+            source: crate::store::PackageSource::OpenAi,
             cached: None,
         };
         state.cancel.store(false, Ordering::SeqCst);
@@ -88,7 +92,9 @@ impl Transfer {
         job.cached = prepare_cache(&job.dest, || {
             download::is_local_stale_for_arch(target_arch, &job.dest)
         })?;
-        job.source = crate::store::peek_cached_source(target_arch);
+        if download::selected_store_entry(target_arch, &job.dest).is_some() {
+            job.source = crate::store::PackageSource::Store;
+        }
         push_log(
             app,
             &format!(
@@ -115,10 +121,27 @@ impl Transfer {
         }
     }
 
-    pub fn finish(self) -> Result<u64, AppError> {
+    pub fn finish(
+        self,
+        exact_version: Option<&str>,
+        scope: crate::deployment::Scope,
+    ) -> Result<u64, AppError> {
         match self.cached {
-            Some(total) => Ok(total),
-            None => download::run_download_for_arch(&self.app, self.arch, &self.url, &self.dest),
+            Some(total) => {
+                if let Some(expected) = exact_version {
+                    let manifest = crate::verify::read_manifest(&self.dest)?;
+                    crate::deployment::verify_upgrade_target(&manifest.version, Some(expected))?;
+                }
+                Ok(total)
+            }
+            None => download::run_download_for_arch(
+                &self.app,
+                self.arch,
+                &self.url,
+                &self.dest,
+                exact_version,
+                scope,
+            ),
         }
     }
 }

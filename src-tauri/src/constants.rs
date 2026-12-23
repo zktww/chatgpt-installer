@@ -11,7 +11,6 @@ pub const ARM64_URL: &str = "https://persistent.oaistatic.com/codex-app-prod/Cha
 pub const LICENSE_URL: &str = "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-License.xml";
 
 /// MSIX 包身份（必须与 AppxManifest.xml 内一致）
-#[cfg(any(windows, test))]
 pub const EXPECTED_IDENTITY: &str = "OpenAI.Codex";
 /// 商店签名发布者 CN（Microsoft Marketplace 证书链）
 #[cfg(any(windows, test))]

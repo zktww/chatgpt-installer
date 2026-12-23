@@ -59,18 +59,81 @@ fn retryable_statuses_and_interruptible_backoff() {
 }
 
 #[test]
-fn timeout_reader_detects_stall() {
-    struct HangingReader;
-    impl Read for HangingReader {
-        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
-            std::thread::sleep(Duration::from_secs(5));
-            Ok(0)
+fn stalled_request_is_transient_and_sibling_abort_is_prompt() {
+    let state = DownloadState::default();
+    let pending = std::future::pending::<reqwest::Result<()>>;
+    let result = watched(pending(), &state, None, Duration::from_millis(120));
+    assert!(matches!(result, Err(AttemptFailure::Transient(e)) if e.code == "NETWORK_ERROR"));
+    let abort = AtomicBool::new(true);
+    let result = watched(pending(), &state, Some(&abort), READ_STALL_TIMEOUT);
+    assert!(matches!(result, Err(AttemptFailure::Terminal(e)) if e.code == "CANCELLED"));
+}
+
+#[test]
+fn pause_interrupts_pending_headers_including_range_retry_and_parallel_workers() {
+    for (connections, rejected) in [(1, false), (1, true), (2, false)] {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("pause.msix");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/headers", listener.local_addr().unwrap());
+        let state = Arc::new(DownloadState::default());
+        let control = Arc::clone(&state);
+        if rejected {
+            fs::write(dest.with_extension("part"), b"abc").unwrap();
+            fs::write(dest.with_extension("part.etag"), "v1").unwrap();
+        }
+        let (release, wait) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            if connections > 1 {
+                handle_test_conn(listener.accept().unwrap().0, b"12345678", true);
+            }
+            if rejected {
+                let (mut stream, _) = listener.accept().unwrap();
+                let headers = BufReader::new(&stream)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|l| !l.is_empty())
+                    .collect::<Vec<_>>();
+                assert!(headers
+                    .iter()
+                    .any(|h| h.to_lowercase().contains("range: bytes=3-")));
+                stream.write_all(b"HTTP/1.1 416 Invalid Range\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+            let mut held = Vec::new();
+            for _ in 0..connections {
+                let (stream, _) = listener.accept().unwrap();
+                let headers: Vec<_> = BufReader::new(&stream)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|l| !l.is_empty())
+                    .collect();
+                assert!(headers[0].starts_with("GET "));
+                held.push(stream);
+            }
+            control.paused.store(true, Ordering::SeqCst);
+            control.cancel.store(true, Ordering::SeqCst);
+            let start = Instant::now();
+            let _ = wait.recv_timeout(Duration::from_secs(2));
+            start.elapsed()
+        });
+        let hooks = DownloadHooks {
+            state: &state,
+            on_progress: &|_| {},
+            on_status: &|_| {},
+            on_log: &|_| {},
+        };
+        let cfg = ParallelConfig {
+            connections,
+            min_parallel_bytes: 1,
+        };
+        let err = run_download_inner(&url, &dest, &hooks, cfg).unwrap_err();
+        let _ = release.send(());
+        assert_eq!(err.code, "PAUSED");
+        assert!(server.join().unwrap() < Duration::from_secs(1));
+        if rejected {
+            assert_eq!(fs::read(dest.with_extension("part")).unwrap(), b"abc");
         }
     }
-    let st = DownloadState::default();
-    let reader = TimeoutReader::spawn(HangingReader);
-    let res = reader.next_chunk(&st, Duration::from_millis(120));
-    assert!(matches!(res, Err(AttemptFailure::Transient(_))));
 }
 
 #[test]
@@ -144,7 +207,7 @@ fn handle_test_conn(stream: std::net::TcpStream, data: &[u8], support_range: boo
     let _ = out.write_all(data);
 }
 
-fn spawn_test_server(data: Arc<Vec<u8>>, support_range: bool) -> String {
+pub(super) fn spawn_test_server(data: Arc<Vec<u8>>, support_range: bool) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -221,7 +284,8 @@ fn single_stream_fallback_reuses_only_contiguous_bytes() {
     let mut sparse = vec![0; payload.len()];
     sparse[..2000].copy_from_slice(&payload[..2000]);
     fs::write(dest.with_extension("part"), sparse).unwrap();
-    fs::write(dest.with_extension("part.etag"), "\"test-etag-1\"").unwrap();
+    // A crash may have saved the segment map before replacing a stale tag.
+    fs::write(dest.with_extension("part.etag"), "stale").unwrap();
     let mut segments = partition_range(0, payload.len() as u64, 4);
     segments[0].cursor = 2000;
     segments[2].cursor = segments[2].end;
@@ -263,7 +327,7 @@ fn single_stream_fallback_reuses_only_contiguous_bytes() {
     assert_eq!(transitions[1].phase, DownloadPhase::Transferring);
     assert_eq!(fs::read(&dest).unwrap(), *payload);
     assert_eq!(
-        read_etag(&dest.with_extension("etag")).as_deref(),
+        read_etag(&dest.with_extension("etag")).unwrap().as_deref(),
         Some("\"test-etag-1\"")
     );
     assert!(!dest.with_extension("part.etag").exists());
@@ -288,7 +352,7 @@ fn unreadable_or_truncated_checkpoint_does_not_claim_progress() {
 
 // Script the wire responses and check the actual range requested after each
 // failure. A successful final hash alone would not catch a full re-download.
-fn scripted_server(
+pub(super) fn scripted_server(
     replies: Vec<(&'static str, &'static str)>,
 ) -> (String, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -313,8 +377,10 @@ fn scripted_server(
     (url, server)
 }
 
-const UNAVAILABLE: &str = "503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-const NO_HEAD: &str = "405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+pub(super) const UNAVAILABLE: &str =
+    "503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+pub(super) const NO_HEAD: &str =
+    "405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 #[test]
 fn transient_probes_retry_missing_ranges_and_fallback_waits_for_body() {
@@ -371,7 +437,7 @@ fn transient_probes_retry_missing_ranges_and_fallback_waits_for_body() {
                     assert_eq!(event.saved, 8 + prefix);
                     assert_eq!(resumed_bytes(&dest), event.saved);
                     assert_eq!(fs::read(&part).unwrap(), bytes);
-                    assert_eq!(part_etag(&dest).as_deref(), Some("\"v1\""));
+                    assert_eq!(part_etag(&dest).unwrap().as_deref(), Some("\"v1\""));
                 }
             },
             on_log: &|_| {},
@@ -418,7 +484,7 @@ fn rejected_range_then_failed_full_fetch_keeps_sequential_bytes() {
         let cfg = ParallelConfig { connections: 1, min_parallel_bytes: 1 };
         assert_eq!(run_download_inner(&url, &dest, &hooks, cfg).unwrap_err().code, "PAUSED");
         assert_eq!(fs::read(dest.with_extension("part")).unwrap(), b"abc");
-        assert_eq!(part_etag(&dest).as_deref(), Some("\"v1\""));
+        assert_eq!(part_etag(&dest).unwrap().as_deref(), Some("\"v1\""));
         server.join().unwrap();
     }
 }
@@ -554,7 +620,7 @@ fn repeated_416_is_bounded_and_preserves_previous_package() {
     );
     assert_eq!(fs::read(&dest).unwrap(), b"previous");
     assert_eq!(
-        read_etag(&dest.with_extension("etag")).as_deref(),
+        read_etag(&dest.with_extension("etag")).unwrap().as_deref(),
         Some("old")
     );
 }
@@ -667,7 +733,11 @@ fn sha256_bytes(data: &[u8]) -> String {
     hex
 }
 
-fn make_store_plan(url: String, version: &str, data: &[u8]) -> crate::store::StoreDownloadPlan {
+pub(super) fn make_store_plan(
+    url: String,
+    version: &str,
+    data: &[u8],
+) -> crate::store::StoreDownloadPlan {
     let sha256_hex = sha256_bytes(data);
     let display_url = url.split('?').next().unwrap_or(&url).to_string();
     crate::store::StoreDownloadPlan {
@@ -725,7 +795,7 @@ fn store_parallel_download_verifies_sha256_writes_sidecar_and_redacts_query_from
         expected_sha
     );
     assert_eq!(
-        read_etag(&dest.with_extension("etag")).as_deref(),
+        read_etag(&dest.with_extension("etag")).unwrap().as_deref(),
         Some(expected_ckpt.as_str())
     );
     let log_text = logs.lock().unwrap();
@@ -888,7 +958,7 @@ fn slow_trickle_exceeds_per_read_timeout_and_800mb_packages_use_full_8_worker_8m
     };
     assert!(meta.is_valid_for(store_len, "store:pkg:sha"));
 
-    // Verify timeout(None) + TimeoutReader resets per chunk so slow streams are not cut off
+    // The idle deadline resets per chunk so slow streams are not cut off.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/trickle", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
@@ -910,18 +980,12 @@ fn slow_trickle_exceeds_per_read_timeout_and_800mb_packages_use_full_8_worker_8m
         }
     });
 
-    let client = reqwest::blocking::Client::builder()
-        .no_proxy()
-        .http1_only()
-        .timeout(None)
-        .build()
-        .unwrap();
-    let resp = client.get(&url).send().unwrap();
-    let reader = TimeoutReader::spawn(resp);
+    let client = crate::cdn::download_client().unwrap();
     let st = DownloadState::default();
+    let mut resp = watched(client.get(&url).send(), &st, None, READ_STALL_TIMEOUT).unwrap();
     let mut body = Vec::new();
     let stall = Duration::from_millis(200);
-    while let Some(chunk) = reader.next_chunk(&st, stall).unwrap() {
+    while let Some(chunk) = next_chunk(&mut resp, &st, None, stall).unwrap() {
         body.extend_from_slice(&chunk);
     }
     assert_eq!(body, b"aaaabbbbccccddddeeee");

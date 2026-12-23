@@ -67,6 +67,38 @@ fn save_segments_checkpoint(
     Ok(())
 }
 
+// On Windows even a shared reader can prevent atomic replacement. Never
+// shrink the old file until the new map is in place. Undo any extension
+// if the old map must stay in use, including legacy sequential prefixes.
+fn prepare_partial_file(
+    file: &File,
+    meta_path: &Path,
+    total: u64,
+    etag: &str,
+    segments: &[AtomicSegment],
+) -> Result<(), AttemptFailure> {
+    let previous_len = file.metadata().map_err(io_failure)?.len();
+    if total > previous_len {
+        file.set_len(total).map_err(|e| {
+            AttemptFailure::Terminal(AppError::new(
+                "IO_ERROR",
+                pick("无法预分配下载空间", "Unable to pre-allocate disk space"),
+                e.to_string(),
+            ))
+        })?;
+    }
+    if let Err(e) = save_segments_checkpoint(meta_path, total, etag, segments) {
+        if total > previous_len {
+            file.set_len(previous_len).map_err(io_failure)?;
+        }
+        return Err(io_failure(e));
+    }
+    if total < previous_len {
+        file.set_len(total).map_err(io_failure)?;
+    }
+    Ok(())
+}
+
 struct ParallelProbe {
     total: u64,
     checkpoint_tag: String,
@@ -74,14 +106,17 @@ struct ParallelProbe {
 }
 
 fn probe_parallel_target(
-    client: &reqwest::blocking::Client,
+    client: &reqwest::Client,
     target: ActiveTarget<'_>,
     cfg: ParallelConfig,
+    state: &DownloadState,
     retry_probe: impl Fn() -> bool,
 ) -> Result<ParallelProbe, ParallelOutcome> {
     match target {
         ActiveTarget::OpenAi { url } => {
-            let head = match crate::cdn::probe(url) {
+            let result = interruptible(crate::cdn::probe(url, false), state, None)
+                .map_err(|err| ParallelOutcome::Failed(AttemptFailure::Terminal(err)))?;
+            let head = match result {
                 Ok(head)
                     if head.success() && head.ranges && head.length >= cfg.min_parallel_bytes =>
                 {
@@ -114,19 +149,15 @@ fn probe_parallel_target(
             if plan.size < cfg.min_parallel_bytes {
                 return Err(ParallelOutcome::FallbackSingle);
             }
-            let resp = match client
+            let probe = client
                 .get(&plan.url)
-                .header(reqwest::header::RANGE, "bytes=0-0")
-                .timeout(Duration::from_secs(15))
-                .send()
-            {
+                .header(reqwest::header::RANGE, "bytes=0-0");
+            let resp = match watched(probe.send(), state, None, Duration::from_secs(15)) {
                 Ok(r) => r,
-                Err(e) if retry_probe() => {
-                    return Err(ParallelOutcome::Failed(AttemptFailure::Transient(
-                        AppError::network(e.to_string()),
-                    )))
+                Err(AttemptFailure::Transient(_)) if !retry_probe() => {
+                    return Err(ParallelOutcome::FallbackSingle)
                 }
-                Err(_) => return Err(ParallelOutcome::FallbackSingle),
+                Err(err) => return Err(ParallelOutcome::Failed(err)),
             };
             let status = resp.status().as_u16();
             if matches!(status, 401 | 403) {
@@ -182,7 +213,7 @@ pub(super) fn plan_parallel_layout(total: u64, max_connections: usize) -> (usize
 }
 
 pub(super) fn run_parallel_or_fallback(
-    client: &reqwest::blocking::Client,
+    client: &reqwest::Client,
     target: ActiveTarget<'_>,
     dest: &Path,
     attempt: &Attempt<'_>,
@@ -198,7 +229,7 @@ pub(super) fn run_parallel_or_fallback(
         total,
         checkpoint_tag: etag,
         wire_etag,
-    } = match probe_parallel_target(client, target, cfg, retry_probe) {
+    } = match probe_parallel_target(client, target, cfg, hooks.state, retry_probe) {
         Ok(p) => p,
         Err(outcome) => return outcome,
     };
@@ -207,25 +238,15 @@ pub(super) fn run_parallel_or_fallback(
     let (lanes, parts) = plan_parallel_layout(total, cfg.connections);
     let part = dest.with_extension("part");
     let etag_file = dest.with_extension("part.etag");
-    let stored_etag = part_etag(dest);
-    let part_len = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-
-    // 1. 尝试恢复已有分段检查点，或无缝接管旧版顺序 .part，否则新建分段
-    let initial_records: Vec<SegmentRecord> = if let Ok(raw) = fs::read_to_string(&meta_path) {
-        match serde_json::from_str::<SegmentsMeta>(&raw) {
-            Ok(meta) if part_len == total && meta.is_valid_for(total, &etag) => meta.segments,
-            _ => {
-                let _ = fs::remove_file(&meta_path);
-                let _ = fs::remove_file(&part);
-                partition_range(0, total, parts)
-            }
-        }
-    } else if part_len > 0 && part_len < total && stored_etag.as_deref() == Some(etag.as_str()) {
-        // 升级兼容：旧版顺序分片前 [0..part_len) 已完整，只需拆分剩余区间
-        partition_range(part_len, total, parts)
-    } else {
-        let _ = fs::remove_file(&part);
-        partition_range(0, total, parts)
+    let saved = match checkpoint(dest) {
+        Ok(saved) => saved,
+        Err(error) => return ParallelOutcome::Failed(AttemptFailure::Terminal(error)),
+    };
+    let tag_matches = saved.tag.as_deref() == Some(etag.as_str());
+    let initial_records = match saved.segments {
+        Some(records) if tag_matches && saved.file_len == total => records,
+        None if tag_matches && saved.bytes < total => partition_range(saved.bytes, total, parts),
+        _ => partition_range(0, total, parts),
     };
 
     let file = match OpenOptions::new()
@@ -244,14 +265,6 @@ pub(super) fn run_parallel_or_fallback(
             )))
         }
     };
-    if let Err(e) = file.set_len(total) {
-        return ParallelOutcome::Failed(AttemptFailure::Terminal(AppError::new(
-            "IO_ERROR",
-            pick("无法预分配下载空间", "Unable to pre-allocate disk space"),
-            e.to_string(),
-        )));
-    }
-
     let segments: Vec<AtomicSegment> = initial_records
         .into_iter()
         .map(|r| AtomicSegment {
@@ -260,9 +273,10 @@ pub(super) fn run_parallel_or_fallback(
             end: r.end,
         })
         .collect();
-    if let Err(e) = save_segments_checkpoint(&meta_path, total, &etag, &segments)
-        .and_then(|_| fs::write(&etag_file, &etag))
-    {
+    if let Err(err) = prepare_partial_file(&file, &meta_path, total, &etag, &segments) {
+        return ParallelOutcome::Failed(err);
+    }
+    if let Err(e) = fs::write(&etag_file, &etag) {
         return ParallelOutcome::Failed(io_failure(e));
     }
 
@@ -416,7 +430,7 @@ pub(super) fn run_parallel_or_fallback(
 #[allow(clippy::too_many_arguments)]
 fn download_segment_once(
     seg: &AtomicSegment,
-    client: &reqwest::blocking::Client,
+    client: &reqwest::Client,
     target: ActiveTarget<'_>,
     checkpoint_tag: &str,
     wire_etag: Option<&str>,
@@ -443,13 +457,14 @@ fn download_segment_once(
     if let Some(etag) = wire_etag {
         req = req.header("If-Range", etag);
     }
-    let resp = match req.send() {
+    let mut resp = match watched(
+        req.send(),
+        hooks.state,
+        Some(abort_flag),
+        READ_STALL_TIMEOUT,
+    ) {
         Ok(r) => r,
-        Err(e) => {
-            return WorkerOutcome::Failed(AttemptFailure::Transient(AppError::network(
-                e.to_string(),
-            )))
-        }
+        Err(err) => return WorkerOutcome::Failed(err),
     };
 
     let status = resp.status().as_u16();
@@ -497,18 +512,8 @@ fn download_segment_once(
         return WorkerOutcome::FallbackSingle;
     }
 
-    let reader = TimeoutReader::spawn(resp);
     loop {
-        if abort_flag.load(Ordering::SeqCst) {
-            return WorkerOutcome::Failed(AttemptFailure::Terminal(
-                if hooks.state.paused.load(Ordering::SeqCst) {
-                    AppError::paused()
-                } else {
-                    AppError::cancelled()
-                },
-            ));
-        }
-        let chunk = match reader.next_chunk(hooks.state, READ_STALL_TIMEOUT) {
+        let chunk = match next_chunk(&mut resp, hooks.state, Some(abort_flag), READ_STALL_TIMEOUT) {
             Ok(Some(c)) => c,
             Ok(None) => break,
             Err(fail) => return WorkerOutcome::Failed(fail),
