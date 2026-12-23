@@ -250,6 +250,17 @@ See [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/appxpkg/tr
 
 ---
 
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org) *(pending certificate provisioning; current `v1.9.1` release binaries are unsigned and can be verified via `SHA256SUMS.txt` and [GitHub Artifact Attestations](https://github.com/zktww/chatgpt-installer/attestations))*.
+
+- **Authors, Committers & Reviewers**: [@zktww](https://github.com/zktww)
+- **Approvers**: [@zktww](https://github.com/zktww)
+- **Automated Build Provenance**: All official release binaries are built exclusively via [GitHub Actions](.github/workflows/build-windows.yml) from public source code in this repository.
+- **Privacy Policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, except for the documented official catalog and release checks detailed below in [Privacy Policy & Disclaimer](#privacy-policy--disclaimer) (installer update checks can be disabled anytime under **Settings → Installer Update Alerts**).
+
+---
+
 ## Privacy Policy & Disclaimer
 
 - **Desktop installer** The app has no telemetry. Installation history and diagnostic logs stay local. Review paths and environment details before sharing logs in public.

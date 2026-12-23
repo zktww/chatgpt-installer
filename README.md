@@ -261,6 +261,17 @@ Windows 部署错误码的完整说明见 [Microsoft Learn](https://learn.micros
 
 ---
 
+## Code Signing Policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)（证书签发配置中；当前 `v1.9.1` 发布产物暂未附带 Windows 发布者签名，可通过同版本 `SHA256SUMS.txt` 与 [GitHub 构建溯源证明](https://github.com/zktww/chatgpt-installer/attestations) 独立核验）。
+
+- **Authors, Committers & Reviewers（提交与审核者）**：[@zktww](https://github.com/zktww)
+- **Approvers（签名审批者）**：[@zktww](https://github.com/zktww)
+- **自动化构建溯源**：所有正式发布二进制文件均仅通过 [GitHub Actions](.github/workflows/build-windows.yml) 从本仓库公开源码自动构建。
+- **隐私承诺（Privacy Policy）**：This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it, except for the documented official catalog and release checks detailed below（详见下方「隐私与安全声明」，启动时的助手版本检查可在「设置 → 安装助手新版提醒」中随时关闭）。
+
+---
+
 ## 隐私与安全声明 (Privacy Policy)
 
 - **桌面助手**不含统计埋点，不上传安装历史和诊断日志。将日志贴到公开问题前请检查路径及环境信息。
