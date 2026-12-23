@@ -234,10 +234,64 @@ test('a missing package version stays unknown even when installer downloads are 
   t.mock.method(globalThis, 'fetch', async url => url.includes('github.com')
     ? new Response(null, { status: 302, headers: { location: '/releases/tag/v2.3.4' } })
     : new Response(null, { headers: { 'x-ms-meta-package_version': 'not-a-version' } }));
-  const data = await (await latest(request('/api/latest'))).json();
+  const res = await latest(request('/api/latest'));
+  assert.equal(res.headers.get('cache-control'), 'public, max-age=30, s-maxage=30');
+  const data = await res.json();
   assert.equal(data.tag, 'v2.3.4');
   assert.equal(data.official, null);
   assert.equal(data.checksumsUrl, '/dl/SHA256SUMS.txt?version=2.3.4');
+});
+
+test('latest falls back across GitHub API and published-release.json when redirect lookup is throttled', async t => {
+  let apiStatus = 200;
+  let apiBody = { tag_name: 'v1.9.5', draft: false, prerelease: false };
+  t.mock.method(globalThis, 'fetch', async url => {
+    const target = String(url);
+    if (target === 'https://github.com/zktww/chatgpt-installer/releases/latest') {
+      return new Response('Too Many Requests', { status: 429 });
+    }
+    if (target === 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest') {
+      return apiStatus === 200
+        ? Response.json(apiBody)
+        : new Response('rate limit', { status: apiStatus });
+    }
+    if (target === 'https://raw.githubusercontent.com/zktww/chatgpt-installer/main/scripts/published-release.json') {
+      return Response.json({ version: '1.9.1', signature: 'unsigned' });
+    }
+    return new Response('unexpected', { status: 404 });
+  });
+
+  // 1. Redirect throttled (429) -> resolves from GitHub Releases API with full cache headers
+  const fromApi = await latest(request('/api/latest?installer=1'));
+  assert.equal(fromApi.status, 200);
+  assert.equal(fromApi.headers.get('cache-control'), 'public, max-age=300, s-maxage=900, stale-while-revalidate=86400');
+  assert.equal((await fromApi.json()).version, '1.9.5');
+
+  // 2. Draft/prerelease or API 403 -> resolves verified published-release.json from Fastly raw CDN
+  apiBody = { tag_name: 'v2.0.0-rc.1', draft: false, prerelease: true };
+  const fromRawOnPrerelease = await latest(request('/api/latest?installer=1'));
+  assert.equal((await fromRawOnPrerelease.json()).version, '1.9.1');
+
+  apiStatus = 403;
+  const fromRawOnLimit = await latest(request('/api/latest?installer=1'));
+  const rawJson = await fromRawOnLimit.json();
+  assert.equal(rawJson.version, '1.9.1');
+  assert.equal(rawJson.portableUrl, '/dl/chatgpt-installer.exe?version=1.9.1');
+
+  // 3. Redirect hanging/aborting on its per-step timeout still falls back cleanly
+  t.mock.method(globalThis, 'fetch', async url => {
+    const target = String(url);
+    if (target === 'https://github.com/zktww/chatgpt-installer/releases/latest') {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    }
+    if (target === 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest') {
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+    }
+    return Response.json({ version: '1.9.1', signature: 'unsigned' });
+  });
+  const fromRawAfterTimeout = await latest(request('/api/latest?installer=1'));
+  assert.equal(fromRawAfterTimeout.status, 200);
+  assert.equal((await fromRawAfterTimeout.json()).version, '1.9.1');
 });
 
 test('both site translations keep release sync markers without claiming live data before a lookup', () => {
@@ -352,6 +406,9 @@ test('README links and website images match the release and language', () => {
     const card = `og-card${suffix}.png`;
     const diag = `docs/diagnostics-${lang}.png`;
     assert.ok(readme.includes(`/badge/release-v${version}-`));
+    assert.ok(readme.includes('https://installer.zktww.cn/dl/chatgpt-installer.exe'));
+    assert.ok(readme.includes('https://installer.zktww.cn/dl/chatgpt-installer-setup.exe'));
+    assert.ok(readme.includes('https://installer.zktww.cn/api/latest?installer=1'));
     assert.ok(readme.includes(`](${notes}${zh ? '' : '#english'})`), 'Review the release summary in both READMEs');
     assert.ok(readme.includes(`](website/assets/${home}.png)`));
     assert.ok(readme.includes(`](${diag})`) && bytes(diag).length > 0);

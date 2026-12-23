@@ -1,7 +1,17 @@
 const LATEST_RELEASE_URL = 'https://github.com/zktww/chatgpt-installer/releases/latest';
+const LATEST_RELEASE_API_URL = 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest';
+const PUBLISHED_RELEASE_RAW_URL = 'https://raw.githubusercontent.com/zktww/chatgpt-installer/main/scripts/published-release.json';
 const OFFICIAL_MSIX_URL = 'https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix';
 const STORE_PRODUCT_ID = '9PLM9XGG6VKS';
 const STORE_CATALOG_URL = `https://displaycatalog.mp.microsoft.com/v7.0/products/${STORE_PRODUCT_ID}?market=US&languages=en-US`;
+
+const FULL_CACHE_CONTROL = 'public, max-age=300, s-maxage=900, stale-while-revalidate=86400';
+const DEGRADED_CACHE_CONTROL = 'public, max-age=30, s-maxage=30';
+
+function withStepTimeout(parentSignal, ms) {
+  const step = AbortSignal.timeout(ms);
+  return parentSignal ? AbortSignal.any([parentSignal, step]) : step;
+}
 
 function parseFourPartVersion(raw) {
   if (typeof raw !== 'string') return null;
@@ -19,7 +29,16 @@ function compareFourPart(a, b) {
   return 0;
 }
 
-async function fetchInstallerRelease(signal) {
+function formatInstallerRelease(rawTag, version) {
+  const tag = rawTag.startsWith('v') || rawTag.startsWith('V') ? `v${version}` : rawTag;
+  return {
+    version,
+    tag,
+    releaseUrl: `https://github.com/zktww/chatgpt-installer/releases/tag/${tag}`,
+  };
+}
+
+async function fetchInstallerReleaseFromRedirect(signal) {
   const res = await fetch(LATEST_RELEASE_URL, {
     method: 'HEAD',
     redirect: 'manual',
@@ -28,15 +47,62 @@ async function fetchInstallerRelease(signal) {
   });
   const loc = res.headers.get('location') || '';
   const match = loc.match(/\/releases\/tag\/(v?([0-9]+\.[0-9]+\.[0-9]+))(?:[/?#]|$)/i);
-  if (!match) return null;
-  const rawTag = match[1];
-  const version = match[2];
-  const tag = rawTag.startsWith('v') || rawTag.startsWith('V') ? `v${version}` : rawTag;
-  return {
-    version,
-    tag,
-    releaseUrl: `https://github.com/zktww/chatgpt-installer/releases/tag/${tag}`,
-  };
+  return match ? formatInstallerRelease(match[1], match[2]) : null;
+}
+
+async function fetchInstallerReleaseFromApi(signal) {
+  const res = await fetch(LATEST_RELEASE_API_URL, {
+    method: 'GET',
+    headers: {
+      'User-Agent': 'chatgpt-installer-site/1.0',
+      Accept: 'application/vnd.github+json',
+    },
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: { '200-299': 60, '404': 15, '500-599': 0 },
+    },
+    signal,
+  });
+  if (!res.ok) return null;
+  const body = await res.json();
+  if (body?.draft === true || body?.prerelease === true || typeof body?.tag_name !== 'string') {
+    return null;
+  }
+  const match = body.tag_name.trim().match(/^(v?([0-9]+\.[0-9]+\.[0-9]+))$/i);
+  return match ? formatInstallerRelease(match[1], match[2]) : null;
+}
+
+async function fetchInstallerReleaseFromPublishedJson(signal) {
+  const res = await fetch(PUBLISHED_RELEASE_RAW_URL, {
+    method: 'GET',
+    headers: { 'User-Agent': 'chatgpt-installer-site/1.0', Accept: 'application/json' },
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: { '200-299': 60, '404': 15, '500-599': 0 },
+    },
+    signal,
+  });
+  if (!res.ok) return null;
+  const body = await res.json();
+  const ver = typeof body?.version === 'string' ? body.version.trim() : '';
+  return /^[0-9]+\.[0-9]+\.[0-9]+$/.test(ver) ? formatInstallerRelease(`v${ver}`, ver) : null;
+}
+
+async function fetchInstallerRelease(signal) {
+  try {
+    const primary = await fetchInstallerReleaseFromRedirect(withStepTimeout(signal, 1600));
+    if (primary) return primary;
+  } catch {
+    if (signal?.aborted) return null;
+  }
+
+  const [apiRes, rawRes] = await Promise.allSettled([
+    fetchInstallerReleaseFromApi(withStepTimeout(signal, 1400)),
+    fetchInstallerReleaseFromPublishedJson(withStepTimeout(signal, 2200)),
+  ]);
+  const fromApi = apiRes.status === 'fulfilled' ? apiRes.value : null;
+  if (fromApi) return fromApi;
+  return rawRes.status === 'fulfilled' ? rawRes.value : null;
 }
 
 async function headOfficialMsix(userAgent, signal) {
@@ -177,10 +243,7 @@ async function fetchOfficialChatGpt(signal) {
 
 export async function GET(request) {
   const installerOnly = new URL(request.url).searchParams.get('installer') === '1';
-  const timeoutSignal = AbortSignal.timeout(installerOnly ? 3000 : 5500);
-  const signal = request.signal
-    ? AbortSignal.any([request.signal, timeoutSignal])
-    : timeoutSignal;
+  const signal = withStepTimeout(request.signal, installerOnly ? 5000 : 6500);
 
   try {
     const [instRes, offRes] = await Promise.allSettled([
@@ -196,6 +259,7 @@ export async function GET(request) {
     }
 
     const suffix = installer ? `?version=${installer.version}` : '';
+    const complete = Boolean(installer && (installerOnly || official));
     return Response.json(
       {
         ...(installer || {}),
@@ -206,7 +270,7 @@ export async function GET(request) {
       },
       {
         headers: {
-          'Cache-Control': 'public, max-age=300, s-maxage=900, stale-while-revalidate=86400',
+          'Cache-Control': complete ? FULL_CACHE_CONTROL : DEGRADED_CACHE_CONTROL,
         },
       }
     );

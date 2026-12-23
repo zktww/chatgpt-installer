@@ -265,7 +265,7 @@ Windows 部署错误码的完整说明见 [Microsoft Learn](https://learn.micros
 
 - **桌面助手**不含统计埋点，不上传安装历史和诊断日志。将日志贴到公开问题前请检查路径及环境信息。
 - **项目网站**使用 Google Analytics 和 Vercel Web Analytics 统计访问。Google Analytics 还记录下载点击、语言切换和复制操作，区分自动复制成功和转入手动复制。复制事件不包含剪贴板内容。手机链接只附带通用来源标记。我们统计指南点击、分享操作、链接打开和下载点击，不记录分享对象或消息内容。下载点击数不能代表安装成功数。
-- **网络请求完全透明**：程序在启动查版、环境诊断、下载或导出离线套件时，仅直连两类官方源：① OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置或导出时按需获取 `ChatGPT-License.xml`）；② Microsoft Store 官方目录与分发服务（`https://displaycatalog.mp.microsoft.com`、`https://storeapps.api.cdp.microsoft.com` 及微软 HTTPS 交付节点 `https://*.dl.delivery.mp.microsoft.com`，临时签名查询串仅驻留内存且导出日志自动脱敏）。开启「ChatGPT 自动更新」后，计划任务按所选间隔查版。此外，窗口启动时会请求本项目官网公开版本接口（`https://installer.zktww.cn/api/latest?installer=1`，失败时回退 GitHub Releases `HEAD`）以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。主动升级助手时会从 GitHub Releases 获取指定版本的文件和校验清单。
+- **网络请求完全透明**：程序在启动查版、环境诊断、下载或导出离线套件时，仅直连两类官方源：① OpenAI 官方 CDN（`https://persistent.oaistatic.com/codex-app-prod/` 下的 `ChatGPT-x64.msix` / `ChatGPT-arm64.msix`，整机预置或导出时按需获取 `ChatGPT-License.xml`）；② Microsoft Store 官方目录与分发服务（`https://displaycatalog.mp.microsoft.com`、`https://storeapps.api.cdp.microsoft.com` 及微软 HTTPS 交付节点 `https://*.dl.delivery.mp.microsoft.com`，临时签名查询串仅驻留内存且导出日志自动脱敏）。开启「ChatGPT 自动更新」后，计划任务按所选间隔查版。此外，窗口启动时会请求本项目官网公开版本接口（`https://installer.zktww.cn/api/latest?installer=1`，失败时回退 GitHub Releases `HEAD`）以检查安装助手自身是否有新版本（可在「设置 → 安装助手新版提醒」中随时关闭）。主动升级助手时会优先通过官网边缘加速镜像（`https://installer.zktww.cn/dl/`，失败时自动回退 GitHub Releases）获取指定版本的文件和校验清单。
 - **非官方声明**：本项目为独立开源工具，与 OpenAI 及 Microsoft 无任何隶属关系；安装完成后使用 ChatGPT 仍需登录你自己的 OpenAI 账号。
 
 ---
