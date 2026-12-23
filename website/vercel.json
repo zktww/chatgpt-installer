@@ -16,10 +16,10 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.9.1"
+          "value": "1.10.0"
         }
       ],
-      "destination": "/_dl/v1.9.1/chatgpt-installer.exe"
+      "destination": "/_dl/v1.10.0/chatgpt-installer.exe"
     },
     {
       "source": "/dl/chatgpt-installer-setup.exe",
@@ -27,10 +27,10 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.9.1"
+          "value": "1.10.0"
         }
       ],
-      "destination": "/_dl/v1.9.1/chatgpt-installer_1.9.1_x64-setup.exe"
+      "destination": "/_dl/v1.10.0/chatgpt-installer_1.10.0_x64-setup.exe"
     },
     {
       "source": "/dl/SHA256SUMS.txt",
@@ -38,10 +38,10 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.9.1"
+          "value": "1.10.0"
         }
       ],
-      "destination": "/_dl/v1.9.1/SHA256SUMS.txt"
+      "destination": "/_dl/v1.10.0/SHA256SUMS.txt"
     },
     {
       "source": "/dl/chatgpt-installer.exe",
@@ -92,7 +92,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.9.1"
+          "value": "1.10.0"
         }
       ],
       "headers": [
@@ -116,7 +116,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.9.1"
+          "value": "1.10.0"
         }
       ],
       "headers": [
@@ -126,7 +126,7 @@
         },
         {
           "key": "Content-Disposition",
-          "value": "attachment; filename=\"chatgpt-installer_1.9.1_x64-setup.exe\""
+          "value": "attachment; filename=\"chatgpt-installer_1.10.0_x64-setup.exe\""
         },
         {
           "key": "Cache-Control",
@@ -140,7 +140,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.9.1"
+          "value": "1.10.0"
         }
       ],
       "headers": [
