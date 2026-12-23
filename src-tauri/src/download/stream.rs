@@ -138,7 +138,7 @@ pub(super) fn run_single_download_once(
     let mut file = OpenOptions::new()
         .create(downloaded == 0)
         .write(true)
-        .truncate(downloaded == 0)
+        .truncate(false)
         .open(&part)
         .map_err(|e| {
             AttemptFailure::Terminal(AppError::new(
@@ -147,12 +147,32 @@ pub(super) fn run_single_download_once(
                 e.to_string(),
             ))
         })?;
-    if downloaded > 0 {
+    if downloaded == 0 {
+        let store_tag = target.store_plan().map(|plan| plan.checkpoint_prefix());
+        let tag = store_tag
+            .as_deref()
+            .map(str::as_bytes)
+            .or_else(|| response_etag.as_ref().map(|header| header.as_bytes()));
+        if let Some(value) = tag {
+            let validator = open_part_tag(&etag_file)?;
+            file.set_len(0).map_err(io_failure)?;
+            save_part_tag(validator, value)?;
+        } else {
+            // A response without an ETag cannot reuse a legacy validator.
+            if etag_file.try_exists().map_err(io_failure)? {
+                fs::remove_file(&etag_file).map_err(io_failure)?;
+            }
+            file.set_len(0).map_err(io_failure)?;
+        }
+        if !dest.exists() {
+            let _ = fs::remove_file(dest.with_extension("etag"));
+        }
+    } else {
         if sparse {
             // The checkpoint may be newer than the tag file after a crash.
             // Persist the validated tag before dropping the segment map.
             if let Some(tag) = &stored_etag {
-                fs::write(&etag_file, tag).map_err(io_failure)?;
+                save_part_tag(open_part_tag(&etag_file)?, tag.as_bytes())?;
             }
             file.set_len(downloaded).map_err(io_failure)?;
         }
@@ -163,20 +183,6 @@ pub(super) fn run_single_download_once(
     }
     #[cfg(windows)]
     drop(map_guard);
-    if downloaded == 0 {
-        if !dest.exists() {
-            let _ = fs::remove_file(dest.with_extension("etag"));
-        }
-        if let Some(plan) = target.store_plan() {
-            fs::write(&etag_file, plan.checkpoint_prefix()).map_err(io_failure)?;
-        } else {
-            match response_etag {
-                Some(etag) => fs::write(&etag_file, etag.as_bytes()).map_err(io_failure)?,
-                None if etag_file.exists() => fs::remove_file(&etag_file).map_err(io_failure)?,
-                None => {}
-            }
-        }
-    }
 
     let source_id = Some(target.source_id());
     let mut last_emit = Instant::now();

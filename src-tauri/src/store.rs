@@ -789,22 +789,17 @@ pub fn cached_store_entry(arch: &str) -> Option<StoreCatalogEntry> {
 
 // A tie belongs to the existing transfer. A missing version header cannot
 // prove that a Store package is newer than an OpenAI checkpoint.
-fn prefer_store(store: &str, openai: Option<&str>, saved: Option<PackageSource>) -> bool {
+pub(crate) fn prefer_store(
+    store: &str,
+    openai: Option<&str>,
+    saved: Option<PackageSource>,
+) -> bool {
     let Some(version) = openai.filter(|v| parse_four_part_version(v).is_some()) else {
         return saved != Some(PackageSource::OpenAi);
     };
     cmp_versions(store, version).is_some_and(|order| {
         order.is_gt() || (order.is_eq() && saved == Some(PackageSource::Store))
     })
-}
-
-pub fn cached_selected_store_entry(
-    arch: &str,
-    saved: Option<PackageSource>,
-) -> Option<StoreCatalogEntry> {
-    let store = cached_store_entry(arch)?;
-    let openai = msix_url_for_arch(arch).and_then(crate::cdn::cached_version);
-    prefer_store(&store.version, openai.as_deref(), saved).then_some(store)
 }
 
 /// 不阻塞网络，从内存缓存中取双源中已知的最高版本号（供缓存列表判断是否过期）。

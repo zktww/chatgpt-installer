@@ -28,6 +28,7 @@ struct Host {
     interrupt_after: u8,
     busy: Option<bool>,
     pending: bool,
+    snapshot: Option<PendingSnapshot>,
     preflight_error: Option<&'static str>,
     transfer_errors: Vec<&'static str>,
     transfers: Cell<usize>,
@@ -45,6 +46,7 @@ impl Default for Host {
             interrupt_after: u8::MAX,
             busy: Some(false),
             pending: false,
+            snapshot: None,
             preflight_error: None,
             transfer_errors: vec![],
             transfers: Cell::default(),
@@ -83,7 +85,15 @@ impl Scheduler for Host {
     }
 
     fn pending(&self) -> bool {
-        self.pending || self.after("pending")
+        self.pending
+            || self.after("pending")
+            || self.snapshot.as_ref().is_some_and(|snapshot| {
+                let now = snapshot.started + 30 * self.transfers.get() as u64;
+                snapshot
+                    .original
+                    .as_ref()
+                    .is_some_and(|job| snapshot.blocks(job, now))
+            })
     }
 
     fn running(&self) -> Option<bool> {
@@ -389,11 +399,15 @@ fn scheduled_install_clears_only_the_expired_job_it_observed() {
         };
         let mut settings = json!({"pending":original});
         let host = Host {
-            pending: original.is_native() && original.is_recent(now),
+            snapshot: Some(PendingSnapshot {
+                original: Some(original.clone()),
+                started: now,
+            }),
             ..Host::default()
         };
         let outcome = execute(&host, "auto").0;
-        let cleanup = outcome.expired_pending(Some(original.clone()), now);
+        let snapshot = host.snapshot.as_ref().unwrap();
+        let cleanup = snapshot.expired_after(&outcome, now + 30);
         if time == now - 3600 {
             assert_eq!(outcome, Outcome::Deferred("PENDING_TASK"));
             assert_eq!(host.transfers.get(), 0);
@@ -410,8 +424,13 @@ fn scheduled_install_clears_only_the_expired_job_it_observed() {
         assert_eq!(replacement["pending"]["time"], now);
         job.clear_if_matches(&mut settings);
         assert!(settings["pending"].is_null());
-        assert!(Outcome::Failed("IO_ERROR".into())
-            .expired_pending(Some(original), now)
+        assert!(snapshot
+            .expired_after(&Outcome::Failed("IO_ERROR".into()), now + 30)
             .is_none());
+        let replacement = Pending {
+            time: now + 10,
+            ..original
+        };
+        assert!(snapshot.blocks(&replacement, now + 30));
     }
 }

@@ -2,6 +2,7 @@
 use crate::cmds::UpdateCheck;
 use crate::download::cmp_versions;
 use crate::errors::AppError;
+use crate::maintenance::Pending;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Outcome {
@@ -14,15 +15,28 @@ pub(super) enum Outcome {
     Installed,
 }
 
-impl Outcome {
-    pub(super) fn expired_pending(
-        &self,
-        original: Option<crate::maintenance::Pending>,
-        now: u64,
-    ) -> Option<crate::maintenance::Pending> {
-        original.filter(|job| *self == Self::Installed && job.is_native() && !job.is_recent(now))
+// Remember which job was present when the check started. If its timestamp
+// was in the future, the clock catching up cannot revive it mid-transfer.
+pub(super) struct PendingSnapshot {
+    pub(super) original: Option<Pending>,
+    pub(super) started: u64,
+}
+
+impl PendingSnapshot {
+    pub(super) fn blocks(&self, current: &Pending, now: u64) -> bool {
+        current.is_native()
+            && current.is_recent(now)
+            && (self.original.as_ref() != Some(current) || current.is_recent(self.started))
     }
 
+    pub(super) fn expired_after(&self, outcome: &Outcome, now: u64) -> Option<&Pending> {
+        self.original.as_ref().filter(|job| {
+            *outcome == Outcome::Installed && job.is_native() && !self.blocks(job, now)
+        })
+    }
+}
+
+impl Outcome {
     pub(super) fn history(&self) -> (&'static str, Option<&str>) {
         match self {
             Self::Absent => ("absent", None),

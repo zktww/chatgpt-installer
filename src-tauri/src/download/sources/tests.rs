@@ -260,9 +260,11 @@ fn store_fallback_obeys_version_registration_and_error_guards() {
 #[test]
 fn store_plan_and_transfer_outages_fall_back_only_without_progress() {
     for (plan_error, partial, local) in [
-        (true, false, None),
-        (false, false, Some("1.0.0.0")),
-        (false, true, None),
+        (Some("STORE_SYNC_MISMATCH"), false, None),
+        (Some("STORE_BAD_URL"), false, None),
+        (Some("STORE_BAD_SIZE"), false, None),
+        (None, false, Some("1.0.0.0")),
+        (None, true, None),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("test.msix");
@@ -271,7 +273,7 @@ fn store_plan_and_transfer_outages_fall_back_only_without_progress() {
         } else {
             vec![("head ", NO_HEAD), ("get ", FULL)]
         });
-        let store_replies = if plan_error {
+        let store_replies = if plan_error.is_some() {
             vec![]
         } else if partial {
             vec![("range: bytes=3-", UNAVAILABLE); 4]
@@ -289,8 +291,8 @@ fn store_plan_and_transfer_outages_fall_back_only_without_progress() {
         let result = source_job(&url, &dest, &hooks).run(
             || Ok(report(VERSION, &plan)),
             &|_| {
-                if plan_error {
-                    Err(AppError::new("STORE_SYNC_MISMATCH", "", ""))
+                if let Some(code) = plan_error {
+                    Err(AppError::new(code, "", ""))
                 } else {
                     Ok(plan.clone())
                 }
@@ -351,6 +353,17 @@ fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
         .unwrap();
     assert_eq!(bytes, size);
 
+    fs::write(dest.with_extension("part"), []).unwrap();
+    let reused = job
+        .run(
+            || Ok(report(VERSION, &plan)),
+            &|_| Err(AppError::network("offline")),
+            || Ok(None),
+        )
+        .unwrap();
+    assert_eq!(reused, size);
+    assert!(!dest.with_extension("part").exists());
+
     // The Store range probe can succeed and preallocate the entire file before
     // the first real worker request fails. No useful bytes have been written.
     let (url, server) = scripted_server(vec![
@@ -384,6 +397,35 @@ fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
     assert_eq!(bytes, size);
     assert!(!dest.with_extension("part").exists());
     server.join().unwrap();
+}
+
+#[test]
+fn a_versionless_cdn_cannot_override_a_pinned_store_target_or_reuse_a_changed_etag() {
+    for (exact_version, tag) in [(Some(NEWER), "v1"), (None, "old")] {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("test.msix");
+        fs::write(dest.with_extension("part"), b"abc").unwrap();
+        fs::write(dest.with_extension("part.etag"), tag).unwrap();
+        let (url, server) = scripted_server(vec![("get ", FULL)]);
+        let plan = make_store_plan(url, NEWER, b"abcdef");
+        let state = DownloadState::default();
+        let hooks = quiet(&state);
+        let mut job = source_job("", &dest, &hooks);
+        job.exact_version = exact_version;
+        job.run(
+            || {
+                let mut sources = report(VERSION, &plan);
+                sources.openai.as_mut().unwrap().version = None;
+                Ok(sources)
+            },
+            &|_| Ok(plan.clone()),
+            || panic!("unexpected fallback"),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"abcdef");
+        assert!(dest.with_extension("sha256").is_file());
+        server.join().unwrap();
+    }
 }
 
 #[test]
@@ -513,6 +555,42 @@ fn a_readable_but_locked_segment_map_preserves_noncontiguous_bytes() {
         server.join().unwrap();
     }
     drop(lock);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_locked_validator_keeps_the_original_bytes_when_the_server_ignores_range() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("test.msix");
+    let part = dest.with_extension("part");
+    let tag = dest.with_extension("part.etag");
+    fs::write(&part, b"abc").unwrap();
+    fs::write(&tag, "old").unwrap();
+    let _lock = OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(&tag)
+        .unwrap();
+    let state = DownloadState::default();
+    let head = "200 OK\r\nContent-Length: 6\r\nETag: v1\r\nConnection: close\r\n\r\n";
+    for (connections, reply) in [(1, ("range: bytes=3-", FULL)), (2, ("head ", head))] {
+        let (url, server) = scripted_server(vec![reply]);
+        let result = run_download_inner(
+            &url,
+            &dest,
+            &quiet(&state),
+            ParallelConfig {
+                connections,
+                min_parallel_bytes: 1,
+            },
+        );
+        assert_eq!(result.unwrap_err().code, "IO_ERROR");
+        assert_eq!(fs::read(&part).unwrap(), b"abc");
+        assert_eq!(fs::read(&tag).unwrap(), b"old");
+        assert!(!segments_meta_path(&dest).exists());
+        server.join().unwrap();
+    }
 }
 
 #[cfg(windows)]

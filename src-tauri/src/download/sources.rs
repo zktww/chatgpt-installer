@@ -34,6 +34,8 @@ fn can_switch(error: &AppError, dest: &Path, failed: PackageSource) -> Result<bo
         "NETWORK_ERROR"
             | "STORE_SYNC_MISMATCH"
             | "STORE_BAD_SFS"
+            | "STORE_BAD_URL"
+            | "STORE_BAD_SIZE"
             | "STORE_NO_PACKAGE"
             | "STORE_BAD_CATALOG"
     ) && checkpoint(dest)?.source() != Some(failed))
@@ -85,7 +87,17 @@ impl Sources<'_> {
                     saved: progress.bytes,
                 });
             }
-            return Ok(select_for_download(&report, current_lang(), saved));
+            // A pinned update needs a versioned source. An OpenAI checkpoint
+            // cannot establish the target version when the CDN omits it.
+            let etag = report
+                .openai
+                .as_ref()
+                .ok()
+                .and_then(|info| info.etag.as_deref());
+            let resumable = progress
+                .resumable_source(etag)
+                .filter(|source| *source != PackageSource::OpenAi || self.exact_version.is_none());
+            return Ok(select_for_download(&report, current_lang(), resumable));
         }
         Err(AppError::new(
             "NETWORK_ERROR",
@@ -267,9 +279,9 @@ impl Sources<'_> {
         }
         // A successful probe can reserve a full-size sparse file even when all
         // workers fail before writing. Only discard a proven empty reservation.
-        if crate::maintenance::cache_file_size(&self.dest.with_extension("part"))?.is_some() {
+        if let Some(len) = crate::maintenance::cache_file_size(&self.dest.with_extension("part"))? {
             let saved = checkpoint(self.dest)?;
-            if saved.bytes != 0 || saved.tag.is_none() {
+            if len > 0 && (saved.bytes != 0 || saved.tag.is_none()) {
                 return Ok(None);
             }
             crate::maintenance::clean_partial(self.dest)?;

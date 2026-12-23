@@ -159,6 +159,22 @@ test('bilingual zh and en dictionaries have identical key structure and types', 
   assert.deepEqual(zhShape, enShape);
 });
 
+test('opening the installer after a scheduled install retires the completed recovery action', async () => {
+  const app: Partial<AppInfo> = {
+    auto_update_running: true, skip_check: true,
+    pending: { mode: 'guided', phase: 'install', time: 1, directory: 'D:\\Cache', arch: 'x64' },
+  };
+  const { installer, emit } = createMockHarness({}, app);
+  await installer.start();
+  assert.equal(homeAction(installer.getSnapshot()), 'resume');
+  app.auto_update_running = false;
+  app.pending = null;
+  app.registered_version = '2.0.0.0';
+  emit('auto-update-show', {});
+  await tick();
+  assert.equal(homeAction(installer.getSnapshot()), 'open');
+});
+
 test('early fallback source and version survive the initial reply and cached completion', async () => {
   const { installer, emit } = createMockHarness({
     start_download: () => {

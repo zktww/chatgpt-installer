@@ -389,6 +389,7 @@ export class Installer {
         locale: app.effective_lang,
         languagePref: app.language,
         keepMsix: app.keep_msix,
+        pending: app.pending ?? null,
       });
       if (this.state.screen.step === 'welcome' && !app.auto_update_running && !app.skip_check) {
         if (app.check_self_update && !this.state.selfUpdate?.latest_version) void this.checkSelfUpdate();

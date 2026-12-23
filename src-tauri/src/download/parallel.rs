@@ -273,11 +273,15 @@ pub(super) fn run_parallel_or_fallback(
             end: r.end,
         })
         .collect();
+    let validator = match open_part_tag(&etag_file) {
+        Ok(file) => file,
+        Err(err) => return ParallelOutcome::Failed(err),
+    };
     if let Err(err) = prepare_partial_file(&file, &meta_path, total, &etag, &segments) {
         return ParallelOutcome::Failed(err);
     }
-    if let Err(e) = fs::write(&etag_file, &etag) {
-        return ParallelOutcome::Failed(io_failure(e));
+    if let Err(err) = save_part_tag(validator, etag.as_bytes()) {
+        return ParallelOutcome::Failed(err);
     }
 
     let initial_downloaded: u64 = segments

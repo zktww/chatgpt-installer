@@ -161,8 +161,12 @@ async fn cached_probe(
         version: header("x-ms-meta-package_version").map(String::from),
         etag: header(ETAG.as_str()).map(String::from),
         length: if resp.status().as_u16() == 206 {
-            crate::download::content_range_total(&resp, 0)
-                .ok_or_else(|| AppError::network("Invalid CDN range response"))?
+            crate::download::content_range_total(&resp, 0).ok_or_else(|| {
+                AppError::network(crate::i18n::pick(
+                    "CDN 返回的分段范围无效",
+                    "Invalid CDN range response",
+                ))
+            })?
         } else {
             header(CONTENT_LENGTH.as_str())
                 .and_then(|v| v.parse().ok())

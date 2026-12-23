@@ -242,6 +242,18 @@ impl Checkpoint {
             _ => Some(PackageSource::OpenAi),
         }
     }
+
+    fn resumable_source(&self, current_etag: Option<&str>) -> Option<crate::store::PackageSource> {
+        use crate::store::PackageSource;
+        let saved = self.source()?;
+        if saved == PackageSource::OpenAi
+            && current_etag
+                .is_some_and(|tag| !tag.starts_with("W/") && self.tag.as_deref() != Some(tag))
+        {
+            return None;
+        }
+        Some(saved)
+    }
 }
 
 // A sharing violation is temporary. Only a missing map allows us to interpret
@@ -467,7 +479,12 @@ pub(crate) fn selected_store_entry(
     arch: &str,
     dest: &Path,
 ) -> Option<crate::store::StoreCatalogEntry> {
-    crate::store::cached_selected_store_entry(arch, checkpoint(dest).ok()?.source())
+    let store = crate::store::cached_store_entry(arch)?;
+    let meta = msix_url_for_arch(arch).and_then(crate::cdn::cached_metadata);
+    let etag = meta.as_ref().and_then(|m| m.etag.as_deref());
+    let version = meta.as_ref().and_then(|m| m.version.as_deref());
+    let saved = checkpoint(dest).ok()?.resumable_source(etag);
+    crate::store::prefer_store(&store.version, version, saved).then_some(store)
 }
 
 pub(crate) fn download_space_for_arch(arch: &str, openai_url: &str, dest: &Path) -> u64 {
@@ -917,6 +934,22 @@ fn interrupted(state: &DownloadState) -> AppError {
 }
 
 // Keep the old complete package and its ETag together until replacement succeeds.
+// Acquire write access before changing the partial file. A concurrent reader
+// may permit looking up the old validator while denying its replacement.
+fn open_part_tag(path: &Path) -> Result<File, AttemptFailure> {
+    OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(io_failure)
+}
+
+fn save_part_tag(mut file: File, tag: &[u8]) -> Result<(), AttemptFailure> {
+    file.set_len(0).map_err(io_failure)?;
+    file.write_all(tag).map_err(io_failure)
+}
+
 fn part_etag(dest: &Path) -> Result<Option<String>, AppError> {
     let tag = read_etag(&dest.with_extension("part.etag"))?;
     if tag.is_some() || dest.try_exists().map_err(crate::maintenance::io)? {
