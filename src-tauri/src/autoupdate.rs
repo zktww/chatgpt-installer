@@ -413,16 +413,21 @@ pub fn refresh_on_startup(app: &AppHandle) {
 
 mod runner;
 
-impl runner::Scheduler for AppHandle {
+struct ScheduledRun<'a> {
+    app: &'a AppHandle,
+    pending: runner::PendingSnapshot,
+}
+
+impl runner::Scheduler for ScheduledRun<'_> {
     fn check(&self, fresh: bool) -> Result<crate::cmds::UpdateCheck, AppError> {
         if fresh {
             crate::store::invalidate_all_sources(crate::sys::native_arch());
         }
-        run_check_update(self)
+        run_check_update(self.app)
     }
 
     fn interrupted(&self, mode: &str) -> bool {
-        is_ui_shown() || crate::settings::load_auto_update(self) != mode
+        is_ui_shown() || crate::settings::load_auto_update(self.app) != mode
     }
 
     fn sleep_one_second(&self) {
@@ -430,13 +435,9 @@ impl runner::Scheduler for AppHandle {
     }
 
     fn pending(&self) -> bool {
-        // Leave local files and manually selected native downloads to the user.
-        // Packages for another architecture have independent caches.
-        crate::cmds::local_msix_override(self).is_some()
-            || crate::maintenance::pending(self).is_some_and(|job| {
-                crate::constants::msix_filename_for_arch(&job.arch)
-                    == crate::constants::msix_filename_for_arch(crate::sys::native_arch())
-            })
+        crate::cmds::local_msix_override(self.app).is_some()
+            || crate::maintenance::pending(self.app)
+                .is_some_and(|job| self.pending.blocks(&job, crate::maintenance::now()))
     }
 
     fn running(&self) -> Option<bool> {
@@ -445,18 +446,20 @@ impl runner::Scheduler for AppHandle {
 
     fn preflight(&self) -> Result<(), AppError> {
         crate::install::check_policy()?;
-        if !has_enough_disk_space(&pkg_dir(self)?) {
+        if !has_enough_disk_space(&pkg_dir(self.app)?) {
             return Err(AppError::new("DISK_SPACE", "Insufficient disk space", ""));
         }
         Ok(())
     }
 
-    fn download(&self) -> Result<(), AppError> {
-        Transfer::prepare(self)?.finish().map(|_| ())
+    fn download(&self, expected: &str) -> Result<(), AppError> {
+        Transfer::prepare(self.app)?
+            .finish(Some(expected), crate::deployment::Scope::User)
+            .map(|_| ())
     }
 
     fn install(&self, expected: &str) -> Result<crate::deployment::InstallResult, AppError> {
-        crate::deployment::install_scheduled(self, expected)
+        crate::deployment::install_scheduled(self.app, expected)
     }
 }
 
@@ -472,9 +475,24 @@ pub fn run(app: &AppHandle) {
         return finish_silently(app, "disabled");
     }
 
-    let (outcome, version) = runner::execute(app, &mode);
+    let run = ScheduledRun {
+        app,
+        pending: runner::PendingSnapshot {
+            original: crate::maintenance::pending(app),
+            started: crate::maintenance::now(),
+        },
+    };
+    let (outcome, version) = runner::execute(&run, &mode);
     let (status, code) = outcome.history();
     crate::maintenance::record(app, "scheduled", status, version.as_deref(), code);
+    if let Some(job) = run
+        .pending
+        .expired_after(&outcome, crate::maintenance::now())
+    {
+        if let Err(err) = crate::maintenance::clear_matching_pending(app, job) {
+            push_log(app, &format!("[auto] pending cleanup failed: {err}"));
+        }
+    }
     if outcome == runner::Outcome::Installed {
         notify_updated_toast(app, version.as_deref());
     }

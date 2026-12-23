@@ -28,6 +28,7 @@ struct Host {
     interrupt_after: u8,
     busy: Option<bool>,
     pending: bool,
+    snapshot: Option<PendingSnapshot>,
     preflight_error: Option<&'static str>,
     transfer_errors: Vec<&'static str>,
     transfers: Cell<usize>,
@@ -45,6 +46,7 @@ impl Default for Host {
             interrupt_after: u8::MAX,
             busy: Some(false),
             pending: false,
+            snapshot: None,
             preflight_error: None,
             transfer_errors: vec![],
             transfers: Cell::default(),
@@ -83,7 +85,15 @@ impl Scheduler for Host {
     }
 
     fn pending(&self) -> bool {
-        self.pending || self.after("pending")
+        self.pending
+            || self.after("pending")
+            || self.snapshot.as_ref().is_some_and(|snapshot| {
+                let now = snapshot.started + 30 * self.transfers.get() as u64;
+                snapshot
+                    .original
+                    .as_ref()
+                    .is_some_and(|job| snapshot.blocks(job, now))
+            })
     }
 
     fn running(&self) -> Option<bool> {
@@ -99,7 +109,8 @@ impl Scheduler for Host {
         self.preflight_error.map_or(Ok(()), |code| Err(error(code)))
     }
 
-    fn download(&self) -> Result<(), AppError> {
+    fn download(&self, expected: &str) -> Result<(), AppError> {
+        assert_eq!(expected, "2.0");
         self.calls.borrow_mut().push("download");
         let i = self.transfers.get();
         self.transfers.set(i + 1);
@@ -240,6 +251,11 @@ fn only_transient_downloads_get_one_retry_with_new_preflight() {
     for (transfer_errors, expected, attempts) in [
         (vec!["NETWORK_ERROR"], Outcome::Installed, 2),
         (
+            vec!["PACKAGE_VERSION_CHANGED"],
+            Outcome::Deferred("PACKAGE_VERSION_CHANGED"),
+            1,
+        ),
+        (
             vec!["NETWORK_ERROR", "NETWORK_ERROR"],
             Outcome::Failed("NETWORK_ERROR".into()),
             2,
@@ -365,5 +381,56 @@ fn deployment_never_retries_and_only_confirmed_new_installs_count_as_success() {
             *host.calls.borrow(),
             ["check", "preflight", "download", "install"]
         );
+    }
+}
+
+#[test]
+fn scheduled_install_clears_only_the_expired_job_it_observed() {
+    use crate::maintenance::{architecture, Pending};
+    use serde_json::json;
+    let now = 100_000;
+    for time in [now - 3600, now - 25 * 3600, now + 1] {
+        let original = Pending {
+            time,
+            arch: architecture(None).unwrap().into(),
+            mode: "guided".into(),
+            phase: "download".into(),
+            directory: "cache".into(),
+        };
+        let mut settings = json!({"pending":original});
+        let host = Host {
+            snapshot: Some(PendingSnapshot {
+                original: Some(original.clone()),
+                started: now,
+            }),
+            ..Host::default()
+        };
+        let outcome = execute(&host, "auto").0;
+        let snapshot = host.snapshot.as_ref().unwrap();
+        let cleanup = snapshot.expired_after(&outcome, now + 30);
+        if time == now - 3600 {
+            assert_eq!(outcome, Outcome::Deferred("PENDING_TASK"));
+            assert_eq!(host.transfers.get(), 0);
+            assert!(cleanup.is_none());
+            continue;
+        }
+        assert_eq!(outcome, Outcome::Installed);
+        assert_eq!(host.transfers.get(), 1);
+        assert!(host.calls.borrow().contains(&"install"));
+        let job = cleanup.unwrap();
+        let mut replacement = settings.clone();
+        replacement["pending"]["time"] = json!(now);
+        job.clear_if_matches(&mut replacement);
+        assert_eq!(replacement["pending"]["time"], now);
+        job.clear_if_matches(&mut settings);
+        assert!(settings["pending"].is_null());
+        assert!(snapshot
+            .expired_after(&Outcome::Failed("IO_ERROR".into()), now + 30)
+            .is_none());
+        let replacement = Pending {
+            time: now + 10,
+            ..original
+        };
+        assert!(snapshot.blocks(&replacement, now + 30));
     }
 }

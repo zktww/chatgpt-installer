@@ -32,6 +32,12 @@ fn windows_backend_lifecycle() {
         Some("install")
     );
     assert_eq!(take_resume_action(handle.clone()), None);
+    assert_eq!(
+        block_on(uninstall_package_cmd(handle.clone(), false))
+            .unwrap_err()
+            .code,
+        "UNINSTALL_NOT_CONFIRMED"
+    );
     preferences_and_history(handle, root);
     cache_and_local_file(handle, root);
     cli_and_diagnostics(handle, root);
@@ -106,6 +112,15 @@ fn preferences_and_history(app: &AppHandle, root: &Path) {
     assert_eq!(maintenance::limit(app), 8);
     assert!(tools("limit", Some(1025)).is_err());
     assert!(tools("dismiss", None).unwrap()["pending"].is_null());
+    assert!(maintenance::pending(app).is_none());
+    let arch = maintenance::architecture(None).unwrap();
+    maintenance::remember(app, arch, "quick", "download");
+    let original = maintenance::pending(app).unwrap();
+    maintenance::remember(app, arch, "quick", "verify");
+    maintenance::clear_matching_pending(app, &original).unwrap();
+    let replacement = maintenance::pending(app).unwrap();
+    assert_eq!(replacement.phase, "verify");
+    maintenance::clear_matching_pending(app, &replacement).unwrap();
     assert!(maintenance::pending(app).is_none());
     maintenance::record(
         app,

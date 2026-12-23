@@ -544,7 +544,7 @@ pub async fn start_download(
         return Ok(info);
     }
     std::thread::spawn(move || {
-        let result = job.finish();
+        let result = job.finish(None, crate::deployment::Scope::Default);
         match result {
             Ok(total) => {
                 push_log(&app, &format!("[download] done, {} bytes", total));
@@ -738,7 +738,7 @@ pub async fn install_package(
     .await
 }
 
-/// 提权重启。action: "install" | "install-force" | "uninstall" | "uninstall-data"。
+/// 提权重启。action: "install" | "install-force" | "uninstall"。
 /// 会把当前用户的安装包目录、原用户数据目录以及用户所选的外部本地 `.msix` 路径透传给提权后的进程。
 #[tauri::command]
 pub async fn restart_elevated_cmd(
@@ -747,10 +747,7 @@ pub async fn restart_elevated_cmd(
     expected_update: Option<String>,
     first_install: Option<bool>,
 ) -> Result<(), AppError> {
-    if !matches!(
-        action.as_str(),
-        "install" | "install-force" | "uninstall" | "uninstall-data"
-    ) {
+    if !matches!(action.as_str(), "install" | "install-force" | "uninstall") {
         return Err(AppError::new(
             "BAD_ACTION",
             pick("未知的续跑动作", "Unknown resume action"),
@@ -799,17 +796,24 @@ pub async fn restart_elevated_cmd(
 #[tauri::command]
 pub async fn uninstall_package_cmd(
     app: AppHandle,
-    remove_data: bool,
+    confirmed: bool,
 ) -> Result<Vec<String>, AppError> {
+    if !confirmed {
+        return Err(AppError::new(
+            "UNINSTALL_NOT_CONFIRMED",
+            pick(
+                "请先确认卸载并删除所有用户的本地数据",
+                "Confirm removal of the app and all users' local data first",
+            ),
+            "",
+        ));
+    }
     if !is_admin() {
         return Err(AppError::need_elevation());
     }
     blocking(move || {
-        push_log(
-            &app,
-            &format!("[uninstall] begin (remove_data={})", remove_data),
-        );
-        let warnings = uninstall_package(&app, remove_data).inspect_err(|e| {
+        push_log(&app, "[uninstall] confirmed");
+        let warnings = uninstall_package(&app).inspect_err(|e| {
             crate::maintenance::record(&app, "uninstall", "failed", None, Some(&e.code));
             push_log(&app, &format!("[uninstall] failed: {e} {}", e.hint));
         })?;

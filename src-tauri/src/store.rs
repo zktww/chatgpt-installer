@@ -10,10 +10,11 @@
 //!    `https://<label>.sf.tlu.dl.delivery.mp.microsoft.com`（同规则支持 `.b.tlu.` -> `.sb.tlu.`），
 //!    全程强制 HTTPS、校验重定向目标主机白名单，且绝不把带时效签名的查询串写入日志或持久缓存。
 
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
 
-use reqwest::blocking::Client;
+use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{msix_url_for_arch, PACKAGE_FAMILY};
@@ -728,7 +729,7 @@ static STORE_API_CLIENT: LazyLock<Result<Client, AppError>> = LazyLock::new(|| {
 });
 
 /// 专用于商店大包下载的客户端：所有重定向均强制校验 HTTPS 与微软交付主机白名单。
-static STORE_DL_CLIENT: LazyLock<Result<Client, AppError>> = LazyLock::new(|| {
+static STORE_DL_CLIENT: LazyLock<Result<reqwest::Client, AppError>> = LazyLock::new(|| {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 5 {
             return attempt.error("too many redirects");
@@ -749,23 +750,19 @@ static STORE_DL_CLIENT: LazyLock<Result<Client, AppError>> = LazyLock::new(|| {
         }
         attempt.follow()
     });
-    Client::builder()
+    crate::cdn::download_client_builder()
         .redirect(policy)
-        .http1_only()
-        .pool_max_idle_per_host(8)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(None)
         .build()
         .map_err(|e| AppError::network(e.to_string()))
 });
 
-pub fn store_download_client() -> Result<&'static Client, AppError> {
+pub fn store_download_client() -> Result<&'static reqwest::Client, AppError> {
     STORE_DL_CLIENT.as_ref().map_err(Clone::clone)
 }
 
 type StoreCache = Mutex<Option<(Instant, u128, StoreCatalogEntry)>>;
-static STORE_X64: StoreCache = Mutex::new(None);
-static STORE_ARM64: StoreCache = Mutex::new(None);
+static STORE_X64: StoreCache = Mutex::const_new(None);
+static STORE_ARM64: StoreCache = Mutex::const_new(None);
 
 fn store_cache_for(arch: &str) -> Option<&'static StoreCache> {
     match normalize_arch(arch)? {
@@ -780,7 +777,7 @@ pub fn invalidate_all_sources(arch: &str) {
         crate::cdn::invalidate(url);
     }
     if let Some(cache) = store_cache_for(arch) {
-        *cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *cache.blocking_lock() = None;
     }
 }
 
@@ -790,30 +787,19 @@ pub fn cached_store_entry(arch: &str) -> Option<StoreCatalogEntry> {
     (when.elapsed() < CACHE_TTL).then(|| entry.clone())
 }
 
-/// 不阻塞网络，根据当前内存缓存判断最优下载源（相同版本或无缓存时默认 `OpenAI CDN`）。
-pub fn peek_cached_source(arch: &str) -> PackageSource {
-    if cached_selected_store_entry(arch).is_some() {
-        PackageSource::Store
-    } else {
-        PackageSource::OpenAi
-    }
-}
-
-/// 若内存缓存中 Microsoft Store 可用且版本严格高于（或 OpenAI 无版本头时替代）OpenAI CDN，返回该条目。
-pub fn cached_selected_store_entry(arch: &str) -> Option<StoreCatalogEntry> {
-    let store = cached_store_entry(arch)?;
-    let openai_meta = msix_url_for_arch(arch).and_then(crate::cdn::cached_metadata);
-    match openai_meta {
-        Some(meta) if meta.success() => match meta.version.as_deref() {
-            Some(ov) if parse_four_part_version(ov).is_some() => matches!(
-                cmp_versions(&store.version, ov),
-                Some(std::cmp::Ordering::Greater)
-            )
-            .then_some(store),
-            _ => Some(store),
-        },
-        _ => Some(store),
-    }
+// A tie belongs to the existing transfer. A missing version header cannot
+// prove that a Store package is newer than an OpenAI checkpoint.
+pub(crate) fn prefer_store(
+    store: &str,
+    openai: Option<&str>,
+    saved: Option<PackageSource>,
+) -> bool {
+    let Some(version) = openai.filter(|v| parse_four_part_version(v).is_some()) else {
+        return saved != Some(PackageSource::OpenAi);
+    };
+    cmp_versions(store, version).is_some_and(|order| {
+        order.is_gt() || (order.is_eq() && saved == Some(PackageSource::Store))
+    })
 }
 
 /// 不阻塞网络，从内存缓存中取双源中已知的最高版本号（供缓存列表判断是否过期）。
@@ -834,7 +820,7 @@ pub fn cached_best_version(arch: &str) -> Option<String> {
     }
 }
 
-fn fetch_display_catalog_uncached(
+async fn fetch_display_catalog_uncached(
     client: &Client,
     catalog_base: &str,
     arch: &str,
@@ -843,8 +829,8 @@ fn fetch_display_catalog_uncached(
     let mut last_err = None;
     for market in ["CN", "US"] {
         let url = format!("{catalog_base}/{STORE_PRODUCT_ID}?market={market}&languages=en-US");
-        match client.get(&url).send() {
-            Ok(resp) if resp.status().is_success() => match resp.text() {
+        match client.get(&url).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.text().await {
                 Ok(body) => match parse_display_catalog_for_arch(&body, arch) {
                     Ok(entry) => return Ok((entry, start.elapsed().as_millis())),
                     Err(e) => last_err = Some(e),
@@ -863,7 +849,7 @@ fn fetch_display_catalog_uncached(
     Err(last_err.unwrap_or_else(|| AppError::network("DisplayCatalog unavailable")))
 }
 
-pub fn probe_store_catalog(arch: &str) -> Result<(StoreCatalogEntry, u128), AppError> {
+async fn probe_store_catalog(arch: &str) -> Result<(StoreCatalogEntry, u128), AppError> {
     let target_arch = normalize_arch(arch).ok_or_else(|| {
         AppError::new(
             "UNSUPPORTED_ARCH",
@@ -872,7 +858,7 @@ pub fn probe_store_catalog(arch: &str) -> Result<(StoreCatalogEntry, u128), AppE
         )
     })?;
     let cache = store_cache_for(target_arch).unwrap();
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = cache.lock().await;
     let fresh = guard
         .as_ref()
         .filter(|(when, _, _)| when.elapsed() < CACHE_TTL);
@@ -880,12 +866,13 @@ pub fn probe_store_catalog(arch: &str) -> Result<(StoreCatalogEntry, u128), AppE
         return Ok((entry.clone(), *ms));
     }
     let client = STORE_API_CLIENT.as_ref().map_err(Clone::clone)?;
-    let (entry, ms) = fetch_display_catalog_uncached(client, DISPLAY_CATALOG_BASE, target_arch)?;
+    let (entry, ms) =
+        fetch_display_catalog_uncached(client, DISPLAY_CATALOG_BASE, target_arch).await?;
     *guard = Some((Instant::now(), ms, entry.clone()));
     Ok((entry, ms))
 }
 
-fn fetch_sfs_plan_once(
+async fn fetch_sfs_plan_once(
     client: &Client,
     sfs_base: &str,
     catalog: &StoreCatalogEntry,
@@ -899,6 +886,7 @@ fn fetch_sfs_plan_once(
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(r#"{"TargetingAttributes":{}}"#)
         .send()
+        .await
         .map_err(|e| AppError::network(e.to_string()))?;
     if !sel_resp.status().is_success() {
         return Err(AppError::network(format!(
@@ -908,6 +896,7 @@ fn fetch_sfs_plan_once(
     }
     let sel_body = sel_resp
         .text()
+        .await
         .map_err(|e| AppError::network(e.to_string()))?;
     let sfs_ver = parse_sfs_select_version(&sel_body)?;
 
@@ -920,6 +909,7 @@ fn fetch_sfs_plan_once(
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body("")
         .send()
+        .await
         .map_err(|e| AppError::network(e.to_string()))?;
     if !files_resp.status().is_success() {
         return Err(AppError::network(format!(
@@ -929,13 +919,14 @@ fn fetch_sfs_plan_once(
     }
     let files_body = files_resp
         .text()
+        .await
         .map_err(|e| AppError::network(e.to_string()))?;
     match_sfs_download_plan(&files_body, catalog)
 }
 
 /// 解析完整的商店下载计划；若首次遇到目录与 SFS 发布进度不同步（`STORE_SYNC_MISMATCH`），
 /// 强制失效缓存并重新查询一次目录与 SFS，仍不匹配则报错提示暂不可用。
-pub fn resolve_store_download_plan_with_bases(
+pub async fn resolve_store_download_plan_with_bases(
     client: &Client,
     catalog_base: &str,
     sfs_base: &str,
@@ -944,19 +935,25 @@ pub fn resolve_store_download_plan_with_bases(
 ) -> Result<StoreDownloadPlan, AppError> {
     let first_catalog = match cached_catalog {
         Some(c) => c,
-        None => fetch_display_catalog_uncached(client, catalog_base, arch)?.0,
+        None => {
+            fetch_display_catalog_uncached(client, catalog_base, arch)
+                .await?
+                .0
+        }
     };
-    match fetch_sfs_plan_once(client, sfs_base, &first_catalog) {
+    match fetch_sfs_plan_once(client, sfs_base, &first_catalog).await {
         Ok(plan) => Ok(plan),
         Err(err) if err.code == "STORE_SYNC_MISMATCH" => {
-            let refreshed = fetch_display_catalog_uncached(client, catalog_base, arch)?.0;
-            fetch_sfs_plan_once(client, sfs_base, &refreshed)
+            let refreshed = fetch_display_catalog_uncached(client, catalog_base, arch)
+                .await?
+                .0;
+            fetch_sfs_plan_once(client, sfs_base, &refreshed).await
         }
         Err(err) => Err(err),
     }
 }
 
-pub fn resolve_store_download_plan(
+pub async fn resolve_store_download_plan(
     arch: &str,
     cached_catalog: Option<StoreCatalogEntry>,
 ) -> Result<StoreDownloadPlan, AppError> {
@@ -967,10 +964,10 @@ pub fn resolve_store_download_plan(
         SFS_CONTENTS_BASE,
         arch,
         cached_catalog,
-    )?;
+    )
+    .await?;
     if let Some(cache) = store_cache_for(arch) {
-        *cache.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((Instant::now(), 0, plan.catalog.clone()));
+        *cache.lock().await = Some((Instant::now(), 0, plan.catalog.clone()));
     }
     Ok(plan)
 }
@@ -998,6 +995,10 @@ fn concise_error_reason(raw: &str, lang: Lang) -> String {
 }
 
 pub fn probe_dual_sources(arch: &str) -> Result<DualSourceReport, AppError> {
+    tauri::async_runtime::block_on(probe_sources(arch))
+}
+
+pub async fn probe_sources(arch: &str) -> Result<DualSourceReport, AppError> {
     let target_arch = normalize_arch(arch).ok_or_else(|| {
         AppError::new(
             "NO_PACKAGE",
@@ -1010,34 +1011,25 @@ pub fn probe_dual_sources(arch: &str) -> Result<DualSourceReport, AppError> {
     })?;
     let openai_url = msix_url_for_arch(target_arch).unwrap();
 
-    let (openai, store_res) = std::thread::scope(|scope| {
-        let h_openai = scope.spawn(|| match crate::cdn::probe(openai_url) {
-            Ok(meta) if meta.success() => Ok(OpenAiSourceInfo {
-                version: meta
-                    .version
-                    .filter(|v| parse_four_part_version(v).is_some()),
-                etag: meta.etag,
-                latency_ms: meta.latency_ms,
-            }),
-            Ok(meta) => Err(format!("HTTP {}", meta.status)),
-            Err(e) => Err(format!("{} {}", e.message, e.hint)),
-        });
-        let h_store = scope.spawn(|| {
-            probe_store_catalog(target_arch).map_err(|e| format!("{} {}", e.message, e.hint))
-        });
-        (
-            h_openai
-                .join()
-                .unwrap_or_else(|_| Err("probe panicked".into())),
-            h_store
-                .join()
-                .unwrap_or_else(|_| Err("probe panicked".into())),
-        )
-    });
-
-    let (store, store_latency_ms) = match store_res {
+    let (openai_result, store_result) = futures_util::future::join(
+        crate::cdn::probe(openai_url, true),
+        probe_store_catalog(target_arch),
+    )
+    .await;
+    let openai = match openai_result {
+        Ok(meta) if meta.success() => Ok(OpenAiSourceInfo {
+            version: meta
+                .version
+                .filter(|v| parse_four_part_version(v).is_some()),
+            etag: meta.etag,
+            latency_ms: meta.latency_ms,
+        }),
+        Ok(meta) => Err(format!("HTTP {}", meta.status)),
+        Err(e) => Err(format!("{} {}", e.message, e.hint)),
+    };
+    let (store, store_latency_ms) = match store_result {
         Ok((entry, ms)) => (Ok(entry), ms),
-        Err(e) => (Err(e), 0),
+        Err(e) => (Err(format!("{} {}", e.message, e.hint)), 0),
     };
 
     Ok(DualSourceReport {
@@ -1049,6 +1041,14 @@ pub fn probe_dual_sources(arch: &str) -> Result<DualSourceReport, AppError> {
 
 /// 纯函数：按四段整数版本号从双源报告中选出最优来源（更高版本优先，同版本优先 OpenAI CDN）。
 pub fn select_remote_source(report: &DualSourceReport, lang: Lang) -> SelectedRemote {
+    select_for_download(report, lang, None)
+}
+
+pub fn select_for_download(
+    report: &DualSourceReport,
+    lang: Lang,
+    saved: Option<PackageSource>,
+) -> SelectedRemote {
     let valid_openai = report.openai.as_ref().ok().cloned().map(|mut info| {
         info.version = info
             .version
@@ -1063,41 +1063,35 @@ pub fn select_remote_source(report: &DualSourceReport, lang: Lang) -> SelectedRe
         .cloned();
 
     match (valid_openai, valid_store) {
-        (Some(oa), Some(st)) => match oa.version.clone() {
-            Some(ov) => {
-                if matches!(
-                    cmp_versions(&st.version, &ov),
-                    Some(std::cmp::Ordering::Greater)
-                ) {
-                    SelectedRemote::Versioned {
-                        source: PackageSource::Store,
-                        version: st.version.clone(),
-                        degraded: None,
-                        store_entry: Some(st),
-                        openai_info: Some(oa),
-                    }
-                } else {
-                    SelectedRemote::Versioned {
-                        source: PackageSource::OpenAi,
-                        version: ov,
-                        degraded: None,
-                        store_entry: Some(st),
-                        openai_info: Some(oa),
-                    }
+        (Some(oa), Some(st)) => {
+            if prefer_store(&st.version, oa.version.as_deref(), saved) {
+                SelectedRemote::Versioned {
+                    source: PackageSource::Store,
+                    version: st.version.clone(),
+                    degraded: oa.version.is_none().then(|| {
+                        (
+                            PackageSource::OpenAi,
+                            tr(lang, "未返回版本号", "missing version metadata").to_string(),
+                        )
+                    }),
+                    store_entry: Some(st),
+                    openai_info: Some(oa),
+                }
+            } else if let Some(version) = oa.version.clone() {
+                SelectedRemote::Versioned {
+                    source: PackageSource::OpenAi,
+                    version,
+                    degraded: None,
+                    store_entry: Some(st),
+                    openai_info: Some(oa),
+                }
+            } else {
+                SelectedRemote::EtagOnly {
+                    etag: oa.etag,
+                    degraded: None,
                 }
             }
-            // OpenAI 返回 200 但缺失版本头，而 Store 有明确四段版本：优先使用可明确比对版本的 Store
-            None => SelectedRemote::Versioned {
-                source: PackageSource::Store,
-                version: st.version.clone(),
-                degraded: Some((
-                    PackageSource::OpenAi,
-                    tr(lang, "未返回版本号", "missing version metadata").to_string(),
-                )),
-                store_entry: Some(st),
-                openai_info: Some(oa),
-            },
-        },
+        }
         (Some(oa), None) => {
             let err_reason = report
                 .store
@@ -1470,8 +1464,10 @@ mod tests {
         });
 
         let client = Client::builder().no_proxy().build().unwrap();
-        let plan =
-            resolve_store_download_plan_with_bases(&client, &base, &base, "x64", None).unwrap();
+        let plan = tauri::async_runtime::block_on(resolve_store_download_plan_with_bases(
+            &client, &base, &base, "x64", None,
+        ))
+        .unwrap();
         assert_eq!(catalog_calls.load(Ordering::SeqCst), 2);
         assert_eq!(plan.catalog.version, "26.1215.5372.0");
         assert_eq!(plan.size, 855_617_695);

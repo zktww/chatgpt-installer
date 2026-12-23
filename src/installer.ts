@@ -14,7 +14,7 @@ type Recovery = 'recheck' | 'retry' | 'reverify' | 'redownload' | 'repick';
 type Retry = () => void | Promise<void>;
 
 type Screen =
-  | { step: 'welcome' }
+  | { step: 'welcome'; reviewUninstall?: boolean }
   | { step: 'environment'; checks: EnvironmentCheck[] | null; error?: AppError; suggestion?: string }
   | { step: 'download' }
   | { step: 'verify'; checking: boolean }
@@ -31,8 +31,8 @@ type Screen =
       warnings: string[];
     }
   | { step: 'complete'; version: string; provisionedOnly: boolean; alreadyCurrent: boolean; warnings: string[] }
-  | { step: 'uninstall'; text: string; removeData: boolean; elevation: Elevation }
-  | { step: 'uninstalled'; removeData: boolean; warnings: string[] }
+  | { step: 'uninstall'; text: string; elevation: Elevation }
+  | { step: 'uninstalled'; warnings: string[] }
   | { step: 'error'; source: 'uninstall'; error: AppError; recovery: 'reconfirm' }
   | { step: 'error'; source: Step; error: AppError; retry: Retry; recovery: Recovery };
 
@@ -40,6 +40,7 @@ export type DownloadState = DownloadProgress & {
   status: 'idle' | 'connecting' | 'running' | 'pausing' | 'paused' | 'complete';
   filename: string | null;
   source?: PackageSourceId;
+  version?: string;
   speed: number;
   resumedFrom: number;
   cached: boolean;
@@ -250,6 +251,12 @@ export class Installer {
 
   private async subscribeToBackend() {
     const subscriptions = await Promise.allSettled([
+      this.backend.listen('download-source', (source) => {
+        const { download } = this.state;
+        if (!downloading(download)) return;
+        this.samples = [];
+        this.patch({ download: { ...download, ...source, network: undefined, transferNote: undefined, speed: 0 } });
+      }),
       this.backend.listen('download-status', status => this.onDownloadStatus(status)),
       this.backend.listen('download-progress', (progress) => this.onDownloadProgress(progress)),
       this.backend.listen('download-done', ({ total }) => this.finishDownload(total)),
@@ -334,7 +341,10 @@ export class Installer {
         // A new Windows session must never inherit permission to close other sessions.
         void this.install();
       }
-      else if (resume === 'uninstall' || resume === 'uninstall-data') void this.uninstall(resume === 'uninstall-data');
+      else if (resume === 'uninstall' || resume === 'uninstall-data') {
+        // Command-line arguments can reopen the dialog, never grant consent.
+        this.show({ step: 'welcome', reviewUninstall: true });
+      }
       if (this.autoRefreshPending) void this.refreshAfterAutoUpdate();
       else if (app.skip_check) this.patch({ update: { status: 'idle' } });
       else if (!app.auto_update_running) {
@@ -379,6 +389,7 @@ export class Installer {
         locale: app.effective_lang,
         languagePref: app.language,
         keepMsix: app.keep_msix,
+        pending: app.pending ?? null,
       });
       if (this.state.screen.step === 'welcome' && !app.auto_update_running && !app.skip_check) {
         if (app.check_self_update && !this.state.selfUpdate?.latest_version) void this.checkSelfUpdate();
@@ -605,13 +616,13 @@ export class Installer {
     if (screen.step !== 'download' || downloading(download) || download.status === 'complete') return;
     const request = ++this.downloadRequest;
     this.samples = [];
-    this.patch({ localPackage: null, verified: null, download: { ...download, status: 'connecting', speed: 0, network: undefined, transferNote: undefined, resumedFrom: 0 } });
+    this.patch({ localPackage: null, verified: null, download: { ...download, status: 'connecting', source: undefined, version: undefined, speed: 0, network: undefined, transferNote: undefined, resumedFrom: 0 } });
     try {
       const info = await this.backend.invoke('start_download', { mode: this.state.mode, arch: this.state.targetArch });
       if (request !== this.downloadRequest || !downloading(this.state.download)) return;
       const current = this.state.download;
       const filename = info.dest.split(/[\\/]/).pop() || null;
-      const source = info.source ?? current.source;
+      const source = current.source ?? info.source;
       if (current.status === 'connecting') {
         this.patch({ download: {
           ...current, filename, source, status: 'running', resumedFrom: info.resumed_from,
@@ -663,7 +674,7 @@ export class Installer {
     } });
   }
 
-  private finishDownload(total: number, cached = false) {
+  private finishDownload(total: number, cached = this.state.download.cached) {
     if (!downloading(this.state.download)) return;
     const completedWhilePausing = this.state.download.status === 'pausing';
     this.patch({ download: {
@@ -818,15 +829,15 @@ export class Installer {
     else this.home();
   }
 
-  async uninstall(removeData: boolean) {
-    if (this.state.screen.step === 'uninstall') return;
+  async uninstall(confirmed: boolean) {
+    if (!confirmed || this.state.screen.step === 'uninstall') return;
     this.patch({ launchStatus: 'idle', launchCode: undefined });
-    this.show({ step: 'uninstall', text: t(this.state.locale).uninstallScreen.uninstallingText, removeData, elevation: null });
+    this.show({ step: 'uninstall', text: t(this.state.locale).uninstallScreen.uninstallingText, elevation: null });
     try {
-      const warnings = await this.backend.invoke('uninstall_package_cmd', { removeData });
+      const warnings = await this.backend.invoke('uninstall_package_cmd', { confirmed });
       ++this.updateRequest;
       this.patch({ update: { status: 'idle' }, app: this.state.app && { ...this.state.app, registered_version: null } });
-      this.show({ step: 'uninstalled', warnings, removeData });
+      this.show({ step: 'uninstalled', warnings });
     } catch (error) {
       const problem = appError(error, 'UNINSTALL_FAILED');
       const { screen } = this.getSnapshot();
@@ -867,7 +878,7 @@ export class Installer {
     if ((screen.step !== 'install' && screen.step !== 'uninstall') || screen.elevation !== 'needed') return;
     const action: ResumeAction = screen.step === 'install'
       ? 'install'
-      : screen.removeData ? 'uninstall-data' : 'uninstall';
+      : 'uninstall';
     this.patch({ screen: { ...screen, elevation: 'requesting' } });
     try {
       await this.backend.invoke('restart_elevated_cmd', { action, ...(screen.step === 'install' && this.deploymentTarget()) });

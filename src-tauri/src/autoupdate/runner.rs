@@ -2,6 +2,7 @@
 use crate::cmds::UpdateCheck;
 use crate::download::cmp_versions;
 use crate::errors::AppError;
+use crate::maintenance::Pending;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Outcome {
@@ -12,6 +13,27 @@ pub(super) enum Outcome {
     Deferred(&'static str),
     Failed(String),
     Installed,
+}
+
+// Remember which job was present when the check started. If its timestamp
+// was in the future, the clock catching up cannot revive it mid-transfer.
+pub(super) struct PendingSnapshot {
+    pub(super) original: Option<Pending>,
+    pub(super) started: u64,
+}
+
+impl PendingSnapshot {
+    pub(super) fn blocks(&self, current: &Pending, now: u64) -> bool {
+        current.is_native()
+            && current.is_recent(now)
+            && (self.original.as_ref() != Some(current) || current.is_recent(self.started))
+    }
+
+    pub(super) fn expired_after(&self, outcome: &Outcome, now: u64) -> Option<&Pending> {
+        self.original.as_ref().filter(|job| {
+            *outcome == Outcome::Installed && job.is_native() && !self.blocks(job, now)
+        })
+    }
 }
 
 impl Outcome {
@@ -48,7 +70,7 @@ pub(super) trait Scheduler {
     fn pending(&self) -> bool;
     fn running(&self) -> Option<bool>;
     fn preflight(&self) -> Result<(), AppError>;
-    fn download(&self) -> Result<(), AppError>;
+    fn download(&self, expected: &str) -> Result<(), AppError>;
     fn install(&self, version: &str) -> Result<crate::deployment::InstallResult, AppError>;
 }
 
@@ -89,12 +111,15 @@ fn apply(s: &impl Scheduler, expected: &str) -> Outcome {
                 _ => Outcome::Failed(error.code),
             };
         }
-        match s.download() {
+        match s.download(expected) {
             Ok(()) => break,
             Err(e) if attempt == 0 && e.code == "NETWORK_ERROR" => {
                 if !wait(s, "auto", 30) {
                     return Outcome::Deferred("INTERRUPTED");
                 }
+            }
+            Err(e) if e.code == "PACKAGE_VERSION_CHANGED" => {
+                return Outcome::Deferred("PACKAGE_VERSION_CHANGED")
             }
             Err(e) => return Outcome::Failed(e.code),
         }

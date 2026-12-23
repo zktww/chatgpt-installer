@@ -158,7 +158,7 @@ type Commands = {
   verify_package: [VerifiedPackage, PackageRequest];
   install_package: [{ version: string; provisioned_only: boolean; already_current: boolean }, { forceShutdown?: boolean; allowRepair?: boolean; machineConfirmed?: boolean; firstInstall?: boolean; expectedUpdate?: string }];
   restart_elevated_cmd: [void, { action: ResumeAction; firstInstall?: boolean; expectedUpdate?: string }];
-  uninstall_package_cmd: [string[], { removeData: boolean }];
+  uninstall_package_cmd: [string[], { confirmed: boolean }];
   get_auto_update: [AutoUpdateInfo];
   set_auto_update: [AutoUpdateInfo, { mode: AutoMode; days: number }];
   check_self_update: [SelfUpdateInfo, { manual: boolean }];
@@ -170,6 +170,7 @@ type Commands = {
 };
 
 export type InstallerEvents = {
+  'download-source': { source: PackageSourceId; version: string; cached: boolean };
   'download-status': DownloadStatus;
   'download-progress': DownloadProgress;
   'download-done': { total: number };

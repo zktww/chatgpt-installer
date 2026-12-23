@@ -185,34 +185,6 @@ fn scope(args: &[String]) -> Result<Scope, AppError> {
     }
 }
 
-// The Windows single-instance plugin exits with success on collisions. Headless writers
-// take the same mutex directly so callers get a real BUSY result. See windows-smoke.ps1.
-#[cfg(windows)]
-fn writer_lock(app: &AppHandle) -> Result<std::os::windows::io::OwnedHandle, AppError> {
-    use std::os::windows::io::{FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::{
-        Foundation::{GetLastError, ERROR_ALREADY_EXISTS},
-        System::Threading::CreateMutexW,
-    };
-    let name: Vec<u16> = format!("{}-sim", app.config().identifier)
-        .encode_utf16()
-        .chain(Some(0))
-        .collect();
-    // SAFETY: the name is NUL terminated. Transfer a non-null kernel handle exactly once.
-    let (handle, status) = unsafe {
-        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
-        (handle, GetLastError())
-    };
-    if handle.is_null() {
-        return Err(AppError::busy());
-    }
-    let guard = unsafe { OwnedHandle::from_raw_handle(handle) };
-    if status == ERROR_ALREADY_EXISTS {
-        return Err(AppError::busy());
-    }
-    Ok(guard)
-}
-
 fn open_log(path: &str) -> std::io::Result<std::fs::File> {
     let path = std::path::Path::new(path);
     let ext = path
@@ -339,19 +311,30 @@ fn deployment_result(
 
 // A matching online target is a read-only success, even if ChatGPT is running.
 // Never infer a machine deployment from the administrator's own registration.
+#[derive(Debug, PartialEq)]
+enum MachineTarget {
+    Unknown,
+    FirstInstall,
+    Upgrade(String),
+    Current(String),
+}
+
 fn machine_target(
-    remote: Option<&str>,
-    provisioned: impl FnOnce(&str) -> Result<bool, AppError>,
-) -> Result<Option<crate::deployment::InstallResult>, AppError> {
+    remote: Option<String>,
+    provisioned: impl FnOnce() -> Result<Option<String>, AppError>,
+) -> Result<MachineTarget, AppError> {
     let Some(version) = remote.filter(|v| crate::verify::valid_package_version(v)) else {
-        return Ok(None);
+        return Ok(MachineTarget::Unknown);
     };
-    Ok(
-        provisioned(version)?.then(|| crate::deployment::InstallResult {
-            version: version.to_owned(),
-            already_current: true,
-        }),
-    )
+    let local = provisioned()?;
+    if local.is_none() {
+        return Ok(MachineTarget::FirstInstall);
+    }
+    if crate::deployment::provisioning_state(local, &version)? {
+        Ok(MachineTarget::Current(version))
+    } else {
+        Ok(MachineTarget::Upgrade(version))
+    }
 }
 
 fn execute(
@@ -363,7 +346,9 @@ fn execute(
     let scope = validate_arguments(mode, args)?;
     #[cfg(windows)]
     let _writer = matches!(mode, CliMode::DownloadOnly | CliMode::SilentInstall { .. })
-        .then(|| writer_lock(app))
+        .then(|| {
+            crate::instance_lock::writer_lock(&app.config().identifier, std::time::Duration::ZERO)
+        })
         .transpose()?;
     match mode {
         CliMode::Check { .. } => {
@@ -426,7 +411,7 @@ fn execute(
                     "",
                 ));
             }
-            job.finish()?;
+            job.finish(None, scope)?;
             if export {
                 let data = crate::maintenance::export(app, arch)?;
                 let text = format!(
@@ -456,13 +441,21 @@ fn execute(
             if compare && scope == Scope::Machine {
                 let remote = crate::store::best_remote_cdn_info(crate::sys::native_arch())
                     .and_then(|(_, info)| info.version);
-                if let Some(current) =
-                    machine_target(remote.as_deref(), crate::deployment::provisioned)?
-                {
-                    return Ok(deployment_result(scope, current));
+                match machine_target(remote, crate::deployment::provisioned_version)? {
+                    MachineTarget::Current(version) => {
+                        return Ok(deployment_result(
+                            scope,
+                            crate::deployment::InstallResult {
+                                version,
+                                already_current: true,
+                            },
+                        ))
+                    }
+                    MachineTarget::FirstInstall => first_install = true,
+                    MachineTarget::Upgrade(version) => expected_update = Some(version),
+                    MachineTarget::Unknown => {}
                 }
-                expected_update = remote.filter(|v| crate::verify::valid_package_version(v));
-                target_known = expected_update.is_some();
+                target_known = first_install || expected_update.is_some();
             } else if compare {
                 let check = run_confirmed_check(app)?;
                 first_install = !check.installed;
@@ -493,7 +486,7 @@ fn execute(
                 if !has_enough_disk_space(&pkg_dir(app)?) {
                     return Err(AppError::new("DISK_SPACE", "Insufficient disk space", ""));
                 }
-                Transfer::prepare(app)?.finish()?;
+                Transfer::prepare(app)?.finish(expected_update.as_deref(), scope)?;
             }
             let result = crate::deployment::install_scoped(
                 app,
@@ -571,16 +564,35 @@ mod tests {
     #[test]
     fn online_machine_target_requires_matching_provisioning() {
         for version in [None, Some("1.2"), Some("unknown")] {
-            assert!(machine_target(version, |_| panic!("unexpected lookup"))
-                .unwrap()
-                .is_none());
+            assert_eq!(
+                machine_target(version.map(String::from), || panic!("unexpected lookup")).unwrap(),
+                MachineTarget::Unknown
+            );
         }
-        let remote = Some("26.1.0.0");
-        assert!(machine_target(remote, |_| Ok(false)).unwrap().is_none());
-        assert!(machine_target(remote, |_| Err(AppError::busy())).is_err());
-        let ok = machine_target(remote, |v| Ok(v == "26.1.0.0"))
-            .unwrap()
-            .unwrap();
+        let remote = || Some("26.1.0.0".to_owned());
+        assert_eq!(
+            machine_target(remote(), || Ok(None)).unwrap(),
+            MachineTarget::FirstInstall
+        );
+        assert_eq!(
+            machine_target(remote(), || Ok(Some("25.0.0.0".into()))).unwrap(),
+            MachineTarget::Upgrade(remote().unwrap())
+        );
+        assert_eq!(
+            machine_target(remote(), || Ok(Some("27.0.0.0".into())))
+                .unwrap_err()
+                .code,
+            "0x80073D06"
+        );
+        assert!(machine_target(remote(), || Err(AppError::busy())).is_err());
+        let MachineTarget::Current(version) = machine_target(remote(), || Ok(remote())).unwrap()
+        else {
+            panic!("expected a matching package")
+        };
+        let ok = crate::deployment::InstallResult {
+            version,
+            already_current: true,
+        };
         let (code, data, _) = deployment_result(Scope::Machine, ok);
         assert_eq!(code, 0);
         assert_eq!(data["status"], "current");

@@ -228,7 +228,7 @@ const zh = {
     current: '已是同一版本，未重复安装',
     personal: '当前用户',
     machineDesc: '已核对整机预置版本。请用目标账户登录 Windows，确认能否从开始菜单打开 ChatGPT。',
-    removedWithData: '已移除 ChatGPT 和本地数据。',
+    removedWithData: '已从本机移除 ChatGPT 及其本地数据。',
     removedOnly: '已从本机移除 ChatGPT。',
     launchIssue: '已安装，启动待确认',
     launchIssueDesc: 'Windows 已确认安装版本。如未看到应用窗口，可再次启动或运行安装诊断。',
@@ -255,7 +255,7 @@ const zh = {
     redownload: '校验未通过，安装已阻止。重新下载会删除此架构的缓存包和分片。',
     repick: '已阻止安装，原文件未改动。请选择其他可信来源的安装包。',
     recheck: '安装状态已变化。已保留安装包，请重新检查更新后再决定是否安装。',
-    reconfirm: '再次卸载前，请重新确认卸载范围。清除本地数据的选项已重置。',
+    reconfirm: '再次卸载前，请重新确认卸载范围和数据删除。',
   },
 
   diagnostics: {
@@ -312,7 +312,7 @@ const zh = {
     langZh: '中文',
     langEn: 'English',
     uninstallRowTitle: '卸载 ChatGPT',
-    uninstallRowDesc: '可选择是否清理本地数据。',
+    uninstallRowDesc: '移除应用和本地数据。',
     uninstallEntryBtn: '卸载…',
 
     dirPageDesc: '已有下载分片保存在原目录。请输入绝对路径或选择现有文件夹。',
@@ -330,8 +330,8 @@ const zh = {
       auto: { name: '自动下载并安装', desc: '在后台为当前用户更新。应用运行中或需要管理员权限时会改为提醒。' },
     },
 
-    uninstallPageDesc: '将关闭正在运行的 ChatGPT，并为本机所有用户移除应用包及整机预置。请先保存工作。Windows 可能会请求管理员权限。',
-    removeDataLabel: '同时清除登录状态与本地数据（无法恢复）',
+    uninstallPageDesc: '将关闭 ChatGPT，为本机所有用户移除应用和整机预置，并删除本地数据，包括登录状态。数据无法恢复，请先备份。Windows 可能会请求管理员权限。',
+    uninstallConfirmedLabel: '我已了解所有用户的 ChatGPT 本地数据都会被删除',
 
     savingAria: '正在保存',
     done: '完成',
@@ -597,7 +597,7 @@ const en: Messages = {
     redownload: 'Verification failed. A new download deletes the cached package and partial data for this architecture.',
     repick: 'Installation blocked. Your file was left untouched. Choose another trusted package.',
     recheck: 'The installation changed. Your download is saved. Check for updates again before deciding whether to install.',
-    reconfirm: 'Review the uninstall options before trying again. The option to delete local data has been reset.',
+    reconfirm: 'Confirm removal of the app and local data again before retrying.',
   },
 
   diagnostics: {
@@ -654,7 +654,7 @@ const en: Messages = {
     langZh: '中文',
     langEn: 'English',
     uninstallRowTitle: 'Uninstall ChatGPT',
-    uninstallRowDesc: 'Optionally clear local login and app data.',
+    uninstallRowDesc: 'Remove the app and local data.',
     uninstallEntryBtn: 'Uninstall…',
 
     dirPageDesc: 'Existing partial segments stay in the previous folder. Enter an absolute path or browse.',
@@ -672,8 +672,8 @@ const en: Messages = {
       auto: { name: 'Download & install automatically', desc: 'Updates silently in background; prompts if ChatGPT is running or admin is needed.' },
     },
 
-    uninstallPageDesc: 'Save your work first. This closes ChatGPT and removes the app package and provisioning for all users on this PC. Administrator permission is required.',
-    removeDataLabel: 'Also delete local login session and chat cache (irreversible)',
+    uninstallPageDesc: 'Back up your data first. This closes ChatGPT, removes the app and machine provisioning, and permanently deletes local data and sign-in sessions for all users on this PC. Windows may request administrator permission.',
+    uninstallConfirmedLabel: 'I understand that all users will lose their local ChatGPT data.',
 
     savingAria: 'Saving',
     done: 'Done',

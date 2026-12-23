@@ -2,7 +2,7 @@ use super::*;
 use std::io::{Seek, SeekFrom};
 
 pub(super) fn run_single_download_once(
-    client: &reqwest::blocking::Client,
+    client: &reqwest::Client,
     target: ActiveTarget<'_>,
     dest: &Path,
     attempt: &Attempt<'_>,
@@ -12,34 +12,17 @@ pub(super) fn run_single_download_once(
     let part = dest.with_extension("part");
     let etag_file = dest.with_extension("part.etag");
     let meta_path = segments_meta_path(dest);
-    let stored_etag = part_etag(dest).filter(|v| !v.starts_with("W/"));
-    let part_len = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    let saved = checkpoint(dest).map_err(AttemptFailure::Terminal)?;
+    let part_len = saved.file_len;
     let sparse = meta_path.try_exists().map_err(io_failure)?;
-    // Plan a sequential resume without truncating data beyond the first gap.
-    let mut downloaded = if let Some(plan) = target.store_plan() {
-        let expected_tag = plan.checkpoint_prefix();
-        if stored_etag.as_deref() != Some(expected_tag.as_str()) {
-            0
-        } else if sparse {
-            serde_json::from_slice::<SegmentsMeta>(&fs::read(&meta_path).map_err(io_failure)?)
-                .ok()
-                .filter(|m| m.is_valid_for(part_len, &expected_tag))
-                .map_or(0, |m| m.contiguous_prefix())
-        } else if part_len < plan.size {
-            part_len
-        } else {
-            0
+    let compatible = match target.store_plan() {
+        Some(plan) => {
+            saved.tag.as_deref() == Some(&plan.checkpoint_prefix()) && saved.prefix < plan.size
         }
-    } else if stored_etag.is_none() {
-        0
-    } else if sparse {
-        serde_json::from_slice::<SegmentsMeta>(&fs::read(&meta_path).map_err(io_failure)?)
-            .ok()
-            .filter(|m| m.is_valid_for(part_len, stored_etag.as_deref().unwrap_or("")))
-            .map_or(0, |m| m.contiguous_prefix())
-    } else {
-        part_len
+        None => saved.source() == Some(crate::store::PackageSource::OpenAi),
     };
+    let mut downloaded = if compatible { saved.prefix } else { 0 };
+    let stored_etag = saved.tag;
     if hooks.state.cancel.load(Ordering::SeqCst) {
         return Err(AttemptFailure::Terminal(interrupted(hooks.state)));
     }
@@ -50,9 +33,7 @@ pub(super) fn run_single_download_once(
             req = req.header("If-Range", etag);
         }
     }
-    let mut resp = req
-        .send()
-        .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
+    let mut resp = watched(req.send(), hooks.state, None, READ_STALL_TIMEOUT)?;
     let status = resp.status().as_u16();
     if target.is_store() && matches!(status, 401 | 403) {
         return Err(AttemptFailure::AuthExpired(AppError::network(format!(
@@ -78,10 +59,12 @@ pub(super) fn run_single_download_once(
         }
         drop(resp);
         downloaded = 0;
-        resp = client
-            .get(target.url())
-            .send()
-            .map_err(|e| AttemptFailure::Transient(AppError::network(e.to_string())))?;
+        resp = watched(
+            client.get(target.url()).send(),
+            hooks.state,
+            None,
+            READ_STALL_TIMEOUT,
+        )?;
     }
 
     let status = resp.status().as_u16();
@@ -120,10 +103,8 @@ pub(super) fn run_single_download_once(
     };
 
     let response_etag = resp.headers().get(reqwest::header::ETAG).cloned();
-    let reader = TimeoutReader::spawn(resp);
     // Even a 200/206 response can stall or close immediately after headers.
-    let mut chunk = reader
-        .next_chunk(hooks.state, READ_STALL_TIMEOUT)?
+    let mut chunk = next_chunk(&mut resp, hooks.state, None, READ_STALL_TIMEOUT)?
         .filter(|bytes| total == 0 || bytes.len() as u64 <= total - downloaded)
         .ok_or_else(|| {
             AttemptFailure::Transient(AppError::network(pick(
@@ -139,10 +120,25 @@ pub(super) fn run_single_download_once(
     if hooks.state.cancel.load(Ordering::SeqCst) {
         return Err(AttemptFailure::Terminal(interrupted(hooks.state)));
     }
+    // A scanner may allow reading the map but deny its removal. Reserve delete
+    // access before shortening the file, including when the server sent 200.
+    #[cfg(windows)]
+    let map_guard = if sparse {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::DELETE;
+        Some(
+            OpenOptions::new()
+                .access_mode(DELETE)
+                .open(&meta_path)
+                .map_err(io_failure)?,
+        )
+    } else {
+        None
+    };
     let mut file = OpenOptions::new()
         .create(downloaded == 0)
         .write(true)
-        .truncate(downloaded == 0)
+        .truncate(false)
         .open(&part)
         .map_err(|e| {
             AttemptFailure::Terminal(AppError::new(
@@ -151,8 +147,33 @@ pub(super) fn run_single_download_once(
                 e.to_string(),
             ))
         })?;
-    if downloaded > 0 {
+    if downloaded == 0 {
+        let store_tag = target.store_plan().map(|plan| plan.checkpoint_prefix());
+        let tag = store_tag
+            .as_deref()
+            .map(str::as_bytes)
+            .or_else(|| response_etag.as_ref().map(|header| header.as_bytes()));
+        if let Some(value) = tag {
+            let validator = open_part_tag(&etag_file)?;
+            file.set_len(0).map_err(io_failure)?;
+            save_part_tag(validator, value)?;
+        } else {
+            // A response without an ETag cannot reuse a legacy validator.
+            if etag_file.try_exists().map_err(io_failure)? {
+                fs::remove_file(&etag_file).map_err(io_failure)?;
+            }
+            file.set_len(0).map_err(io_failure)?;
+        }
+        if !dest.exists() {
+            let _ = fs::remove_file(dest.with_extension("etag"));
+        }
+    } else {
         if sparse {
+            // The checkpoint may be newer than the tag file after a crash.
+            // Persist the validated tag before dropping the segment map.
+            if let Some(tag) = &stored_etag {
+                save_part_tag(open_part_tag(&etag_file)?, tag.as_bytes())?;
+            }
             file.set_len(downloaded).map_err(io_failure)?;
         }
         file.seek(SeekFrom::Start(downloaded)).map_err(io_failure)?;
@@ -160,20 +181,8 @@ pub(super) fn run_single_download_once(
     if sparse {
         fs::remove_file(&meta_path).map_err(io_failure)?;
     }
-    if downloaded == 0 {
-        if !dest.exists() {
-            let _ = fs::remove_file(dest.with_extension("etag"));
-        }
-        if let Some(plan) = target.store_plan() {
-            fs::write(&etag_file, plan.checkpoint_prefix()).map_err(io_failure)?;
-        } else {
-            match response_etag {
-                Some(etag) => fs::write(&etag_file, etag.as_bytes()).map_err(io_failure)?,
-                None if etag_file.exists() => fs::remove_file(&etag_file).map_err(io_failure)?,
-                None => {}
-            }
-        }
-    }
+    #[cfg(windows)]
+    drop(map_guard);
 
     let source_id = Some(target.source_id());
     let mut last_emit = Instant::now();
@@ -206,7 +215,7 @@ pub(super) fn run_single_download_once(
             emit(downloaded);
             last_emit = Instant::now();
         }
-        let Some(next) = reader.next_chunk(hooks.state, READ_STALL_TIMEOUT)? else {
+        let Some(next) = next_chunk(&mut resp, hooks.state, None, READ_STALL_TIMEOUT)? else {
             break;
         };
         chunk = next;

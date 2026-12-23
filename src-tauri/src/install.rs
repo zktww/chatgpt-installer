@@ -365,10 +365,10 @@ pub fn stop_package_processes() -> Result<(), AppError> {
 }
 
 /// Package removal and verification are mandatory. Residual cleanup is best effort.
-pub fn uninstall_package(app: &AppHandle, remove_data: bool) -> Result<Vec<String>, AppError> {
+pub fn uninstall_package(app: &AppHandle) -> Result<Vec<String>, AppError> {
     #[cfg(not(windows))]
     {
-        let _ = (app, remove_data);
+        let _ = app;
         Err(AppError::new(
             "UNSUPPORTED_OS",
             pick(
@@ -442,18 +442,16 @@ pub fn uninstall_package(app: &AppHandle, remove_data: bool) -> Result<Vec<Strin
                 if ($LASTEXITCODE -ne 0) { exit 1 }
             }"#,
         );
-        if remove_data {
-            let root = crate::cmds::data_dir_override(app)
-                .map(|p| ps::quote_single(&p.to_string_lossy()))
-                .unwrap_or_else(|| "$env:LOCALAPPDATA".to_string());
-            let script = format!(
-                r#"$ErrorActionPreference = 'Stop'
-                $path = Join-Path {root} 'Packages\{PACKAGE_FAMILY}'
-                if (Test-Path -LiteralPath $path) {{ Remove-Item -LiteralPath $path -Recurse -Force }}
-                if (Test-Path -LiteralPath $path) {{ throw 'App data still present' }}"#
-            );
-            cleanup(4, pick("清理本地应用数据", "Clean up app data"), &script);
-        }
+        let root = crate::cmds::data_dir_override(app)
+            .map(|p| ps::quote_single(&p.to_string_lossy()))
+            .unwrap_or_else(|| "$env:LOCALAPPDATA".to_string());
+        let script = format!(
+            r#"$ErrorActionPreference = 'Stop'
+            $path = Join-Path {root} 'Packages\{PACKAGE_FAMILY}'
+            if (Test-Path -LiteralPath $path) {{ Remove-Item -LiteralPath $path -Recurse -Force }}
+            if (Test-Path -LiteralPath $path) {{ throw 'App data still present' }}"#
+        );
+        cleanup(4, pick("清理本地应用数据", "Clean up app data"), &script);
         Ok(warnings)
     }
 }

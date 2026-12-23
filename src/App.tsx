@@ -320,6 +320,10 @@ export function App({ installer }: { installer: Installer }) {
     (state.screen.step === 'verify' && !state.screen.checking)
   );
   const openDialog = (entry: DialogEntry) => setDialog({ entry, open: true });
+  const reviewUninstall = state.screen.step === 'welcome' && state.screen.reviewUninstall;
+  useEffect(() => {
+    if (reviewUninstall) setDialog({ entry: 'uninstall', open: true });
+  }, [reviewUninstall]);
   const needsHelp = state.screen.step === 'error' || (state.screen.step === 'environment'
     && (state.screen.error || state.screen.checks?.some(check => check.status === 'fail')));
   const showSelfUpdate = !!state.selfUpdate?.enabled && state.selfUpdate.has_update &&

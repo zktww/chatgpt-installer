@@ -45,6 +45,28 @@ pub struct Pending {
     pub time: u64,
 }
 
+impl Pending {
+    pub fn is_native(&self) -> bool {
+        architecture(None).is_ok_and(|arch| self.arch == arch)
+    }
+
+    pub fn is_recent(&self, now: u64) -> bool {
+        const GRACE_SECS: u64 = 24 * 60 * 60;
+        now.checked_sub(self.time)
+            .is_some_and(|age| age < GRACE_SECS)
+    }
+
+    pub(crate) fn clear_if_matches(&self, settings: &mut Value) {
+        if pending_from(settings, &self.directory).as_ref() == Some(self) {
+            settings["pending"] = Value::Null;
+        }
+    }
+}
+
+pub fn clear_matching_pending(app: &AppHandle, job: &Pending) -> Result<(), AppError> {
+    settings::update_settings(app, |v| job.clear_if_matches(v))
+}
+
 pub fn remember(app: &AppHandle, arch: &str, mode: &str, phase: &str) {
     if let Ok(directory) = cmds::pkg_dir(app) {
         let entry = Pending {
@@ -222,19 +244,25 @@ pub(crate) fn cache_file_size(path: &Path) -> Result<Option<u64>, AppError> {
 }
 pub(crate) fn clean(dir: &Path, arch: &str, parts: bool) -> Result<(), AppError> {
     let dest = dir.join(msix_filename_for_arch(architecture(Some(arch))?).unwrap());
-    let paths = if parts {
-        vec![
-            dest.with_extension("part"),
-            dest.with_extension("part.etag"),
-            download::segments_meta_path(&dest),
-        ]
-    } else {
-        vec![
-            dest.clone(),
-            dest.with_extension("etag"),
-            dest.with_extension("sha256"),
-        ]
-    };
+    if parts {
+        return clean_partial(&dest);
+    }
+    clean_files([
+        dest.clone(),
+        dest.with_extension("etag"),
+        dest.with_extension("sha256"),
+    ])
+}
+
+pub(crate) fn clean_partial(dest: &Path) -> Result<(), AppError> {
+    clean_files([
+        dest.with_extension("part"),
+        dest.with_extension("part.etag"),
+        download::segments_meta_path(dest),
+    ])
+}
+
+fn clean_files(paths: [PathBuf; 3]) -> Result<(), AppError> {
     // Validate the entire group before removing bytes or their metadata.
     for p in &paths {
         cache_file_size(p)?;
@@ -400,11 +428,7 @@ pub async fn tools_action(
                     .filter(|job| clears_task(job, arch, parts, had_partial));
                 clean(&dir, arch, parts)?;
                 if let Some(job) = task {
-                    settings::update_settings(&app, |v| {
-                        if pending_from(v, &dir).is_some_and(|current| current == job) {
-                            v["pending"] = Value::Null;
-                        }
-                    })?;
+                    clear_matching_pending(&app, &job)?;
                 }
             }
             _ => {
@@ -484,6 +508,25 @@ mod tests {
         }
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
         assert_eq!(fs::read(original).unwrap(), b"fixture");
+    }
+
+    #[test]
+    fn only_recent_native_jobs_block_scheduled_updates() {
+        let now = 100_000;
+        let mut job = Pending {
+            arch: architecture(None).unwrap().into(),
+            mode: "guided".into(),
+            phase: "verify".into(),
+            directory: PathBuf::new(),
+            time: now - 3600,
+        };
+        assert!(job.is_native() && job.is_recent(now));
+        for time in [now - 24 * 3600, now - 25 * 3600, now + 1] {
+            job.time = time;
+            assert!(!job.is_recent(now));
+        }
+        job.arch = if job.arch == "x64" { "arm64" } else { "x64" }.into();
+        assert!(!job.is_native());
     }
 
     #[test]

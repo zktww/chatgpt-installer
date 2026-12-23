@@ -47,7 +47,7 @@ function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: Entry
   const [path, setPath] = useState(state.directory ?? '');
   const [days, setDays] = useState(1);
   const [mode, setMode] = useState<AutoMode>('off');
-  const [removeData, setRemoveData] = useState(false);
+  const [uninstallConfirmed, setUninstallConfirmed] = useState(false);
   const [error, setError] = useState('');
   const [loadingAuto, setLoadingAuto] = useState(entry === 'settings' && state.autoUpdate === null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -88,7 +88,7 @@ function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: Entry
       setMode(state.autoUpdate?.mode ?? 'off');
       setDays(state.autoUpdate?.days ?? 1);
     }
-    if (next === 'uninstall') setRemoveData(false);
+    if (next === 'uninstall') setUninstallConfirmed(false);
     setPage(next);
   }
 
@@ -343,8 +343,8 @@ function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: Entry
         {page === 'uninstall' && (
           <>
             <p>{s.uninstallPageDesc}</p>
-            <Checkbox checked={removeData} onChange={(_, data) => setRemoveData(data.checked === true)}
-              label={s.removeDataLabel} />
+            <Checkbox checked={uninstallConfirmed} onChange={(_, data) => setUninstallConfirmed(data.checked === true)}
+              label={s.uninstallConfirmedLabel} />
           </>
         )}
         {error && <MessageBar intent="error"><MessageBarBody>{error}</MessageBarBody></MessageBar>}
@@ -391,9 +391,9 @@ function SettingsBody({ entry, installer, state, onClose, busy, setBusy }: Entry
               onClick={() => void saveAutoUpdate()}>{s.save}</Button>
           )}
           {page === 'uninstall' && (
-            <Button appearance="primary" className="danger-button" onClick={() => {
+            <Button appearance="primary" className="danger-button" disabled={!uninstallConfirmed} onClick={() => {
               onClose();
-              void installer.uninstall(removeData);
+              void installer.uninstall(uninstallConfirmed);
             }}>{s.confirmUninstall}</Button>
           )}
         </DialogActions>

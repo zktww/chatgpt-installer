@@ -159,6 +159,40 @@ test('bilingual zh and en dictionaries have identical key structure and types', 
   assert.deepEqual(zhShape, enShape);
 });
 
+test('opening the installer after a scheduled install retires the completed recovery action', async () => {
+  const app: Partial<AppInfo> = {
+    auto_update_running: true, skip_check: true,
+    pending: { mode: 'guided', phase: 'install', time: 1, directory: 'D:\\Cache', arch: 'x64' },
+  };
+  const { installer, emit } = createMockHarness({}, app);
+  await installer.start();
+  assert.equal(homeAction(installer.getSnapshot()), 'resume');
+  app.auto_update_running = false;
+  app.pending = null;
+  app.registered_version = '2.0.0.0';
+  emit('auto-update-show', {});
+  await tick();
+  assert.equal(homeAction(installer.getSnapshot()), 'open');
+});
+
+test('early fallback source and version survive the initial reply and cached completion', async () => {
+  const { installer, emit } = createMockHarness({
+    start_download: () => {
+      emit('download-source', { source: 'openai', version: '2.0.0.0', cached: true });
+      return { source: 'store', url: '', dest: 'ChatGPT-x64.msix', resumed_from: 0, total: 0, complete: false };
+    },
+  });
+  await installer.start();
+  await installer.checkEnvironment();
+  installer.enterDownload();
+  await tick();
+  emit('download-done', { total: 123 });
+  const { download } = installer.getSnapshot();
+  assert.equal(download.source, 'openai');
+  assert.equal(download.version, '2.0.0.0');
+  assert.equal(download.cached, true);
+});
+
 test('happy-path online check -> download -> pause/resume -> verify -> install -> complete', async () => {
   const { installer, emit } = createMockHarness();
   await installer.start();
@@ -588,6 +622,18 @@ test('repair requires an explicit continuation, even in quick mode', async () =>
   assert.ok(!calls.some(c => c.name === 'restart_elevated_cmd'));
 });
 
+test('uninstall requires fresh consent even after an elevated restart', async () => {
+  for (const resume of [null, 'uninstall', 'uninstall-data'] as const) {
+    const { installer, calls } = createMockHarness({ take_resume_action: () => resume });
+    await installer.start();
+    await installer.uninstall(false);
+    assert.equal(calls.filter(c => c.name === 'uninstall_package_cmd').length, 0);
+    const { screen } = installer.getSnapshot();
+    assert.ok(screen.step === 'welcome');
+    assert.equal(!!screen.reviewUninstall, !!resume);
+  }
+});
+
 test('uninstall failure never shows success and cleanup warnings remain visible', async () => {
   for (const failed of [true, false]) {
     const { installer } = createMockHarness({
@@ -618,7 +664,7 @@ test('uninstall failure and cancelled UAC discard delete permission and report t
     await installer.uninstall(true);
     if (elevation) {
       await installer.elevate();
-      assert.deepEqual(calls.find(c => c.name === 'restart_elevated_cmd')?.args, { action: 'uninstall-data' });
+      assert.deepEqual(calls.find(c => c.name === 'restart_elevated_cmd')?.args, { action: 'uninstall' });
     }
     const state = installer.getSnapshot();
     const { screen } = state;
