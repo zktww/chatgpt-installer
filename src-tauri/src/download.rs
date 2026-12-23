@@ -27,11 +27,13 @@ const MIN_PARALLEL_BYTES: u64 = 16 * 1024 * 1024;
 const READ_STALL_TIMEOUT: Duration = Duration::from_secs(25);
 /// 连续无有效进展时的最大自动重试次数（退避：1.5s → 3s → 6s）。
 const MAX_CONSECUTIVE_RETRIES: u32 = 3;
-/// 单次下载任务允许的累计自动重连上限，防止极端故障网络无限循环。
+/// 单个滑动进度窗口内的最大自动重连次数；每新增推进 4 MiB 净进度自动重置窗口。
 const MAX_TOTAL_RETRIES: u32 = 8;
+/// 极端摇摆网络下的全局自动重试硬上限，防止大文件持续微量推进时无限循环。
+const MAX_LIFETIME_RETRIES: u32 = 256;
 /// 单次尝试推进超过该字节数视为“有实质进展”，重置连续失败计数。
 const PROGRESS_RESET_BYTES: u64 = 512 * 1024;
-/// 单次尝试已稳定推进超过 4 MiB 时，偶发瞬断重试不永久削减并发连接数。
+/// 单轮尝试稳定推进超过 4 MiB 时保持/阶梯恢复并发连接数，并推进重试预算水位线。
 const KEEP_CONCURRENCY_BYTES: u64 = 4 * 1024 * 1024;
 /// 多线程模式下落盘保存 `.segments.json` 检查点的最小间隔。
 const CHECKPOINT_INTERVAL: Duration = Duration::from_millis(800);
@@ -132,8 +134,77 @@ struct DownloadStatus {
 struct Attempt<'a> {
     hooks: &'a DownloadHooks<'a>,
     retry: u32,
+    consecutive: u32,
     before: u64,
     recovering: AtomicBool,
+}
+
+struct RetryController {
+    max_connections: usize,
+    consecutive_retries: u32,
+    window_retries: u32,
+    total_retries: u32,
+    high_water: u64,
+}
+
+impl RetryController {
+    fn new(max_connections: usize) -> Self {
+        Self {
+            max_connections: max_connections.max(1),
+            consecutive_retries: 0,
+            window_retries: 0,
+            total_retries: 0,
+            high_water: 0,
+        }
+    }
+
+    fn latch_initial(&mut self, before: u64) {
+        if self.total_retries == 0 && before > self.high_water {
+            self.high_water = before;
+        }
+    }
+
+    fn record_progress(&mut self, after: u64, gained: u64, connections: &mut usize) {
+        if gained >= PROGRESS_RESET_BYTES {
+            self.consecutive_retries = 0;
+        }
+        if after.saturating_sub(self.high_water) >= KEEP_CONCURRENCY_BYTES {
+            self.high_water = after;
+            self.window_retries = 0;
+        }
+        if gained >= KEEP_CONCURRENCY_BYTES && *connections < self.max_connections {
+            *connections = (*connections * 2).min(self.max_connections);
+        }
+    }
+
+    fn is_exhausted(&self) -> bool {
+        self.consecutive_retries >= MAX_CONSECUTIVE_RETRIES
+            || self.window_retries >= MAX_TOTAL_RETRIES
+            || self.total_retries >= MAX_LIFETIME_RETRIES
+    }
+
+    fn tune_concurrency(&self, gained: u64, preserve: bool, connections: &mut usize) {
+        if !preserve && gained < KEEP_CONCURRENCY_BYTES {
+            *connections = (*connections / 2).max(1);
+        }
+    }
+
+    fn next_delay_ms(&self, fast_refresh: bool) -> u64 {
+        if cfg!(test) {
+            5
+        } else if fast_refresh {
+            200
+        } else {
+            1500u64 << self.consecutive_retries.min(2)
+        }
+    }
+
+    fn advance(&mut self) -> u32 {
+        self.consecutive_retries += 1;
+        self.window_retries += 1;
+        self.total_retries += 1;
+        self.window_retries
+    }
 }
 
 impl Attempt<'_> {
@@ -675,11 +746,12 @@ fn run_download_inner(
 ) -> Result<u64, AppError> {
     let client = crate::cdn::download_client()?;
     let mut cfg = cfg;
-    let mut consecutive_retries = 0u32;
+    let mut retry_ctrl = RetryController::new(cfg.connections);
     let mut force_single = cfg.connections <= 1;
     let mut attempt = Attempt {
         hooks,
         retry: 0,
+        consecutive: 0,
         before: 0,
         recovering: AtomicBool::new(false),
     };
@@ -690,6 +762,8 @@ fn run_download_inner(
             return Err(interrupted(hooks.state));
         }
         attempt.before = checkpoint(dest)?.bytes;
+        retry_ctrl.latch_initial(attempt.before);
+        attempt.consecutive = retry_ctrl.consecutive_retries;
         let result = if force_single {
             run_single_download_once(client, target, dest, &attempt, false)
         } else {
@@ -735,11 +809,9 @@ fn run_download_inner(
             0
         };
         let gained = after_bytes.saturating_sub(attempt.before);
-        if gained >= PROGRESS_RESET_BYTES {
-            consecutive_retries = 0;
-        }
-        if consecutive_retries >= MAX_CONSECUTIVE_RETRIES || attempt.retry >= MAX_TOTAL_RETRIES {
-            let retries = attempt.retry;
+        retry_ctrl.record_progress(after_bytes, gained, &mut cfg.connections);
+        if retry_ctrl.is_exhausted() {
+            let retries = retry_ctrl.total_retries;
             (hooks.on_log)(&format!(
                 "[download] exhausted {retries} retries: {}",
                 err.hint
@@ -750,16 +822,9 @@ fn run_download_inner(
             };
             return Err(err);
         }
-        if gained < KEEP_CONCURRENCY_BYTES {
-            cfg.connections = (cfg.connections / 2).max(1);
-        }
-        let delay_ms = if cfg!(test) {
-            5
-        } else {
-            1500u64 << consecutive_retries.min(2)
-        };
-        consecutive_retries += 1;
-        attempt.retry += 1;
+        retry_ctrl.tune_concurrency(gained, false, &mut cfg.connections);
+        let delay_ms = retry_ctrl.next_delay_ms(false);
+        attempt.retry = retry_ctrl.advance();
         attempt.report(phase, delay_ms, saved);
         (hooks.on_log)(&format!(
             "[download] transient stall/error (auto-retry {}/{} in {}ms, saved {} bytes): {}",
@@ -779,11 +844,12 @@ fn run_store_download_inner(
     let client = crate::store::store_download_client()?;
     let mut plan = initial_plan;
     let mut cfg = cfg;
-    let mut consecutive_retries = 0u32;
+    let mut retry_ctrl = RetryController::new(cfg.connections);
     let mut force_single = cfg.connections <= 1;
     let mut attempt = Attempt {
         hooks,
         retry: 0,
+        consecutive: 0,
         before: 0,
         recovering: AtomicBool::new(false),
     };
@@ -800,6 +866,8 @@ fn run_store_download_inner(
             return Err(interrupted(hooks.state));
         }
         attempt.before = checkpoint(dest)?.bytes;
+        retry_ctrl.latch_initial(attempt.before);
+        attempt.consecutive = retry_ctrl.consecutive_retries;
         let result = {
             let target = ActiveTarget::Store { plan: &plan };
             if force_single {
@@ -828,18 +896,24 @@ fn run_store_download_inner(
             }
         };
 
-        let (phase, mut err, url_refreshed_only) = match result {
+        let failure = match result {
             Ok(bytes) => return Ok(bytes),
             Err(AttemptFailure::Terminal(err)) => return Err(err),
-            Err(AttemptFailure::Restart(err)) => (DownloadPhase::Restarting, err, false),
-            Err(AttemptFailure::Transient(err)) => (DownloadPhase::Retrying, err, false),
-            Err(AttemptFailure::AuthExpired(auth_err)) => {
-                if hooks.state.cancel.load(Ordering::SeqCst) {
-                    return Err(interrupted(hooks.state));
-                }
-                if consecutive_retries >= MAX_CONSECUTIVE_RETRIES
-                    || attempt.retry >= MAX_TOTAL_RETRIES
-                {
+            Err(other) => other,
+        };
+        if hooks.state.cancel.load(Ordering::SeqCst) {
+            return Err(interrupted(hooks.state));
+        }
+        let mut progress = checkpoint(dest)?;
+        let gained = progress.bytes.saturating_sub(attempt.before);
+        retry_ctrl.record_progress(progress.bytes, gained, &mut cfg.connections);
+
+        let (phase, mut err, auth_refreshed) = match failure {
+            AttemptFailure::Terminal(err) => return Err(err),
+            AttemptFailure::Restart(err) => (DownloadPhase::Restarting, err, false),
+            AttemptFailure::Transient(err) => (DownloadPhase::Retrying, err, false),
+            AttemptFailure::AuthExpired(auth_err) => {
+                if retry_ctrl.is_exhausted() {
                     (DownloadPhase::Retrying, auth_err, false)
                 } else {
                     (hooks.on_log)(
@@ -861,11 +935,13 @@ fn run_store_download_inner(
                                 (DownloadPhase::Retrying, auth_err, true)
                             } else {
                                 discard_corrupt_part(dest);
+                                progress = Checkpoint::default();
+                                retry_ctrl.high_water = 0;
                                 (hooks.on_log)(&format!(
                                     "[download] Store package updated to {} during refresh; restarting cleanly",
                                     plan.catalog.package_full_name
                                 ));
-                                (DownloadPhase::Restarting, auth_err, false)
+                                (DownloadPhase::Restarting, auth_err, true)
                             }
                         }
                         Err(refresh_err) if refresh_err.code == "PACKAGE_VERSION_CHANGED" => {
@@ -880,20 +956,14 @@ fn run_store_download_inner(
         if hooks.state.cancel.load(Ordering::SeqCst) {
             return Err(interrupted(hooks.state));
         }
-        let progress = checkpoint(dest)?;
-        let after_bytes = progress.bytes;
         let expected_tag = plan.checkpoint_prefix();
         let saved = if progress.tag.as_deref() != Some(expected_tag.as_str()) {
             0
         } else {
-            after_bytes
+            progress.bytes
         };
-        let gained = after_bytes.saturating_sub(attempt.before);
-        if gained >= PROGRESS_RESET_BYTES {
-            consecutive_retries = 0;
-        }
-        if consecutive_retries >= MAX_CONSECUTIVE_RETRIES || attempt.retry >= MAX_TOTAL_RETRIES {
-            let retries = attempt.retry;
+        if retry_ctrl.is_exhausted() {
+            let retries = retry_ctrl.total_retries;
             (hooks.on_log)(&format!(
                 "[download] Store download exhausted {retries} retries: {}",
                 err.hint
@@ -904,18 +974,9 @@ fn run_store_download_inner(
             };
             return Err(err);
         }
-        if !url_refreshed_only && gained < KEEP_CONCURRENCY_BYTES {
-            cfg.connections = (cfg.connections / 2).max(1);
-        }
-        let delay_ms = if cfg!(test) {
-            5
-        } else if url_refreshed_only {
-            200
-        } else {
-            1500u64 << consecutive_retries.min(2)
-        };
-        consecutive_retries += 1;
-        attempt.retry += 1;
+        retry_ctrl.tune_concurrency(gained, auth_refreshed, &mut cfg.connections);
+        let delay_ms = retry_ctrl.next_delay_ms(auth_refreshed);
+        attempt.retry = retry_ctrl.advance();
         attempt.report(phase, delay_ms, saved);
         (hooks.on_log)(&format!(
             "[download] Store retry {}/{} in {}ms (saved {} bytes): {}",

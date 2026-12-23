@@ -6,12 +6,47 @@ pub(super) enum ParallelOutcome {
     Failed(AttemptFailure),
 }
 
+/// 单个分片工作线程在断流或瞬断时的独立原地重连上限（不打断其余正常流式线程）。
+const MAX_SEGMENT_RETRIES: u32 = 3;
+/// 单次分片尝试推进达到该字节数时重置该分片的本地重连计数。
+const SEGMENT_PROGRESS_RESET_BYTES: u64 = 256 * 1024;
+
 enum WorkerOutcome {
     Done,
     Aborted,
     FallbackSingle,
     VersionChanged,
     Failed(AttemptFailure),
+}
+
+fn cancelled_worker(state: &DownloadState) -> WorkerOutcome {
+    let err = interrupted(state);
+    WorkerOutcome::Failed(AttemptFailure::Terminal(err))
+}
+
+fn wait_segment_retry_or_abort(
+    state: &DownloadState,
+    abort_flag: &AtomicBool,
+    delay: Duration,
+) -> Result<(), WorkerOutcome> {
+    let start = Instant::now();
+    while start.elapsed() < delay {
+        if state.cancel.load(Ordering::SeqCst) {
+            return Err(cancelled_worker(state));
+        }
+        if abort_flag.load(Ordering::Acquire) {
+            return Err(WorkerOutcome::Aborted);
+        }
+        let remain = delay.saturating_sub(start.elapsed());
+        std::thread::sleep(remain.min(Duration::from_millis(50)));
+    }
+    if state.cancel.load(Ordering::SeqCst) {
+        return Err(cancelled_worker(state));
+    }
+    if abort_flag.load(Ordering::Acquire) {
+        return Err(WorkerOutcome::Aborted);
+    }
+    Ok(())
 }
 
 pub(super) fn partition_range(start_offset: u64, total: u64, parts: usize) -> Vec<SegmentRecord> {
@@ -223,8 +258,8 @@ pub(super) fn run_parallel_or_fallback(
     let meta_path = segments_meta_path(dest);
     // A temporary probe failure says nothing about range support. Retry the
     // checkpoint first, but still allow GET-only hosts on the last attempt.
-    let retry_probe =
-        || attempt.before > 0 && attempt.retry < MAX_CONSECUTIVE_RETRIES && meta_path.is_file();
+    let has_progress = attempt.before > 0 && attempt.consecutive < MAX_CONSECUTIVE_RETRIES;
+    let retry_probe = || has_progress && meta_path.is_file();
     let ParallelProbe {
         total,
         checkpoint_tag: etag,
@@ -332,7 +367,7 @@ pub(super) fn run_parallel_or_fallback(
                 return WorkerOutcome::Aborted;
             }
             if hooks.state.cancel.load(Ordering::SeqCst) {
-                return WorkerOutcome::Failed(AttemptFailure::Terminal(interrupted(hooks.state)));
+                return cancelled_worker(hooks.state);
             }
             let idx = next.fetch_add(1, Ordering::Relaxed);
             let Some(seg) = segments.get(idx) else {
@@ -341,30 +376,80 @@ pub(super) fn run_parallel_or_fallback(
             if seg.cursor.load(Ordering::Acquire) >= seg.end {
                 continue;
             }
-            let result = download_segment_once(
-                seg,
-                client,
-                target,
-                &etag,
-                wire_etag.as_deref(),
-                total,
-                &file,
-                &segments,
-                &meta_path,
-                &downloaded_total,
-                &abort_flag,
-                &progress_gate,
-                &checkpoint_gate,
-                attempt,
-            );
-            if !matches!(result, WorkerOutcome::Done) {
-                // Only the first failed worker owns the error. Siblings exiting early
-                // must never turn a retry/fallback into a user cancellation.
-                return if abort_flag.swap(true, Ordering::AcqRel) {
-                    WorkerOutcome::Aborted
-                } else {
-                    result
+            let mut local_retries = 0u32;
+            loop {
+                let before_seg = seg.cursor.load(Ordering::Acquire);
+                if before_seg >= seg.end {
+                    break;
+                }
+                let result = download_segment_once(
+                    seg,
+                    client,
+                    target,
+                    &etag,
+                    wire_etag.as_deref(),
+                    total,
+                    &file,
+                    &segments,
+                    &meta_path,
+                    &downloaded_total,
+                    &abort_flag,
+                    &progress_gate,
+                    &checkpoint_gate,
+                    attempt,
+                );
+                if matches!(result, WorkerOutcome::Done) {
+                    break;
+                }
+                if hooks.state.cancel.load(Ordering::SeqCst) {
+                    abort_flag.store(true, Ordering::Release);
+                    return cancelled_worker(hooks.state);
+                }
+                if abort_flag.load(Ordering::Acquire) {
+                    return WorkerOutcome::Aborted;
+                }
+                let WorkerOutcome::Failed(AttemptFailure::Transient(err)) = result else {
+                    // Only the first failed worker owns the error. Siblings exiting early
+                    // must never turn a retry/fallback into a user cancellation.
+                    return if abort_flag.swap(true, Ordering::AcqRel) {
+                        WorkerOutcome::Aborted
+                    } else {
+                        result
+                    };
                 };
+                let after_seg = seg.cursor.load(Ordering::Acquire);
+                if let Ok(mut last_ckpt) = checkpoint_gate.try_lock() {
+                    if after_seg > before_seg {
+                        let _ = save_segments_checkpoint(&meta_path, total, &etag, &segments);
+                        *last_ckpt = Instant::now();
+                    }
+                }
+                if after_seg.saturating_sub(before_seg) >= SEGMENT_PROGRESS_RESET_BYTES {
+                    local_retries = 0;
+                }
+                local_retries += 1;
+                if local_retries > MAX_SEGMENT_RETRIES {
+                    let failed = WorkerOutcome::Failed(AttemptFailure::Transient(err));
+                    return if abort_flag.swap(true, Ordering::AcqRel) {
+                        WorkerOutcome::Aborted
+                    } else {
+                        failed
+                    };
+                }
+                let delay_ms = if cfg!(test) {
+                    20u64 << (local_retries - 1).min(2)
+                } else {
+                    1000u64 << (local_retries - 1).min(2)
+                };
+                (hooks.on_log)(&format!(
+                    "[download] segment {} retry {}/{MAX_SEGMENT_RETRIES} in {}ms ({} / {} bytes): {}",
+                    idx, local_retries, delay_ms, after_seg, seg.end, err
+                ));
+                let delay = Duration::from_millis(delay_ms);
+                let wait = wait_segment_retry_or_abort(hooks.state, &abort_flag, delay);
+                if let Err(aborted) = wait {
+                    return aborted;
+                }
             }
         }
     };

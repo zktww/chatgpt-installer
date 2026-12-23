@@ -991,3 +991,206 @@ fn slow_trickle_exceeds_per_read_timeout_and_800mb_packages_use_full_8_worker_8m
     assert_eq!(body, b"aaaabbbbccccddddeeee");
     server.join().unwrap();
 }
+
+fn read_request_range(stream: &std::net::TcpStream) -> Option<(usize, usize)> {
+    let mut reader = BufReader::new(stream);
+    let mut range = None;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.eq_ignore_ascii_case("range") {
+                if let Some(span) = v.trim().strip_prefix("bytes=") {
+                    if let Some((s, e)) = span.split_once('-') {
+                        let start = s.parse::<usize>().ok();
+                        let end = e.parse::<usize>().ok();
+                        range = start.zip(end);
+                    }
+                }
+            }
+        }
+    }
+    range
+}
+
+#[test]
+fn single_segment_transient_drops_reconnect_locally_without_aborting_swarm() {
+    let data: Arc<Vec<u8>> = Arc::new((0..1_200_000u32).map(|i| (i % 251) as u8).collect());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/store.msix", listener.local_addr().unwrap());
+    let seg0_hits = Arc::new(AtomicUsize::new(0));
+    let seg0_srv = Arc::clone(&seg0_hits);
+    let srv_data = Arc::clone(&data);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let data = Arc::clone(&srv_data);
+            let hits = Arc::clone(&seg0_srv);
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let Some((start, end)) = read_request_range(&stream) else {
+                    return;
+                };
+                let total = data.len();
+                let end = end.min(total - 1);
+                if end > 0 && start < 300_000 {
+                    let hit = hits.fetch_add(1, Ordering::SeqCst);
+                    if matches!(hit, 0 | 1 | 3) {
+                        let _ = write!(stream, "HTTP/1.1 {UNAVAILABLE}");
+                        return;
+                    }
+                    if hit == 2 {
+                        let len = end - start + 1;
+                        let hdr = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total}\r\nConnection: close\r\n\r\n"
+                        );
+                        let _ = stream.write_all(hdr.as_bytes());
+                        let _ = stream.write_all(&data[start..start + 270_000]);
+                        let _ = stream.flush();
+                        let _ = stream.shutdown(std::net::Shutdown::Write);
+                        std::thread::sleep(Duration::from_millis(30));
+                        return;
+                    }
+                    assert_eq!(start, 270_000);
+                }
+                let slice = &data[start..=end];
+                let len = slice.len();
+                let hdr = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {len}\r\nContent-Range: bytes {start}-{end}/{total}\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(hdr.as_bytes());
+                let _ = stream.write_all(slice);
+            });
+        }
+    });
+
+    let plan = make_store_plan(url, "26.1218.5643.0", &data);
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("ChatGPT-x64.msix");
+    let outer_statuses = Mutex::new(Vec::new());
+    let logs = Mutex::new(Vec::new());
+    let hooks = DownloadHooks {
+        state: &DownloadState::default(),
+        on_progress: &|_| {},
+        on_status: &|ev| outer_statuses.lock().unwrap().push(ev.phase),
+        on_log: &|line| logs.lock().unwrap().push(line.to_string()),
+    };
+    let cfg = ParallelConfig {
+        connections: 4,
+        min_parallel_bytes: 64 * 1024,
+    };
+    let written = run_store_download_inner(
+        plan,
+        &|| panic!("unexpected URL refresh"),
+        &dest,
+        &hooks,
+        cfg,
+    )
+    .unwrap();
+
+    assert_eq!(written, data.len() as u64);
+    assert_eq!(fs::read(&dest).unwrap(), *data);
+    assert!(outer_statuses.lock().unwrap().is_empty());
+    assert_eq!(seg0_hits.load(Ordering::SeqCst), 5);
+    let logs = logs.lock().unwrap();
+    let starts = logs.iter().filter(|l| l.contains("range mode")).count();
+    assert_eq!(starts, 1);
+    assert!(logs.iter().any(|l| l.contains("segment 0 retry")));
+}
+
+#[test]
+fn sliding_retry_budget_recovers_concurrency_and_protects_sparse_probes() {
+    let mib = 1024 * 1024u64;
+    let mut ctrl = RetryController::new(8);
+    let mut conns = 8usize;
+    ctrl.latch_initial(0);
+
+    // Two low-progress outer blips step concurrency down 8 -> 4 -> 2.
+    for expected in [4, 2] {
+        ctrl.record_progress(0, 0, &mut conns);
+        assert!(!ctrl.is_exhausted());
+        ctrl.tune_concurrency(0, false, &mut conns);
+        assert_eq!(conns, expected);
+        ctrl.advance();
+    }
+    assert_eq!(ctrl.window_retries, 2);
+
+    // Sustained >= 4 MiB rounds step concurrency back up 2 -> 4 -> 8 and reset window.
+    let mut saved = 0u64;
+    for expected in [4, 8] {
+        saved += 8 * mib;
+        ctrl.record_progress(saved, 8 * mib, &mut conns);
+        assert_eq!(ctrl.window_retries, 0);
+        assert_eq!(ctrl.consecutive_retries, 0);
+        ctrl.tune_concurrency(8 * mib, false, &mut conns);
+        assert_eq!(conns, expected);
+        assert_eq!(ctrl.advance(), 1);
+    }
+
+    // Large 850+ MiB transfer survives > 8 outer interruptions when making real progress.
+    for _ in 0..20 {
+        saved += 40 * mib;
+        ctrl.record_progress(saved, 40 * mib, &mut conns);
+        assert!(!ctrl.is_exhausted());
+        ctrl.tune_concurrency(40 * mib, false, &mut conns);
+        assert_eq!(conns, 8);
+        ctrl.advance();
+    }
+    assert!(ctrl.total_retries > MAX_TOTAL_RETRIES);
+
+    // Adversarial flip-flopping (600 KiB -> reset to 0) cannot reset high-water window.
+    for _ in 1..MAX_TOTAL_RETRIES {
+        ctrl.record_progress(600 * 1024, 600 * 1024, &mut conns);
+        assert!(!ctrl.is_exhausted());
+        ctrl.advance();
+    }
+    ctrl.record_progress(600 * 1024, 600 * 1024, &mut conns);
+    assert!(ctrl.is_exhausted());
+
+    // Sparse checkpoint after >= 3 prior outer retries still retries transient Store probe
+    // instead of collapsing to single-stream fallback when consecutive == 0.
+    let payload = [0x5Au8; 16];
+    let (probe_url, srv) = scripted_server(vec![("range: bytes=0-0", UNAVAILABLE)]);
+    let plan = make_store_plan(probe_url, "26.1218.5643.0", &payload);
+    let tmp = tempfile::tempdir().unwrap();
+    let dest = tmp.path().join("sparse.msix");
+    fs::write(dest.with_extension("part"), b"01......89abcdef").unwrap();
+    let tag = plan.checkpoint_prefix();
+    fs::write(dest.with_extension("part.etag"), &tag).unwrap();
+    let mut segments = partition_range(0, 16, 2);
+    segments[0].cursor = 2;
+    segments[1].cursor = 16;
+    let meta = SegmentsMeta {
+        total: 16,
+        etag: tag,
+        segments,
+    };
+    let meta_bytes = serde_json::to_vec(&meta).unwrap();
+    fs::write(segments_meta_path(&dest), &meta_bytes).unwrap();
+
+    let state = DownloadState::default();
+    let hooks = DownloadHooks {
+        state: &state,
+        on_progress: &|_| {},
+        on_status: &|_| {},
+        on_log: &|_| {},
+    };
+    let attempt = Attempt {
+        hooks: &hooks,
+        retry: 5,
+        consecutive: 0,
+        before: 10,
+        recovering: AtomicBool::new(false),
+    };
+    let client = crate::store::store_download_client().unwrap();
+    let target = ActiveTarget::Store { plan: &plan };
+    let cfg = ParallelConfig {
+        connections: 4,
+        min_parallel_bytes: 1,
+    };
+    let outcome = run_parallel_or_fallback(client, target, &dest, &attempt, cfg);
+    assert!(matches!(outcome, ParallelOutcome::Failed(AttemptFailure::Transient(_))));
+    assert_eq!(fs::read(segments_meta_path(&dest)).unwrap(), meta_bytes);
+    srv.join().unwrap();
+}
