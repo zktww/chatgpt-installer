@@ -2,11 +2,11 @@
 
 An independent, open-source Windows installer. It compares the latest official ChatGPT desktop release across OpenAI's CDN and Microsoft Store, verifies the package locally on your PC, and installs or updates it without opening the Microsoft Store app. The project is unaffiliated with OpenAI and Microsoft.
 
-[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.9.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller?lang=en) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
+[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.10.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller?lang=en) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
 
 [简体中文](README.md) · **English** · [Official Website](https://installer.zktww.cn/en/) · [Installation guides](https://installer.zktww.cn/en/#guides) · [Direct Portable Download (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [Quick Start](#quick-start) · [Common Error Codes](#common-error-codes) · [Issues](../../issues)
 
-**[What's new in v1.9.1](docs/release-notes-v1.9.1.md#english)** · Eliminates 30-second wall-clock segment cutoffs and switches to independent `HTTP/1.1` multi-TCP connections with `8 MiB` dynamic ranges for faster, uninterrupted downloads across cold CDN edges and throttled links.
+**[What's new in v1.10.0](docs/release-notes-v1.10.0.md#english)** · Adds an in-app 6-connection installer updater backed by Cloudflare Edge Range caching, hardens resume file-lock safety and 200 ms header-wait pausing, and introduces explicit all-user uninstall confirmation, PowerShell typographic-quote escaping, and cross-integrity session locking.
 
 ![The home screen offers Step by step, Local .msix, Download only and Install Now](website/assets/screenshot-home-en.png)
 
@@ -35,7 +35,7 @@ An independent, open-source Windows installer. It compares the latest official C
 >
 > **Architecture** Both helper EXEs are x64 programs. ARM64 PCs need x64 emulation to run the helper, which can download native ARM64 ChatGPT packages.
 >
-> **To upgrade the helper**, close the portable app and replace its EXE, or run the new setup wizard. You can keep ChatGPT installed. Both v1.9.1 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
+> **To upgrade the helper**, download and SHA-256 verify the latest build directly inside **Settings → Installer updates**, then close the portable app and replace its EXE or run the new setup wizard. You can keep ChatGPT installed. Both v1.10.0 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
 >
 > [SmartScreen and file checks](https://installer.zktww.cn/en/guides/smartscreen/) · [Upgrade guide](https://installer.zktww.cn/en/guides/update/)
 
@@ -126,7 +126,9 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 
 ---
 
-## Changes on main (unreleased)
+## Core Safeguards in v1.9 – v1.10
+
+- **In-app helper updates & edge acceleration.** Setup installations and portable copies without a confirmed signature can download the matching newer build over 6 parallel Range connections inside **Settings → Installer updates** (Cloudflare Edge `/dl/*` primary with GitHub Releases fallback), automatically verify `SHA256SUMS.txt`, and reveal the file in Explorer. Signed portable copies running without elevation can update in place after signer, version and checksum checks. Elevated sessions show manual instructions.
 
 - **Uninstall confirmation.** Confirm removal of all users' local data before uninstalling. An elevated restart or retry requires fresh confirmation.
 - **Scheduled updates.** Manual tasks for the native architecture take priority for 24 hours. Expired and future-dated entries allow updates to proceed. A successful install clears only the matching expired entry.
@@ -134,12 +136,13 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 - **Installation scope.** Standard users register ChatGPT for their own account. Same-account administrators can choose Current user only or explicitly provision for all users. When using another administrator account, confirm provisioning or cancel. Check the target account after sign-in. The result shows the scope and whether the same version was already present.
 - **Deployment scripts.** Omitting `--scope` no longer provisions automatically. Use an elevated session and explicit `--scope=machine` for provisioning. Use `--scope=user` for idempotent per-user deployments.
 - **Local files.** Wait for verification before selecting or dropping a different file. Late results cannot replace the current screen.
-- **Helper updates.** Setup installations and portable copies without a confirmed signature offer the corresponding manual download. Signed portable copies running without elevation can update after the signer, version and checksum checks. Elevated sessions show manual instructions.
 - **Closing ChatGPT.** Elevation resets close permission. Save work in all sessions before confirming a machine-wide shutdown. Updates recheck the registered version immediately before deployment.
 - **Manual checks.** Open Settings → Installer updates even with startup alerts off. Retry a failed check without changing preferences. The release notes, checksums and download point to the same version. Scheduled copies direct you to update the original helper.
 - **Diagnostics.** Expand Helper and deployment details for signature, account type, provisioning, last deployment scope and recent error codes. Standard users skip machine provisioning queries.
 
-## Downloads and installation in v1.9.1
+## Downloads and installation in v1.10.0
+
+- Source probes, response header waits, and body streams all enforce a 25-second idle timeout while checking pause/cancel requests every 200 ms, and verify write/delete access to `.part.etag` and `.segments.json` before resizing `.part` so file-sharing locks never wipe partial progress.
 
 - Package downloads use up to 8 independent `HTTP/1.1` TCP connections with `8 MiB` dynamic ranges and a 25-second per-chunk stall watchdog (without a 30-second wall-clock cap), keeping throughput high and avoiding premature resets during cold CDN cache fills.
 

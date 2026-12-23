@@ -2,11 +2,11 @@
 
 独立开源的 Windows 安装助手。自动比对 OpenAI 官方 CDN 与 Microsoft Store 双官方源的最新版 ChatGPT 桌面应用，在本机完成四重数字签名校验后安装或更新，无需打开微软商店客户端。助手与 OpenAI、Microsoft 无隶属关系。
 
-[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.9.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
+[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.10.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
 
 **简体中文** · [English](README_EN.md) · [官方网站](https://installer.zktww.cn/?lang=zh) · [安装指南](https://installer.zktww.cn/?lang=zh#guides) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
-**[v1.9.1 更新说明](docs/release-notes-v1.9.1.md)** · 移除大文件下载默认的 30 秒总时长截断并启用独立 `HTTP/1.1` 多 TCP 连接与 `8 MiB` 细粒度分片，大幅提升国内 CDN 冷回源与限速链路下的下载速度和稳定性。
+**[v1.10.0 更新说明](docs/release-notes-v1.10.0.md)** · 新增应用内 6 线程高速自更新与 Cloudflare 边缘分片加速，加固断点续传文件锁保护与全阶段即时暂停，升级卸载数据删除知情确认、PowerShell 弯引号转义及跨权限会话互斥锁。
 
 ![安装助手首页，提供分步安装、安装本地包、仅下载和一键安装](website/assets/screenshot-home.png)
 
@@ -35,7 +35,7 @@
 >
 > **架构要求**　两种助手均为 x64 程序。ARM64 电脑需要系统支持 x64 模拟运行。助手可下载原生 ARM64 版 ChatGPT。
 >
-> **从旧版升级助手** 时，退出便携版后替换 EXE，或直接运行新版安装向导。无需卸载 ChatGPT。v1.9.1 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
+> **从旧版升级助手** 时，可在「设置 → 助手更新」直接高速分片下载并自动校验新版，退出便携版后替换 EXE 或运行新版安装向导，无需卸载 ChatGPT。v1.10.0 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
 >
 > [SmartScreen 提示与文件校验](https://installer.zktww.cn/guides/smartscreen/) · [升级指南](https://installer.zktww.cn/guides/update/)
 
@@ -131,7 +131,9 @@
 
 ---
 
-## main 开发版变化（尚未发布）
+## v1.9 – v1.10 核心更新与机制
+
+- **助手应用内升级与边缘加速**。安装向导版和未确认签名的便携版可在「设置 → 助手更新」通过 6 路分片高速下载对应新版并自动核对官方 `SHA256SUMS.txt`（优先走 Cloudflare 边缘镜像 `/dl/*`，失败自动回退 GitHub Releases），一键在资源管理器定位。普通权限下有有效签名的便携版可验证后原位更新。管理员模式会引导你退出提权或查看发布说明。
 
 - **卸载确认**。卸载前必须勾选确认删除所有用户的本地数据。提权重启或重试时需要重新确认。
 - **自动更新**。本机架构的手动任务在 24 小时内优先。过期任务或时间戳晚于当前时间的任务不会阻止更新，安装成功后只清除与原记录匹配的过期任务。
@@ -139,12 +141,13 @@
 - **安装范围**。普通权限仅为当前用户安装。同账户管理员可选择「仅当前用户」或「确认整机预置」。借用其他管理员账户时只能明确确认整机预置或取消。预置后请用目标账户登录 Windows 验证。完成页会注明实际范围及是否跳过了同版本安装。
 - **脚本兼容性**。省略 `--scope` 将不再自动预置。需要整机部署时请在管理员会话显式指定 `--scope=machine`。当前用户的重复部署建议指定 `--scope=user`。
 - **本地文件**。选择、拖放和校验串行处理，先完成当前校验再更换文件。离开校验页后，旧结果不会覆盖新页面。
-- **助手升级**。安装向导版和未确认签名的便携版提供对应的手动下载入口。普通权限下有有效签名的便携版可验证后更新，仍会核对新旧证书、版本与摘要。管理员模式会引导你退出提权或查看发布说明。
 - **提权与关闭确认**。提权后会重新检查运行状态。整机操作需要关闭应用时，请确认所有登录账户都已保存工作。更新前会再次确认当前账户仍注册了旧版本。
 - **检查助手更新**。即使关闭启动提醒，也能在「设置 → 助手更新」手动检查和重试。下载、发布说明和校验清单对应同一版本。计划任务副本会提示更新原助手。
 - **安装诊断**。展开「助手版本与部署记录」可查看签名、权限、预置状态、上次部署范围和最近失败代码。普通权限不查询整机预置。
 
-## v1.9.1 的下载与安装行为
+## v1.10.0 的下载与安装行为
+
+- 等待响应头、探测下载源与读取正文全程配备 25 秒空闲断流超时与 200 毫秒暂停检查；改动 `.part` 前先校验 `.part.etag` 写权限与 `.segments.json` 删除权限，避免文件被占用时误清空已下载分片。
 
 - 双源大文件下载强制使用独立 `HTTP/1.1` 多 TCP 连接与 `8 MiB` 细粒度分片（最多 8 路并发），并通过 25 秒逐块空闲看门狗替代固定总时长上限，避免国内边缘节点首次冷回源或单路限速时被中断降速。
 
