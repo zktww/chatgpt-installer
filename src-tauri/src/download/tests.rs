@@ -1190,7 +1190,10 @@ fn sliding_retry_budget_recovers_concurrency_and_protects_sparse_probes() {
         min_parallel_bytes: 1,
     };
     let outcome = run_parallel_or_fallback(client, target, &dest, &attempt, cfg);
-    assert!(matches!(outcome, ParallelOutcome::Failed(AttemptFailure::Transient(_))));
+    assert!(matches!(
+        outcome,
+        ParallelOutcome::Failed(AttemptFailure::Transient(_))
+    ));
     assert_eq!(fs::read(segments_meta_path(&dest)).unwrap(), meta_bytes);
     srv.join().unwrap();
 }
