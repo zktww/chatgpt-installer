@@ -1,0 +1,272 @@
+import { GET as handleLatest } from './api/latest.mjs';
+import { GET as handleDownloadGet, HEAD as handleDownloadHead } from './api/download.mjs';
+import { GET as handleIndexNow } from './api/indexnow.mjs';
+
+const REPO_RAW_ASSETS_BASE = 'https://raw.githubusercontent.com/zktww/chatgpt-installer/main/website';
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'X-Frame-Options': 'SAMEORIGIN',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+};
+
+const DL_ROUTES = {
+  '/dl/chatgpt-installer.exe': {
+    kind: 'portable',
+    contentType: 'application/octet-stream',
+    assetName: () => 'chatgpt-installer.exe',
+    disposition: () => 'attachment; filename="chatgpt-installer.exe"',
+  },
+  '/dl/chatgpt-installer-setup.exe': {
+    kind: 'setup',
+    contentType: 'application/octet-stream',
+    assetName: (ver) => `chatgpt-installer_${ver}_x64-setup.exe`,
+    disposition: (ver) => `attachment; filename="chatgpt-installer_${ver}_x64-setup.exe"`,
+  },
+  '/dl/SHA256SUMS.txt': {
+    kind: 'checksums',
+    contentType: 'text/plain; charset=utf-8',
+    assetName: () => 'SHA256SUMS.txt',
+    disposition: () => 'inline; filename="SHA256SUMS.txt"',
+  },
+};
+
+const ASSET_CONTENT_TYPES = {
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.svg': 'image/svg+xml',
+};
+
+const ROOT_STATIC_CONTENT_TYPES = {
+  '/styles.css': 'text/css; charset=utf-8',
+  '/guides.css': 'text/css; charset=utf-8',
+  '/app.js': 'application/javascript; charset=utf-8',
+  '/llms.txt': 'text/plain; charset=utf-8',
+  '/robots.txt': 'text/plain; charset=utf-8',
+  '/sitemap.txt': 'text/plain; charset=utf-8',
+  '/sitemap.xml': 'application/xml; charset=utf-8',
+};
+
+const HTML_DIR_RE = /^(?:\/en)?(?:\/guides\/[a-z0-9-]+)?\/$/;
+const HTML_NO_SLASH_RE = /^(?:\/en(?:\/guides\/[a-z0-9-]+)?|\/guides\/[a-z0-9-]+)$/;
+const HTML_INDEX_RE = /^(?:\/en)?(?:\/guides\/[a-z0-9-]+)?\/index\.html$/;
+
+function withSecurityHeaders(response, extraHeaders = null) {
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+    if (!headers.has(key)) headers.set(key, value);
+  }
+  if (extraHeaders) {
+    for (const [key, value] of Object.entries(extraHeaders)) {
+      headers.set(key, value);
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+function forwardRequest(request, targetUrl) {
+  return new Request(targetUrl, {
+    method: request.method,
+    headers: request.headers,
+    redirect: 'manual',
+    signal: request.signal,
+  });
+}
+
+function resolveFallbackTarget(pathname) {
+  if (pathname === '/' || HTML_DIR_RE.test(pathname)) {
+    return {
+      repoPath: `${pathname}index.html`,
+      contentType: 'text/html; charset=utf-8',
+      ttl: 60,
+      cacheControl: 'public, max-age=60, s-maxage=60, stale-while-revalidate=3600',
+    };
+  }
+  const rootType = ROOT_STATIC_CONTENT_TYPES[pathname];
+  if (rootType) {
+    return {
+      repoPath: pathname,
+      contentType: rootType,
+      ttl: 60,
+      cacheControl: 'public, max-age=60, s-maxage=60, stale-while-revalidate=3600',
+    };
+  }
+  const assetPath = pathname === '/favicon.ico' ? '/assets/favicon.ico' : pathname;
+  const dot = assetPath.lastIndexOf('.');
+  const ext = dot >= 0 ? assetPath.slice(dot).toLowerCase() : '';
+  const contentType = ASSET_CONTENT_TYPES[ext];
+  if (contentType && /^\/assets\/[a-z0-9._-]+$/i.test(assetPath)) {
+    return {
+      repoPath: assetPath,
+      contentType,
+      ttl: 604800,
+      cacheControl: 'public, max-age=604800, s-maxage=604800, stale-while-revalidate=86400',
+    };
+  }
+  return null;
+}
+
+async function serveFallbackStaticAsset(request, pathname) {
+  const target = resolveFallbackTarget(pathname);
+  if (!target) return null;
+  const upstream = await fetch(`${REPO_RAW_ASSETS_BASE}${target.repoPath}`, {
+    method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+    headers: { 'User-Agent': 'chatgpt-installer-cf-worker/1.0' },
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: { '200-299': target.ttl, '404': 15, '500-599': 0 },
+    },
+    signal: request.signal,
+  });
+  if (!upstream.ok) return null;
+  const headers = {
+    'Content-Type': target.contentType,
+    'Cache-Control': target.cacheControl,
+  };
+  const etag = upstream.headers.get('etag');
+  if (etag) headers.ETag = etag;
+  return withSecurityHeaders(
+    new Response(request.method === 'HEAD' ? null : upstream.body, {
+      status: 200,
+      headers,
+    }),
+  );
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const { pathname } = url;
+
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return withSecurityHeaders(new Response('Method Not Allowed', {
+        status: 405,
+        headers: { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' },
+      }));
+    }
+
+    try {
+      // 1. Live release & dual-source ChatGPT version metadata API
+      if (pathname === '/api/latest') {
+        const res = await handleLatest(request);
+        if (request.method === 'HEAD') {
+          return withSecurityHeaders(new Response(null, { status: res.status, headers: res.headers }));
+        }
+        return withSecurityHeaders(res);
+      }
+
+      // 2. Direct /api/download or friendly /dl/* endpoints
+      const dlRoute = DL_ROUTES[pathname];
+      if (dlRoute || pathname === '/api/download') {
+        const version = url.searchParams.get('version');
+        if (dlRoute && version && /^\d+\.\d+\.\d+$/.test(version) && env?.ASSETS) {
+          const stagedUrl = new URL(`/_dl/v${version}/${dlRoute.assetName(version)}`, url.origin);
+          const stagedRes = await env.ASSETS.fetch(forwardRequest(request, stagedUrl));
+          if (stagedRes.status !== 404) {
+            return withSecurityHeaders(stagedRes, {
+              'Content-Type': dlRoute.contentType,
+              'Content-Disposition': dlRoute.disposition(version),
+              'Cache-Control': 'public, max-age=31536000, immutable',
+            });
+          }
+        }
+
+        const apiUrl = new URL('/api/download', url.origin);
+        if (dlRoute) {
+          apiUrl.searchParams.set('kind', dlRoute.kind);
+          if (version !== null) apiUrl.searchParams.set('version', version);
+        } else {
+          apiUrl.search = url.search;
+        }
+        const proxiedReq = forwardRequest(request, apiUrl);
+        const res = request.method === 'HEAD'
+          ? await handleDownloadHead(proxiedReq)
+          : await handleDownloadGet(proxiedReq);
+        return withSecurityHeaders(res);
+      }
+
+      // 3. IndexNow ownership verification (/:32hex.txt or /api/indexnow)
+      const indexNowMatch = pathname.match(/^\/([a-f0-9]{32})\.txt$/);
+      if (indexNowMatch || pathname === '/api/indexnow') {
+        const verifyUrl = new URL('/api/indexnow', url.origin);
+        if (indexNowMatch) {
+          verifyUrl.searchParams.set('key', indexNowMatch[1]);
+        } else {
+          verifyUrl.search = url.search;
+        }
+        return withSecurityHeaders(handleIndexNow(forwardRequest(request, verifyUrl)));
+      }
+
+      // 4. Legacy Vercel Web Analytics script shim (prevents 404 console noise on Cloudflare)
+      if (pathname === '/_vercel/insights/script.js') {
+        return withSecurityHeaders(new Response(
+          request.method === 'HEAD' ? null : '/* Cloudflare Workers Edge */\n',
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/javascript; charset=utf-8',
+              'Cache-Control': 'public, max-age=86400',
+            },
+          },
+        ));
+      }
+
+      // 5. Root /favicon.ico -> /assets/favicon.ico
+      if (pathname === '/favicon.ico' && env?.ASSETS) {
+        const iconRes = await env.ASSETS.fetch(forwardRequest(request, new URL('/assets/favicon.ico', url.origin)));
+        if (iconRes.status !== 404) {
+          return withSecurityHeaders(iconRes, {
+            'Cache-Control': 'public, max-age=604800, stale-while-revalidate=86400',
+          });
+        }
+      }
+
+      // 6. Static Assets binding (HTML, CSS, JS, sitemaps, icons, staged downloads)
+      if (env?.ASSETS) {
+        const assetRes = await env.ASSETS.fetch(request);
+        if (assetRes.status !== 404) {
+          return withSecurityHeaders(assetRes);
+        }
+      }
+
+      // 7. Canonical trailing-slash normalization & edge-cached GitHub main fallback
+      if (HTML_NO_SLASH_RE.test(pathname)) {
+        return withSecurityHeaders(Response.redirect(`${url.origin}${pathname}/${url.search}`, 308));
+      }
+      if (pathname === '/index.html' || HTML_INDEX_RE.test(pathname)) {
+        return withSecurityHeaders(Response.redirect(`${url.origin}${pathname.slice(0, -10)}${url.search}`, 308));
+      }
+      const fallbackAsset = await serveFallbackStaticAsset(request, pathname);
+      if (fallbackAsset) return fallbackAsset;
+
+      return withSecurityHeaders(new Response('Not Found', {
+        status: 404,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'public, max-age=60',
+        },
+      }));
+    } catch (error) {
+      console.error(JSON.stringify({
+        message: 'unhandled worker error',
+        method: request.method,
+        path: pathname,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+      return withSecurityHeaders(new Response('Internal Server Error', {
+        status: 500,
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-store',
+        },
+      }));
+    }
+  },
+};

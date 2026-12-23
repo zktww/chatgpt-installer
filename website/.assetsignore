@@ -1,0 +1,6 @@
+/api
+/api/*
+/worker.mjs
+/vercel.json
+/wrangler.jsonc
+/.assetsignore

@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GET as latest } from '../website/api/latest.mjs';
 import { GET as download, HEAD } from '../website/api/download.mjs';
+import worker from '../website/worker.mjs';
 import { parseChecksums, stageRelease } from '../scripts/stage-website-dl.mjs';
 
 const request = (path, init) => new Request(new URL(path, 'https://example.test'), init);
@@ -440,4 +441,114 @@ test('versioned 200 downloads are immutable and stage-website-dl verifies SHA-25
     /SHA-256 mismatch/,
   );
   assert.throws(() => parseChecksums('bad line', ['chatgpt-installer.exe']), /Malformed/);
+});
+
+test('Cloudflare Worker serves APIs, staged and dynamic downloads, IndexNow, redirects, and static fallbacks', async t => {
+  const errLog = t.mock.method(console, 'error', () => {});
+
+  // 1. Non-GET/HEAD rejected with 405 + security headers
+  const postRes = await worker.fetch(request('/api/latest', { method: 'POST' }), {});
+  assert.equal(postRes.status, 405);
+  assert.equal(postRes.headers.get('allow'), 'GET, HEAD');
+  assert.equal(postRes.headers.get('x-content-type-options'), 'nosniff');
+
+  // 2. Analytics script shim (GET & HEAD)
+  const shimGet = await worker.fetch(request('/_vercel/insights/script.js'), {});
+  assert.equal(shimGet.status, 200);
+  assert.match(shimGet.headers.get('content-type') || '', /javascript/);
+  assert.match(await shimGet.text(), /Cloudflare Workers Edge/);
+  const shimHead = await worker.fetch(request('/_vercel/insights/script.js', { method: 'HEAD' }), {});
+  assert.equal(shimHead.status, 200);
+  assert.equal(await shimHead.text(), '');
+
+  // 3. Staged ASSETS fast-path for /dl/* + /favicon.ico + regular static HTML
+  const envWithAssets = {
+    ASSETS: {
+      async fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === '/_dl/v1.9.1/chatgpt-installer_1.9.1_x64-setup.exe') {
+          return new Response('staged-setup', { status: 200, headers: { etag: '"s1"' } });
+        }
+        if (u.pathname === '/assets/favicon.ico') {
+          return new Response('ico-bytes', { status: 200, headers: { 'content-type': 'image/x-icon' } });
+        }
+        if (u.pathname === '/') {
+          return new Response('<html>ok</html>', { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
+        return new Response('Not Found', { status: 404 });
+      },
+    },
+  };
+  const stagedDl = await worker.fetch(request('/dl/chatgpt-installer-setup.exe?version=1.9.1'), envWithAssets);
+  assert.equal(stagedDl.status, 200);
+  assert.equal(await stagedDl.text(), 'staged-setup');
+  assert.equal(stagedDl.headers.get('content-disposition'), 'attachment; filename="chatgpt-installer_1.9.1_x64-setup.exe"');
+  assert.equal(stagedDl.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+
+  const favRes = await worker.fetch(request('/favicon.ico'), envWithAssets);
+  assert.equal(favRes.status, 200);
+  assert.equal(await favRes.text(), 'ico-bytes');
+
+  const homeAsset = await worker.fetch(request('/'), envWithAssets);
+  assert.equal(homeAsset.status, 200);
+  assert.equal(await homeAsset.text(), '<html>ok</html>');
+
+  // 4. Canonical redirects & GitHub raw fallback when ASSETS is absent
+  const noSlash = await worker.fetch(request('/en?lang=en'), {});
+  assert.equal(noSlash.status, 308);
+  assert.equal(noSlash.headers.get('location'), 'https://example.test/en/?lang=en');
+
+  const indexRedirect = await worker.fetch(request('/guides/install/index.html'), {});
+  assert.equal(indexRedirect.status, 308);
+  assert.equal(indexRedirect.headers.get('location'), 'https://example.test/guides/install/');
+
+  t.mock.method(globalThis, 'fetch', async url => {
+    const target = String(url);
+    if (target.endsWith('/website/index.html')) {
+      return new Response('<!doctype html><title>zh</title>', { status: 200, headers: { etag: '"raw1"' } });
+    }
+    if (target.endsWith('/website/styles.css')) {
+      return new Response('body{}', { status: 200 });
+    }
+    if (target.endsWith('/website/assets/screenshot-home.webp')) {
+      return new Response('webp', { status: 200 });
+    }
+    if (target.includes('github.com/zktww/chatgpt-installer/releases/download/v1.9.1/chatgpt-installer.exe')) {
+      return new Response('portable-exe', { status: 200, headers: { 'content-length': '12' } });
+    }
+    if (target.includes('github.com/zktww/chatgpt-installer/releases/latest')) {
+      return new Response(null, { status: 302, headers: { location: '/releases/tag/v1.9.1' } });
+    }
+    return new Response('missing', { status: 404 });
+  });
+
+  const rawHome = await worker.fetch(request('/'), {});
+  assert.equal(rawHome.status, 200);
+  assert.equal(rawHome.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(rawHome.headers.get('etag'), '"raw1"');
+  assert.match(await rawHome.text(), /<title>zh<\/title>/);
+
+  const rawCss = await worker.fetch(request('/styles.css'), {});
+  assert.equal(rawCss.status, 200);
+  assert.equal(rawCss.headers.get('content-type'), 'text/css; charset=utf-8');
+
+  const rawImgHead = await worker.fetch(request('/assets/screenshot-home.webp', { method: 'HEAD' }), {});
+  assert.equal(rawImgHead.status, 200);
+  assert.equal(rawImgHead.headers.get('content-type'), 'image/webp');
+  assert.equal(await rawImgHead.text(), '');
+
+  const dynamicDl = await worker.fetch(request('/dl/chatgpt-installer.exe?version=1.9.1'), {});
+  assert.equal(dynamicDl.status, 200);
+  assert.equal(await dynamicDl.text(), 'portable-exe');
+
+  const apiLatestHead = await worker.fetch(request('/api/latest?installer=1', { method: 'HEAD' }), {});
+  assert.equal(apiLatestHead.status, 200);
+  assert.equal(await apiLatestHead.text(), '');
+
+  // 5. IndexNow route rejects unknown keys and blocks internal config files
+  const badKey = await worker.fetch(request('/' + '0'.repeat(32) + '.txt'), {});
+  assert.equal(badKey.status, 404);
+  const internalCfg = await worker.fetch(request('/wrangler.jsonc'), {});
+  assert.equal(internalCfg.status, 404);
+  assert.equal(errLog.mock.callCount(), 0);
 });

@@ -15,6 +15,7 @@
     "tauri": "tauri",
     "check:release": "node --test tests/website.test.mjs tests/publish-release.test.mjs",
     "sync-version": "node scripts/sync-version.mjs",
+    "deploy:cf": "node scripts/stage-website-dl.mjs && npx wrangler deploy --config website/wrangler.jsonc",
     "docs:screenshots": "npm run build && node scripts/docs-screenshots.mjs",
     "test:gui": "node tests/gui.mjs",
     "test:coverage": "node --experimental-test-coverage --import ./scripts/ts-loader.mjs --test tests/installer.test.ts tests/website.test.mjs tests/indexnow.test.mjs tests/publish-release.test.mjs",

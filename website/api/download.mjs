@@ -71,6 +71,12 @@ async function handle(request) {
         ...(partial && range && { Range: range }),
         ...(partial && ifRange && { 'If-Range': ifRange }),
       },
+      ...(version && !(partial && range) && {
+        cf: {
+          cacheEverything: true,
+          cacheTtlByStatus: { '200-299': 31536000, '404': 60, '500-599': 0 },
+        },
+      }),
       signal: request.signal,
     });
 
@@ -104,7 +110,7 @@ async function handle(request) {
     }
 
     if (!upstream.ok) {
-      console.error(`[download] upstream status=${upstream.status} url=${upstreamUrl}`);
+      console.error(JSON.stringify({ service: 'download', message: 'upstream error', status: upstream.status, url: upstreamUrl }));
       return fallback();
     }
 
@@ -135,7 +141,7 @@ async function handle(request) {
       headers,
     });
   } catch (error) {
-    console.error('[download] proxy error:', error);
+    console.error(JSON.stringify({ service: 'download', message: 'proxy error', error: error instanceof Error ? error.message : String(error) }));
     return fallback();
   }
 }

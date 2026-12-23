@@ -211,7 +211,7 @@ export async function GET(request) {
       }
     );
   } catch (error) {
-    console.error('[latest] lookup error:', error);
+    console.error(JSON.stringify({ service: 'latest', message: 'lookup error', error: error instanceof Error ? error.message : String(error) }));
     return Response.json({ error: 'Upstream unavailable' }, { status: 502 });
   }
 }
