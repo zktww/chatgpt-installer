@@ -2,11 +2,11 @@
 
 独立开源的 Windows 安装助手。自动比对 OpenAI 官方 CDN 与 Microsoft Store 双官方源的最新版 ChatGPT 桌面应用，在本机完成四重数字签名校验后安装或更新，无需打开微软商店客户端。助手与 OpenAI、Microsoft 无隶属关系。
 
-[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.10.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
+[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.10.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
 
 **简体中文** · [English](README_EN.md) · [官方网站](https://installer.zktww.cn/?lang=zh) · [安装指南](https://installer.zktww.cn/?lang=zh#guides) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
-**[v1.10.0 更新说明](docs/release-notes-v1.10.0.md)** · 新增应用内 6 线程高速自更新与 Cloudflare 边缘分片加速，加固断点续传文件锁保护与全阶段即时暂停，升级卸载数据删除知情确认、PowerShell 弯引号转义及跨权限会话互斥锁。
+**[v1.10.1 更新说明](docs/release-notes-v1.10.1.md)** · 修复 800+ MB 大包多线程下载中途偶发断流导致的掉速问题：单分片瞬断独立原地重连（不中断其余健康连接）、并发连接数阶梯自愈、滑动进度重试窗口及稀疏检查点探测保护。
 
 ![安装助手首页，提供分步安装、安装本地包、仅下载和一键安装](website/assets/screenshot-home.png)
 
@@ -35,7 +35,7 @@
 >
 > **架构要求**　两种助手均为 x64 程序。ARM64 电脑需要系统支持 x64 模拟运行。助手可下载原生 ARM64 版 ChatGPT。
 >
-> **从旧版升级助手** 时，可在「设置 → 助手更新」直接高速分片下载并自动校验新版，退出便携版后替换 EXE 或运行新版安装向导，无需卸载 ChatGPT。v1.10.0 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
+> **从旧版升级助手** 时，可在「设置 → 助手更新」直接高速分片下载并自动校验新版，退出便携版后替换 EXE 或运行新版安装向导，无需卸载 ChatGPT。v1.10.1 的两个助手 EXE 未附带 Windows 发布者签名，Windows 可能提示“未知发布者”。助手会另外检查 ChatGPT 安装包的签名。
 >
 > [SmartScreen 提示与文件校验](https://installer.zktww.cn/guides/smartscreen/) · [升级指南](https://installer.zktww.cn/guides/update/)
 
@@ -49,7 +49,7 @@
 - **版本对比与原位更新**：与本机已安装版本精确比对，绝不自动降级。发现新版时一键覆盖升级（使用 `Add-AppxPackage`，不主动清理应用数据，更新后可能需要重新登录）。
 
 ### 2. 多线程分段并发加速 + 断点续传 + `If-Range` 防串包
-- **自适应并发下载**：根据包大小分配最多 8 个并发请求，空闲连接继续领取分片。遇到暂时性故障后降低并发，累计重试最多 8 次。单连接回退仅复用首个缺口之前的有效数据。
+- **自适应并发下载**：根据包大小分配最多 8 个并发请求，空闲连接继续领取 `8 MiB` 分片。单连接瞬断或超时仅在该分片线程内原地重连，不打断其余健康连接；若整轮波动降并发，后续稳定推进 `≥ 4 MiB` 时自动阶梯恢复并发并重置滑动重试窗口。单连接回退仅复用首个缺口之前的有效数据。
 - **随时暂停与续传**：分段进度实时落盘保存，支持手动暂停、25 秒断流看门狗自动重连以及关闭软件后下次精确续传，实时显示下载速度与预计剩余时间（ETA）。
 - **跨版本续传保护**：续传时全程校验 `ETag` / `If-Range`。若续传期间 OpenAI 恰好发布了新版本，自动丢弃旧分片并重新拉取完整新版，**绝不会把新旧两个版本的分片拼成损坏包**。
 - **自定义缓存目录与保留离线包**：可在右上角「设置 → 下载目录」将安装包缓存改到 D 盘等非系统盘，并可开启「安装完成后保留 `.msix` 安装包」以便离线备份或拷贝给其他电脑。
@@ -145,7 +145,9 @@
 - **检查助手更新**。即使关闭启动提醒，也能在「设置 → 助手更新」手动检查和重试。下载、发布说明和校验清单对应同一版本。计划任务副本会提示更新原助手。
 - **安装诊断**。展开「助手版本与部署记录」可查看签名、权限、预置状态、上次部署范围和最近失败代码。普通权限不查询整机预置。
 
-## v1.10.0 的下载与安装行为
+## v1.10.1 的下载与安装行为
+
+- 单个分片连接遇到 25 秒静默断流、提前断开或 `5xx / 408 / 429` 时仅在当前工作线程内指数退避续传，不中断其余活跃连接；每新增 `≥ 4 MiB` 净进度自动重置滑动重试窗口并在网络恢复后阶梯回升并发连接数。
 
 - 等待响应头、探测下载源与读取正文全程配备 25 秒空闲断流超时与 200 毫秒暂停检查；改动 `.part` 前先校验 `.part.etag` 写权限与 `.segments.json` 删除权限，避免文件被占用时误清空已下载分片。
 

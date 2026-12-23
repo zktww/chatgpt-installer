@@ -2,11 +2,11 @@
 
 An independent, open-source Windows installer. It compares the latest official ChatGPT desktop release across OpenAI's CDN and Microsoft Store, verifies the package locally on your PC, and installs or updates it without opening the Microsoft Store app. The project is unaffiliated with OpenAI and Microsoft.
 
-[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.10.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller?lang=en) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
+[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.10.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller?lang=en) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
 
 [简体中文](README.md) · **English** · [Official Website](https://installer.zktww.cn/en/) · [Installation guides](https://installer.zktww.cn/en/#guides) · [Direct Portable Download (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [Quick Start](#quick-start) · [Common Error Codes](#common-error-codes) · [Issues](../../issues)
 
-**[What's new in v1.10.0](docs/release-notes-v1.10.0.md#english)** · Adds an in-app 6-connection installer updater backed by Cloudflare Edge Range caching, hardens resume file-lock safety and 200 ms header-wait pausing, and introduces explicit all-user uninstall confirmation, PowerShell typographic-quote escaping, and cross-integrity session locking.
+**[What's new in v1.10.1](docs/release-notes-v1.10.1.md#english)** · Isolates transient per-segment drops and timeouts inside the affected worker without aborting healthy parallel streams, adds automatic concurrency self-recovery and a high-water sliding retry window for 800+ MB MSIX transfers, and protects sparse checkpoints during transient probes.
 
 ![The home screen offers Step by step, Local .msix, Download only and Install Now](website/assets/screenshot-home-en.png)
 
@@ -35,7 +35,7 @@ An independent, open-source Windows installer. It compares the latest official C
 >
 > **Architecture** Both helper EXEs are x64 programs. ARM64 PCs need x64 emulation to run the helper, which can download native ARM64 ChatGPT packages.
 >
-> **To upgrade the helper**, download and SHA-256 verify the latest build directly inside **Settings → Installer updates**, then close the portable app and replace its EXE or run the new setup wizard. You can keep ChatGPT installed. Both v1.10.0 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
+> **To upgrade the helper**, download and SHA-256 verify the latest build directly inside **Settings → Installer updates**, then close the portable app and replace its EXE or run the new setup wizard. You can keep ChatGPT installed. Both v1.10.1 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
 >
 > [SmartScreen and file checks](https://installer.zktww.cn/en/guides/smartscreen/) · [Upgrade guide](https://installer.zktww.cn/en/guides/update/)
 
@@ -49,7 +49,7 @@ An independent, open-source Windows installer. It compares the latest official C
 - **Millisecond Registry Lookup & In-Place Upgrade**: Reads the installed version from the Windows `AppModel` registry (~1 ms) and never auto-downgrades. Upgrades use `Add-AppxPackage` and preserve app data. You may need to sign in again.
 
 ### 2. Adaptive Parallel Range Acceleration + Resumable Checkpoints
-- **Adaptive parallel downloads** use up to eight connections depending on package size. Idle workers pick up the next range. Transient errors reduce concurrency, with at most eight retries per download. A single stream reuses only the contiguous prefix.
+- **Adaptive parallel downloads** use up to eight connections with `8 MiB` dynamic ranges. Transient socket stalls or drops reconnect locally inside that worker without interrupting sibling streams; if severe link instability reduces concurrency, rounds sustaining `≥ 4 MiB` step concurrency back up and reset the sliding retry window. A single stream reuses only the contiguous prefix.
 - **Stall Watchdog & Crash-Safe Resume**: Each connection runs a 25-second read-stall watchdog with exponential backoff auto-retry. Segmented cursors are persisted to `.segments.json` so you can pause, lose Wi-Fi, or close the window and resume from the exact byte offset later.
 - **Cross-Version Splice Guard**: Validates `ETag` / `If-Range` across every segment. If OpenAI publishes a new release while your download is paused, stale segments are discarded automatically so two versions are never spliced together.
 - **Custom Cache Drive & Offline Package Retention**: Move the download folder to `D:\` (with dual-drive free space pre-checks for both the cache drive and `C:\` system unpack space), and optionally toggle **"Keep downloaded `.msix` package after install"** for offline backup or other PCs.
@@ -140,7 +140,9 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 - **Manual checks.** Open Settings → Installer updates even with startup alerts off. Retry a failed check without changing preferences. The release notes, checksums and download point to the same version. Scheduled copies direct you to update the original helper.
 - **Diagnostics.** Expand Helper and deployment details for signature, account type, provisioning, last deployment scope and recent error codes. Standard users skip machine provisioning queries.
 
-## Downloads and installation in v1.10.0
+## Downloads and installation in v1.10.1
+
+- Individual segment stalls, early disconnects, and retryable `5xx / 408 / 429` responses retry locally inside that worker without tearing down healthy parallel connections, while every `≥ 4 MiB` of net high-water progress resets the sliding retry window and steps concurrency back up after link recovery.
 
 - Source probes, response header waits, and body streams all enforce a 25-second idle timeout while checking pause/cancel requests every 200 ms, and verify write/delete access to `.part.etag` and `.segments.json` before resizing `.part` so file-sharing locks never wipe partial progress.
 
