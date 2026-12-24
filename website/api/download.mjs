@@ -1,23 +1,9 @@
+import { fetchInstallerRelease } from './latest.mjs';
+
 const REPO = 'zktww/chatgpt-installer';
 const LATEST_RELEASE_URL = `https://github.com/${REPO}/releases/latest`;
 const PORTABLE_LATEST_URL = `https://github.com/${REPO}/releases/latest/download/chatgpt-installer.exe`;
 const CHECKSUMS_LATEST_URL = `https://github.com/${REPO}/releases/latest/download/SHA256SUMS.txt`;
-
-function parseVersionFromLocation(location) {
-  if (!location) return null;
-  const match = location.match(/\/releases\/tag\/v?([0-9]+\.[0-9]+\.[0-9]+)(?:[/?#]|$)/i);
-  return match ? match[1] : null;
-}
-
-async function resolveLatestVersion(signal) {
-  const res = await fetch(LATEST_RELEASE_URL, {
-    method: 'HEAD',
-    redirect: 'manual',
-    headers: { 'User-Agent': 'chatgpt-installer-site/1.0' },
-    signal,
-  });
-  return parseVersionFromLocation(res.headers.get('location'));
-}
 
 function matchesIfRange(value, headers) {
   // Some asset hosts honor Range but ignore If-Range. Never join two releases.
@@ -51,7 +37,7 @@ async function handle(request) {
       upstreamUrl = CHECKSUMS_LATEST_URL;
       filename = 'SHA256SUMS.txt';
     } else if (kind === 'setup') {
-      const ver = version || await resolveLatestVersion(request.signal);
+      const ver = version || (await fetchInstallerRelease(request.signal))?.version;
       if (!ver) {
         return fallback();
       }
@@ -71,10 +57,10 @@ async function handle(request) {
         ...(partial && range && { Range: range }),
         ...(partial && ifRange && { 'If-Range': ifRange }),
       },
-      ...(version && !(partial && range) && {
+      ...(!(partial && range) && {
         cf: {
           cacheEverything: true,
-          cacheTtlByStatus: { '200-299': 31536000, '404': 60, '500-599': 0 },
+          cacheTtlByStatus: { '200-299': version ? 31536000 : 300, '404': 60, '500-599': 0 },
         },
       }),
       signal: request.signal,

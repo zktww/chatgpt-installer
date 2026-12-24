@@ -550,7 +550,17 @@ test('Cloudflare Worker serves APIs, staged and dynamic downloads, IndexNow, red
   assert.equal(homeAsset.status, 200);
   assert.equal(await homeAsset.text(), '<html>ok</html>');
 
-  // 4. Canonical redirects & GitHub raw fallback when ASSETS is absent
+  // 4. Canonical redirects, root download redirects & GitHub raw fallback when ASSETS is absent
+  for (const [from, to] of [
+    ['/chatgpt-installer.exe?src=root', 'https://example.test/dl/chatgpt-installer.exe?src=root'],
+    ['/chatgpt-installer-setup.exe', 'https://example.test/dl/chatgpt-installer-setup.exe'],
+    ['/SHA256SUMS.txt', 'https://example.test/dl/SHA256SUMS.txt'],
+  ]) {
+    const redir = await worker.fetch(request(from), {});
+    assert.equal(redir.status, 302);
+    assert.equal(redir.headers.get('location'), to);
+  }
+
   const noSlash = await worker.fetch(request('/en?lang=en'), {});
   assert.equal(noSlash.status, 308);
   assert.equal(noSlash.headers.get('location'), 'https://example.test/en/?lang=en');
@@ -596,7 +606,35 @@ test('Cloudflare Worker serves APIs, staged and dynamic downloads, IndexNow, red
 
   const dynamicDl = await worker.fetch(request('/dl/chatgpt-installer.exe?version=1.9.1'), {});
   assert.equal(dynamicDl.status, 200);
+  assert.equal(dynamicDl.headers.get('cache-control'), 'public, max-age=31536000, s-maxage=31536000, immutable');
   assert.equal(await dynamicDl.text(), 'portable-exe');
+
+  // Unversioned /dl/* resolves latest release and reuses the immutable versioned asset URL
+  const unversionedDl = await worker.fetch(request('/dl/chatgpt-installer.exe'), {});
+  assert.equal(unversionedDl.status, 200);
+  assert.equal(unversionedDl.headers.get('cache-control'), 'public, max-age=0, s-maxage=300, must-revalidate');
+  assert.equal(await unversionedDl.text(), 'portable-exe');
+
+  // Unversioned setup download falls back to published-release.json when redirect lookup is throttled
+  t.mock.method(globalThis, 'fetch', async url => {
+    const target = String(url);
+    if (target === 'https://github.com/zktww/chatgpt-installer/releases/latest') {
+      return new Response('throttled', { status: 429 });
+    }
+    if (target === 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest') {
+      return new Response('rate limit', { status: 403 });
+    }
+    if (target === 'https://raw.githubusercontent.com/zktww/chatgpt-installer/main/scripts/published-release.json') {
+      return Response.json({ version: '1.9.1', signature: 'unsigned' });
+    }
+    if (target === 'https://github.com/zktww/chatgpt-installer/releases/download/v1.9.1/chatgpt-installer_1.9.1_x64-setup.exe') {
+      return new Response('setup-exe-191', { status: 200, headers: { 'content-length': '13' } });
+    }
+    return new Response('missing', { status: 404 });
+  });
+  const fallbackSetupRes = await download(request('/api/download?kind=setup'));
+  assert.equal(fallbackSetupRes.status, 200);
+  assert.equal(await fallbackSetupRes.text(), 'setup-exe-191');
 
   const apiLatestHead = await worker.fetch(request('/api/latest?installer=1', { method: 'HEAD' }), {});
   assert.equal(apiLatestHead.status, 200);

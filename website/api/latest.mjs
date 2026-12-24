@@ -43,6 +43,10 @@ async function fetchInstallerReleaseFromRedirect(signal) {
     method: 'HEAD',
     redirect: 'manual',
     headers: { 'User-Agent': 'chatgpt-installer-site/1.0' },
+    cf: {
+      cacheEverything: true,
+      cacheTtlByStatus: { '301-308': 60, '200-299': 60, '404': 15, '500-599': 0 },
+    },
     signal,
   });
   const loc = res.headers.get('location') || '';
@@ -88,7 +92,7 @@ async function fetchInstallerReleaseFromPublishedJson(signal) {
   return /^[0-9]+\.[0-9]+\.[0-9]+$/.test(ver) ? formatInstallerRelease(`v${ver}`, ver) : null;
 }
 
-async function fetchInstallerRelease(signal) {
+export async function fetchInstallerRelease(signal) {
   try {
     const primary = await fetchInstallerReleaseFromRedirect(withStepTimeout(signal, 1600));
     if (primary) return primary;

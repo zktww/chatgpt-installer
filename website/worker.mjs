@@ -1,4 +1,4 @@
-import { GET as handleLatest } from './api/latest.mjs';
+import { GET as handleLatest, fetchInstallerRelease } from './api/latest.mjs';
 import { GET as handleDownloadGet, HEAD as handleDownloadHead } from './api/download.mjs';
 import { GET as handleIndexNow } from './api/indexnow.mjs';
 
@@ -10,6 +10,12 @@ const SECURITY_HEADERS = {
   'X-Frame-Options': 'SAMEORIGIN',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
   'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+};
+
+const ROOT_DL_REDIRECTS = {
+  '/chatgpt-installer.exe': '/dl/chatgpt-installer.exe',
+  '/chatgpt-installer-setup.exe': '/dl/chatgpt-installer-setup.exe',
+  '/SHA256SUMS.txt': '/dl/SHA256SUMS.txt',
 };
 
 const DL_ROUTES = {
@@ -85,8 +91,8 @@ function resolveFallbackTarget(pathname) {
     return {
       repoPath: `${pathname}index.html`,
       contentType: 'text/html; charset=utf-8',
-      ttl: 60,
-      cacheControl: 'public, max-age=60, s-maxage=60, stale-while-revalidate=3600',
+      ttl: 300,
+      cacheControl: 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600',
     };
   }
   const rootType = ROOT_STATIC_CONTENT_TYPES[pathname];
@@ -94,8 +100,8 @@ function resolveFallbackTarget(pathname) {
     return {
       repoPath: pathname,
       contentType: rootType,
-      ttl: 60,
-      cacheControl: 'public, max-age=60, s-maxage=60, stale-while-revalidate=3600',
+      ttl: 300,
+      cacheControl: 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600',
     };
   }
   const assetPath = pathname === '/favicon.ico' ? '/assets/favicon.ico' : pathname;
@@ -162,18 +168,39 @@ export default {
         return withSecurityHeaders(res);
       }
 
-      // 2. Direct /api/download or friendly /dl/* endpoints
+      // 2. Root filename convenience redirects & /dl/* or /api/download endpoints
+      const rootDlTarget = ROOT_DL_REDIRECTS[pathname];
+      if (rootDlTarget) {
+        return withSecurityHeaders(
+          new Response(null, {
+            status: 302,
+            headers: {
+              Location: `${url.origin}${rootDlTarget}${url.search}`,
+              'Cache-Control': 'public, max-age=3600, s-maxage=86400',
+            },
+          }),
+        );
+      }
+
       const dlRoute = DL_ROUTES[pathname];
       if (dlRoute || pathname === '/api/download') {
-        const version = url.searchParams.get('version');
-        if (dlRoute && version && /^\d+\.\d+\.\d+$/.test(version) && env?.ASSETS) {
-          const stagedUrl = new URL(`/_dl/v${version}/${dlRoute.assetName(version)}`, url.origin);
+        const requestedVersion = url.searchParams.get('version');
+        let effectiveVersion = requestedVersion;
+        if (dlRoute && effectiveVersion === null) {
+          effectiveVersion = (await fetchInstallerRelease(request.signal))?.version ?? null;
+        }
+        const pinnedCacheControl = requestedVersion !== null
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=0, s-maxage=300, must-revalidate';
+
+        if (dlRoute && effectiveVersion && /^\d+\.\d+\.\d+$/.test(effectiveVersion) && env?.ASSETS) {
+          const stagedUrl = new URL(`/_dl/v${effectiveVersion}/${dlRoute.assetName(effectiveVersion)}`, url.origin);
           const stagedRes = await env.ASSETS.fetch(forwardRequest(request, stagedUrl));
           if (stagedRes.status !== 404) {
             return withSecurityHeaders(stagedRes, {
               'Content-Type': dlRoute.contentType,
-              'Content-Disposition': dlRoute.disposition(version),
-              'Cache-Control': 'public, max-age=31536000, immutable',
+              'Content-Disposition': dlRoute.disposition(effectiveVersion),
+              'Cache-Control': pinnedCacheControl,
             });
           }
         }
@@ -181,7 +208,7 @@ export default {
         const apiUrl = new URL('/api/download', url.origin);
         if (dlRoute) {
           apiUrl.searchParams.set('kind', dlRoute.kind);
-          if (version !== null) apiUrl.searchParams.set('version', version);
+          if (effectiveVersion !== null) apiUrl.searchParams.set('version', effectiveVersion);
         } else {
           apiUrl.search = url.search;
         }
@@ -189,7 +216,10 @@ export default {
         const res = request.method === 'HEAD'
           ? await handleDownloadHead(proxiedReq)
           : await handleDownloadGet(proxiedReq);
-        return withSecurityHeaders(res);
+        const extraHeaders = dlRoute && requestedVersion === null && res.status === 200 && !request.headers.get('range')
+          ? { 'Cache-Control': 'public, max-age=0, s-maxage=300, must-revalidate' }
+          : null;
+        return withSecurityHeaders(res, extraHeaders);
       }
 
       // 3. IndexNow ownership verification (/:32hex.txt or /api/indexnow)

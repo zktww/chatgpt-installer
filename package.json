@@ -23,18 +23,18 @@
   },
   "dependencies": {
     "@fluentui/react-components": "^9.75.3",
-    "@fluentui/react-icons": "^2.0.347",
+    "@fluentui/react-icons": "^2.0.348",
     "@tauri-apps/api": "~2.13.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "~2.13.0",
-    "@types/react": "^19.3.3",
+    "@tauri-apps/cli": "~2.13.1",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^6.3.1",
-    "playwright-core": "1.66.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "playwright-core": "1.66.1",
     "typescript": "^6.0.3",
-    "vite": "^8.4.2"
+    "vite": "^8.4.6"
   }
 }
