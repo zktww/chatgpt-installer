@@ -6,7 +6,8 @@ const origin = 'https://installer.test';
 const releases = 'https://github.com/zktww/chatgpt-installer/releases';
 const assets = ['/styles.css', '/guides.css', '/app.js', '/assets/icon-64.png', '/assets/favicon.ico',
   '/assets/apple-touch-icon.png', '/assets/screenshot-home.webp', '/assets/screenshot-home.png',
-  '/assets/screenshot-home-en.webp', '/assets/screenshot-home-en.png'];
+  '/assets/screenshot-home-en.webp', '/assets/screenshot-home-en.png',
+  ...['', '-en'].flatMap(lang => [720, 1120].map(w => '/assets/screenshot-home' + lang + '-' + w + '.webp'))];
 const files = new Map([['/', '/index.html'], ['/en/', '/en/index.html'], ...assets.map(p => [p, p])]);
 
 for (const { slug } of guides) {
@@ -29,7 +30,7 @@ export async function checkWebsite(browser) {
     page.setDefaultTimeout(5000);
     page.on('pageerror', e => errors.push(String(e)));
     // Never send requests outside the fixture or write to the system clipboard.
-    await page.route('**/*', route => {
+    const serveFixture = route => {
       const url = new URL(route.request().url());
       if (delayAnalytics && (url.pathname === '/_vercel/insights/script.js' ||
         url.hostname === 'www.googletagmanager.com')) {
@@ -42,7 +43,8 @@ export async function checkWebsite(browser) {
       const file = files.get(url.pathname);
       if (!file) return route.abort();
       return route.fulfill({ path: fileURLToPath(new URL('../website' + file, import.meta.url)) });
-    });
+    };
+    await page.route('**/*', serveFixture);
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'clipboard', { value: {
         writeText: async text => {
@@ -70,6 +72,22 @@ export async function checkWebsite(browser) {
     assert.ok(await page.locator('a[href*="/dl/"]').evaluateAll((links, version) =>
       links.length > 0 && links.every(link => new URL(link.href).searchParams.get('version') === version), fallback));
 
+    const mobile = await browser.newPage({
+      viewport: { width: 390, height: 850 }, deviceScaleFactor: 3, isMobile: true, serviceWorkers: 'block',
+    });
+    try {
+      await mobile.route('**/*', serveFixture);
+      for (const [path, suffix] of [['/?lang=zh', ''], ['/en/', '-en']]) {
+        await mobile.goto(origin + path);
+        const selected = await mobile.locator('.hero picture img').evaluate(async img => {
+          await img.decode();
+          return [new URL(img.currentSrc).pathname, (await createImageBitmap(img)).width];
+        });
+        assert.deepEqual(selected, ['/assets/screenshot-home' + suffix + '-1120.webp', 1120]);
+      }
+    } finally {
+      await mobile.close();
+    }
     for (const [lang, width, payload] of [
       ['zh', 1280, { tag, official }],
       ['en', 390, { tag, official }],
@@ -87,9 +105,12 @@ export async function checkWebsite(browser) {
       const home = page.locator('.hero picture img');
       const image = await home.evaluate(async img => {
         await img.decode();
-        return [new URL(img.currentSrc).pathname, img.naturalWidth, img.naturalHeight];
+        const bitmap = await createImageBitmap(img);
+        return [new URL(img.currentSrc).pathname, bitmap.width, bitmap.height];
       });
-      assert.deepEqual(image, [`/assets/screenshot-home${lang === 'zh' ? '' : '-en'}.webp`, 1880, 1240]);
+      const pixels = 720;
+      const stem = lang === 'zh' ? 'screenshot-home' : 'screenshot-home-en';
+      assert.deepEqual(image, ['/assets/' + stem + '-' + pixels + '.webp', pixels, Math.round(1240 * pixels / 1880)]);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       assert.equal(await page.locator('.live-dot').isVisible(), known);
       const meta = page.locator('[data-official-meta]');

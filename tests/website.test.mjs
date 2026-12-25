@@ -21,6 +21,8 @@ test('installer metadata does not wait for the MSIX provider and pins all assets
   }));
   const response = await latest(request('/api/latest?installer=1'));
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cloudflare-cdn-cache-control'), null, 'Self-updates keep the existing edge policy');
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=300, s-maxage=900, stale-while-revalidate=86400');
   assert.equal(fetch.mock.callCount(), 1);
   const data = await response.json();
   assert.equal(data.version, '2.3.4');
@@ -211,7 +213,10 @@ test('latest compares OpenAI CDN and Microsoft Store 4-part versions, preferring
   });
 
   // 1. Store newer -> reports Microsoft Store
-  const storeWins = await (await latest(request('/api/latest'))).json();
+  const complete = await latest(request('/api/latest'));
+  // s-maxage or must-revalidate here would disable stale-while-revalidate at the edge.
+  assert.equal(complete.headers.get('cloudflare-cdn-cache-control'), 'max-age=900, stale-while-revalidate=21600');
+  const storeWins = await complete.json();
   assert.deepEqual(storeWins.official, {
     version: '26.1215.5372.0',
     updatedAt: '2026-12-19',
@@ -236,6 +241,7 @@ test('a missing package version stays unknown even when installer downloads are 
     : new Response(null, { headers: { 'x-ms-meta-package_version': 'not-a-version' } }));
   const res = await latest(request('/api/latest'));
   assert.equal(res.headers.get('cache-control'), 'public, max-age=30, s-maxage=30');
+  assert.equal(res.headers.get('cloudflare-cdn-cache-control'), null);
   const data = await res.json();
   assert.equal(data.tag, 'v2.3.4');
   assert.equal(data.official, null);
@@ -412,10 +418,19 @@ test('README links and website images match the release and language', () => {
     assert.ok(readme.includes(`](${notes}${zh ? '' : '#english'})`), 'Review the release summary in both READMEs');
     assert.ok(readme.includes(`](website/assets/${home}.png)`));
     assert.ok(readme.includes(`](${diag})`) && bytes(diag).length > 0);
-    for (const file of [home + '.png', home + '.webp', card]) {
+    for (const file of [home + '.png', card]) {
       assert.ok(bytes('website/assets/' + file).length > 0);
       assert.ok(html.includes(`/assets/${file}?v=${version}"`), 'Refresh ' + file + ' with npm run docs:screenshots');
     }
+    const webp = [720, 1120, 1880].map(width => {
+      const name = home + (width === 1880 ? '' : '-' + width) + '.webp';
+      const image = bytes('website/assets/' + name);
+      assert.ok(image.length > 0);
+      if (width === 1120) assert.ok(image.length < 50000, 'Mobile screenshot must stay under 50 KB');
+      return '/assets/' + name + '?v=' + version + ' ' + width + 'w';
+    });
+    assert.ok(html.includes('srcset="' + webp.join(', ') + '"'));
+    assert.ok(html.includes('sizes="(max-width: 960px) calc(100vw - 38px), 560px"'));
     for (const meta of ['og:image', 'twitter:image']) {
       assert.ok(html.includes(`"${meta}" content="https://installer.zktww.cn/assets/${card}?v=${version}"`));
     }
@@ -498,6 +513,51 @@ test('versioned 200 downloads are immutable and stage-website-dl verifies SHA-25
     /SHA-256 mismatch/,
   );
   assert.throws(() => parseChecksums('bad line', ['chatgpt-installer.exe']), /Malformed/);
+});
+
+test('the GitHub fallback keeps the image release and never turns an upstream outage into a cacheable 404', async t => {
+  let status = 200;
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(String(url));
+    if (status === 0) throw new Error('upstream offline');
+    return new Response('body', { status });
+  });
+  const image = '/assets/screenshot-home.webp';
+  for (const query of ['?v=1.10.1', '?v=../secret', '']) {
+    assert.equal((await worker.fetch(request(image + query), {})).status, 200);
+  }
+  assert.deepEqual(urls.map(url => url.split('/website')[1]), [image + '?v=1.10.1', image, image]);
+  for (status of [0, 429, 500, 503]) {
+    const res = await worker.fetch(request('/'), {});
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+  }
+  status = 404;
+  assert.equal((await worker.fetch(request('/'), {})).status, 404);
+});
+
+test('latest rechecks soon after one official source is missing and does not wait for a spare release lookup', async t => {
+  let blocked = 'displaycatalog';
+  t.mock.method(globalThis, 'fetch', async (url, { signal } = {}) => {
+    const target = String(url);
+    if (target.includes(blocked)) return new Response(null, { status: 503 });
+    if (target.includes('api.github.com')) return Response.json({ tag_name: 'v2.3.4' });
+    if (target.includes('raw.githubusercontent.com')) {
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    }
+    if (target.includes('github.com')) return new Response(null, { status: 302, headers: { location: '/releases/tag/v2.3.4' } });
+    return new Response(null, { headers: { 'x-ms-meta-package_version': '26.1.2.3' } });
+  });
+  const partial = await latest(request('/api/latest'));
+  assert.equal(partial.headers.get('cache-control'), 'public, max-age=30, s-maxage=30');
+  assert.equal(partial.headers.get('cloudflare-cdn-cache-control'), null);
+  assert.equal((await partial.json()).official.source, 'OpenAI CDN');
+
+  blocked = 'github.com/zktww/chatgpt-installer/releases/latest';
+  const start = performance.now();
+  assert.equal((await (await latest(request('/api/latest?installer=1'))).json()).version, '2.3.4');
+  assert.ok(performance.now() - start < 1000, 'The release API answer must not wait for the raw file');
 });
 
 test('Cloudflare Worker serves APIs, staged and dynamic downloads, IndexNow, redirects, and static fallbacks', async t => {

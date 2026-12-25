@@ -9,6 +9,22 @@ const shots = new Map();
 const pngUrl = bytes => 'data:image/png;base64,' + bytes.toString('base64');
 const logo = pngUrl(readFileSync('website/assets/icon-64.png'));
 
+async function resizedWebp(page, png, width) {
+  const data = await page.evaluate(async ([src, width]) => {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.round(image.height * width / image.width);
+    const context = canvas.getContext('2d');
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/webp', 0.88).split(',')[1];
+  }, [pngUrl(png), width]);
+  return Buffer.from(data, 'base64');
+}
+
 async function socialCard(browser, zh, home) {
   const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
   await page.setContent(`<!doctype html><html lang="${zh ? 'zh-CN' : 'en'}"><meta charset="utf-8">
@@ -68,6 +84,9 @@ try {
     shots.set(`website/assets/screenshot-home${suffix}.png`, home);
     shots.set(`website/assets/screenshot-home${suffix}.webp`, Buffer.from(webp.data, 'base64'));
     shots.set(`website/assets/og-card${suffix}.png`, await socialCard(browser, zh, home));
+    for (const width of [720, 1120]) {
+      shots.set(`website/assets/screenshot-home${suffix}-${width}.webp`, await resizedWebp(page, home, width));
+    }
     if (zh) shots.set('docs/screenshot-home.png', home); // Preserve existing external links.
 
     await page.setViewportSize({ width: 940, height: 800 });
@@ -90,7 +109,7 @@ try {
 for (const [file, bytes] of shots) writeFileSync(file, bytes);
 for (const file of ['website/index.html', 'website/en/index.html']) {
   const html = readFileSync(file, 'utf8');
-  const updated = html.replace(/(\/assets\/(?:screenshot-home|og-card)(?:-en)?\.(?:png|webp))(?:\?v=[\d.]+)?/g, `$1?v=${version}`);
+  const updated = html.replace(/(\/assets\/(?:screenshot-home|og-card)(?:-en)?(?:-720|-1120)?\.(?:png|webp))(?:\?v=[\d.]+)?/g, `$1?v=${version}`);
   if (html !== updated) writeFileSync(file, updated);
 }
 console.log(`Saved ${shots.size} documentation images for v${version}.`);
