@@ -509,7 +509,7 @@ pub async fn check_env(
     blocking(move || {
         let only = download_only.unwrap_or(false);
         let target = crate::maintenance::architecture(if only { arch.as_deref() } else { None })?;
-        let items = run_env_check(&app, only, target);
+        let items = run_env_check(&app, only, target, crate::store::ProbeMode::Interactive);
         for it in &items {
             push_log(
                 &app,
@@ -536,7 +536,14 @@ pub async fn start_download(
     } else {
         None
     })?;
-    let job = blocking(move || crate::transfer::Transfer::for_arch(&app_prep, arch)).await?;
+    let job = blocking(move || {
+        crate::transfer::Transfer::prepare_with_mode(
+            &app_prep,
+            arch,
+            crate::store::ProbeMode::Interactive,
+        )
+    })
+    .await?;
     crate::maintenance::remember(&app, arch, mode, "download");
     set_local_msix_state(&app, None);
     let info = job.info();

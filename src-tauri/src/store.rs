@@ -31,6 +31,9 @@ const DISPLAY_CATALOG_BASE: &str = "https://displaycatalog.mp.microsoft.com/v7.0
 const SFS_CONTENTS_BASE: &str =
     "https://storeapps.api.cdp.microsoft.com/api/v2/contents/storeapps/namespaces/default/names";
 const CACHE_TTL: Duration = Duration::from_secs(30);
+/// Long enough for the next step of one install to reuse a timeout, short enough
+/// that a manual recheck after fixing the network is not misled.
+const TIMEOUT_TTL: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -760,7 +763,7 @@ pub fn store_download_client() -> Result<&'static reqwest::Client, AppError> {
     STORE_DL_CLIENT.as_ref().map_err(Clone::clone)
 }
 
-type StoreCache = Mutex<Option<(Instant, u128, StoreCatalogEntry)>>;
+type StoreCache = Mutex<Option<(Instant, Result<(StoreCatalogEntry, u128), AppError>)>>;
 static STORE_X64: StoreCache = Mutex::const_new(None);
 static STORE_ARM64: StoreCache = Mutex::const_new(None);
 
@@ -773,6 +776,9 @@ fn store_cache_for(arch: &str) -> Option<&'static StoreCache> {
 }
 
 pub fn invalidate_all_sources(arch: &str) {
+    if let Some(arch) = normalize_arch(arch) {
+        *partial_probe(arch).blocking_lock() = None;
+    }
     if let Some(url) = msix_url_for_arch(arch) {
         crate::cdn::invalidate(url);
     }
@@ -783,7 +789,8 @@ pub fn invalidate_all_sources(arch: &str) {
 
 pub fn cached_store_entry(arch: &str) -> Option<StoreCatalogEntry> {
     let cache = store_cache_for(arch)?.try_lock().ok()?;
-    let (when, _, entry) = cache.as_ref()?;
+    let (when, result) = cache.as_ref()?;
+    let (entry, _) = result.as_ref().ok()?;
     (when.elapsed() < CACHE_TTL).then(|| entry.clone())
 }
 
@@ -820,36 +827,64 @@ pub fn cached_best_version(arch: &str) -> Option<String> {
     }
 }
 
+struct CatalogFailure {
+    error: AppError,
+    timed_out: bool,
+}
+
+impl From<AppError> for CatalogFailure {
+    fn from(error: AppError) -> Self {
+        Self {
+            error,
+            timed_out: false,
+        }
+    }
+}
+
+impl From<reqwest::Error> for CatalogFailure {
+    fn from(e: reqwest::Error) -> Self {
+        Self {
+            timed_out: e.is_timeout(),
+            error: AppError::network(e.to_string()),
+        }
+    }
+}
+
 async fn fetch_display_catalog_uncached(
     client: &Client,
     catalog_base: &str,
     arch: &str,
-) -> Result<(StoreCatalogEntry, u128), AppError> {
+) -> Result<(StoreCatalogEntry, u128), CatalogFailure> {
     let start = Instant::now();
-    let mut last_err = None;
+    let mut last_err: Option<CatalogFailure> = None;
     for market in ["CN", "US"] {
         let url = format!("{catalog_base}/{STORE_PRODUCT_ID}?market={market}&languages=en-US");
         match client.get(&url).send().await {
             Ok(resp) if resp.status().is_success() => match resp.text().await {
                 Ok(body) => match parse_display_catalog_for_arch(&body, arch) {
                     Ok(entry) => return Ok((entry, start.elapsed().as_millis())),
-                    Err(e) => last_err = Some(e),
+                    Err(e) => last_err = Some(e.into()),
                 },
-                Err(e) => last_err = Some(AppError::network(e.to_string())),
+                Err(e) => last_err = Some(e.into()),
             },
             Ok(resp) => {
-                last_err = Some(AppError::network(format!(
-                    "DisplayCatalog HTTP {}",
-                    resp.status().as_u16()
-                )));
+                let status = resp.status().as_u16();
+                let error = AppError::network(format!("DisplayCatalog HTTP {status}"));
+                last_err = Some(error.into());
             }
-            Err(e) => last_err = Some(AppError::network(e.to_string())),
+            // Both markets use one host. If no headers arrived, a second
+            // request repeats the timeout. A stalled body can be market-specific.
+            Err(e) if e.is_timeout() => return Err(e.into()),
+            Err(e) => last_err = Some(e.into()),
         }
     }
-    Err(last_err.unwrap_or_else(|| AppError::network("DisplayCatalog unavailable")))
+    Err(last_err.unwrap_or_else(|| AppError::network("DisplayCatalog unavailable").into()))
 }
 
-async fn probe_store_catalog(arch: &str) -> Result<(StoreCatalogEntry, u128), AppError> {
+async fn probe_store_catalog(
+    arch: &str,
+    reuse_timeout: bool,
+) -> Result<(StoreCatalogEntry, u128), AppError> {
     let target_arch = normalize_arch(arch).ok_or_else(|| {
         AppError::new(
             "UNSUPPORTED_ARCH",
@@ -858,18 +893,49 @@ async fn probe_store_catalog(arch: &str) -> Result<(StoreCatalogEntry, u128), Ap
         )
     })?;
     let cache = store_cache_for(target_arch).unwrap();
-    let mut guard = cache.lock().await;
-    let fresh = guard
-        .as_ref()
-        .filter(|(when, _, _)| when.elapsed() < CACHE_TTL);
-    if let Some((_, ms, entry)) = fresh {
-        return Ok((entry.clone(), *ms));
-    }
     let client = STORE_API_CLIENT.as_ref().map_err(Clone::clone)?;
-    let (entry, ms) =
-        fetch_display_catalog_uncached(client, DISPLAY_CATALOG_BASE, target_arch).await?;
-    *guard = Some((Instant::now(), ms, entry.clone()));
-    Ok((entry, ms))
+    cached_catalog(
+        cache,
+        client,
+        DISPLAY_CATALOG_BASE,
+        target_arch,
+        reuse_timeout,
+    )
+    .await
+}
+
+/// Successes are shared for `CACHE_TTL`. A timeout already cost the user a long
+/// wait, so callers queued on the lock and the next step share it briefly.
+/// Fast failures are never cached because asking again is cheap.
+async fn cached_catalog(
+    cache: &StoreCache,
+    client: &Client,
+    catalog_base: &str,
+    arch: &str,
+    reuse_timeout: bool,
+) -> Result<(StoreCatalogEntry, u128), AppError> {
+    let mut guard = cache.lock().await;
+    if let Some((when, result)) = &*guard {
+        let reusable = match result {
+            Ok(_) => when.elapsed() < CACHE_TTL,
+            Err(_) => reuse_timeout && when.elapsed() < TIMEOUT_TTL,
+        };
+        if reusable {
+            return result.clone();
+        }
+    }
+    match fetch_display_catalog_uncached(client, catalog_base, arch).await {
+        Ok(found) => {
+            *guard = Some((Instant::now(), Ok(found.clone())));
+            Ok(found)
+        }
+        Err(failure) => {
+            if failure.timed_out {
+                *guard = Some((Instant::now(), Err(failure.error.clone())));
+            }
+            Err(failure.error)
+        }
+    }
 }
 
 async fn fetch_sfs_plan_once(
@@ -937,7 +1003,8 @@ pub async fn resolve_store_download_plan_with_bases(
         Some(c) => c,
         None => {
             fetch_display_catalog_uncached(client, catalog_base, arch)
-                .await?
+                .await
+                .map_err(|failure| failure.error)?
                 .0
         }
     };
@@ -945,7 +1012,8 @@ pub async fn resolve_store_download_plan_with_bases(
         Ok(plan) => Ok(plan),
         Err(err) if err.code == "STORE_SYNC_MISMATCH" => {
             let refreshed = fetch_display_catalog_uncached(client, catalog_base, arch)
-                .await?
+                .await
+                .map_err(|failure| failure.error)?
                 .0;
             fetch_sfs_plan_once(client, sfs_base, &refreshed).await
         }
@@ -967,7 +1035,7 @@ pub async fn resolve_store_download_plan(
     )
     .await?;
     if let Some(cache) = store_cache_for(arch) {
-        *cache.lock().await = Some((Instant::now(), 0, plan.catalog.clone()));
+        *cache.lock().await = Some((Instant::now(), Ok((plan.catalog.clone(), 0))));
     }
     Ok(plan)
 }
@@ -994,11 +1062,124 @@ fn concise_error_reason(raw: &str, lang: Lang) -> String {
     }
 }
 
-pub fn probe_dual_sources(arch: &str) -> Result<DualSourceReport, AppError> {
-    tauri::async_runtime::block_on(probe_sources(arch))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProbeMode {
+    Interactive,
+    Complete,
 }
 
-pub async fn probe_sources(arch: &str) -> Result<DualSourceReport, AppError> {
+// Only the environment check and a fresh download may share a partial result.
+// Complete probes (including resume) never read or wait on this cache.
+type PartialProbe = Mutex<Option<(Instant, DualSourceReport)>>;
+static PARTIAL_X64: PartialProbe = Mutex::const_new(None);
+static PARTIAL_ARM64: PartialProbe = Mutex::const_new(None);
+
+fn partial_probe(arch: &str) -> &'static PartialProbe {
+    if arch == "arm64" {
+        &PARTIAL_ARM64
+    } else {
+        &PARTIAL_X64
+    }
+}
+
+impl DualSourceReport {
+    fn from_results(
+        openai: Result<OpenAiSourceInfo, String>,
+        store: Result<(StoreCatalogEntry, u128), String>,
+    ) -> Self {
+        let (store, store_latency_ms) = match store {
+            Ok((entry, ms)) => (Ok(entry), ms),
+            Err(e) => (Err(e), 0),
+        };
+        Self {
+            openai,
+            store,
+            store_latency_ms,
+        }
+    }
+}
+
+async fn wait_for_alternate<T>(
+    grace: Duration,
+    other: impl std::future::Future<Output = Result<T, String>>,
+    expired: &mut bool,
+) -> Result<T, String> {
+    tokio::time::timeout(grace, other)
+        .await
+        .unwrap_or_else(|_| {
+            *expired = true;
+            Err("timeout".to_string())
+        })
+}
+
+async fn interactive_probe(
+    cache: &PartialProbe,
+    grace: Duration,
+    openai: impl std::future::Future<Output = Result<OpenAiSourceInfo, String>>,
+    store: impl std::future::Future<Output = Result<(StoreCatalogEntry, u128), String>>,
+) -> DualSourceReport {
+    use futures_util::future::{select, Either};
+    let mut last = cache.lock().await;
+    if let Some((_, report)) = last
+        .as_ref()
+        .filter(|(time, _)| time.elapsed() < TIMEOUT_TTL)
+    {
+        return report.clone();
+    }
+    let (openai, store) = (std::pin::pin!(openai), std::pin::pin!(store));
+    let mut expired = false;
+    let report = match select(openai, store).await {
+        Either::Left((Ok(oa), other)) => {
+            let st = wait_for_alternate(grace, other, &mut expired).await;
+            DualSourceReport::from_results(Ok(oa), st)
+        }
+        Either::Right((Ok(st), other)) => {
+            let oa = wait_for_alternate(grace, other, &mut expired).await;
+            DualSourceReport::from_results(oa, Ok(st))
+        }
+        // A usable CDN may omit its version header. Only failures must wait for the other source.
+        Either::Left((oa, other)) => DualSourceReport::from_results(oa, other.await),
+        Either::Right((st, other)) => DualSourceReport::from_results(other.await, st),
+    };
+    *last = expired.then(|| (Instant::now(), report.clone()));
+    report
+}
+
+async fn probe_openai(url: &str) -> Result<OpenAiSourceInfo, String> {
+    match crate::cdn::probe(url, true).await {
+        Ok(meta) if meta.success() => Ok(OpenAiSourceInfo {
+            version: meta
+                .version
+                .filter(|v| parse_four_part_version(v).is_some()),
+            etag: meta.etag,
+            latency_ms: meta.latency_ms,
+        }),
+        Ok(meta) => Err(format!("HTTP {}", meta.status)),
+        Err(e) => Err(format!("{} {}", e.message, e.hint)),
+    }
+}
+
+pub(crate) fn refresh_resume_metadata(arch: &str, source: PackageSource) {
+    match source {
+        PackageSource::Store => {
+            let _ = tauri::async_runtime::block_on(probe_store_catalog(arch, false));
+        }
+        PackageSource::OpenAi => {
+            if let Some(url) = msix_url_for_arch(arch) {
+                let _ = tauri::async_runtime::block_on(probe_openai(url));
+            }
+        }
+    }
+}
+
+pub fn probe_dual_sources(arch: &str) -> Result<DualSourceReport, AppError> {
+    tauri::async_runtime::block_on(probe_sources(arch, ProbeMode::Complete))
+}
+
+pub(crate) async fn probe_sources(
+    arch: &str,
+    mode: ProbeMode,
+) -> Result<DualSourceReport, AppError> {
     let target_arch = normalize_arch(arch).ok_or_else(|| {
         AppError::new(
             "NO_PACKAGE",
@@ -1011,31 +1192,24 @@ pub async fn probe_sources(arch: &str) -> Result<DualSourceReport, AppError> {
     })?;
     let openai_url = msix_url_for_arch(target_arch).unwrap();
 
-    let (openai_result, store_result) = futures_util::future::join(
-        crate::cdn::probe(openai_url, true),
-        probe_store_catalog(target_arch),
-    )
-    .await;
-    let openai = match openai_result {
-        Ok(meta) if meta.success() => Ok(OpenAiSourceInfo {
-            version: meta
-                .version
-                .filter(|v| parse_four_part_version(v).is_some()),
-            etag: meta.etag,
-            latency_ms: meta.latency_ms,
-        }),
-        Ok(meta) => Err(format!("HTTP {}", meta.status)),
-        Err(e) => Err(format!("{} {}", e.message, e.hint)),
+    let oa = probe_openai(openai_url);
+    let store = async {
+        probe_store_catalog(target_arch, mode == ProbeMode::Interactive)
+            .await
+            .map_err(|e| format!("{} {}", e.message, e.hint))
     };
-    let (store, store_latency_ms) = match store_result {
-        Ok((entry, ms)) => (Ok(entry), ms),
-        Err(e) => (Err(format!("{} {}", e.message, e.hint)), 0),
-    };
-
-    Ok(DualSourceReport {
-        openai,
-        store,
-        store_latency_ms,
+    let partial = partial_probe(target_arch);
+    Ok(match mode {
+        ProbeMode::Interactive => {
+            interactive_probe(partial, Duration::from_secs(3), oa, store).await
+        }
+        ProbeMode::Complete => {
+            let (oa, st) = futures_util::future::join(oa, store).await;
+            if let Ok(mut previous) = partial.try_lock() {
+                *previous = None;
+            }
+            DualSourceReport::from_results(oa, st)
+        }
     })
 }
 
@@ -1148,8 +1322,8 @@ pub fn select_for_download(
 }
 
 /// 供 `is_local_stale` 等调用的统一最新云端信息（优先四段最高版本）。
-pub fn best_remote_cdn_info(arch: &str) -> Option<(PackageSource, CdnInfo)> {
-    let report = probe_dual_sources(arch).ok()?;
+pub fn best_remote_cdn_info(arch: &str, mode: ProbeMode) -> Option<(PackageSource, CdnInfo)> {
+    let report = tauri::async_runtime::block_on(probe_sources(arch, mode)).ok()?;
     match select_remote_source(&report, current_lang()) {
         SelectedRemote::Versioned {
             source,
@@ -1474,6 +1648,200 @@ mod tests {
         assert!(plan.url.ends_with("/dl/x64?P4=sigX"));
         assert!(!plan.display_url.contains("sigX"));
         server.join().unwrap();
+    }
+
+    // Accepts connections and never answers, like a firewall that drops traffic.
+    fn silent_server() -> (String, Arc<AtomicUsize>, std::sync::mpsc::Sender<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&accepted);
+        let (release, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for stream in listener.incoming().take(3).flatten() {
+                count.fetch_add(1, Ordering::SeqCst);
+                open.push(stream);
+            }
+            // Keep the last socket silent until the request deadline.
+            let _ = wait.recv();
+        });
+        (base, accepted, release)
+    }
+
+    #[test]
+    fn a_catalog_timeout_skips_the_second_market_and_is_shared_until_a_retry() {
+        let (base, accepted, _release) = silent_server();
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(200))
+            .build()
+            .unwrap();
+        let cache = StoreCache::default();
+        let probe = |reuse| {
+            tauri::async_runtime::block_on(cached_catalog(&cache, &client, &base, "x64", reuse))
+        };
+
+        // Queued callers share one timeout instead of each waiting for their own.
+        std::thread::scope(|scope| {
+            for _ in 0..3 {
+                scope.spawn(|| assert!(probe(true).is_err()));
+            }
+        });
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+
+        // A retry and an expired timeout must both reach the network again.
+        assert!(probe(false).is_err());
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
+        cache.blocking_lock().as_mut().unwrap().0 -= TIMEOUT_TTL;
+        assert!(probe(true).is_err());
+        assert_eq!(accepted.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn a_stalled_catalog_body_can_recover_via_the_second_market() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut cn, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&cn).read_line(&mut request).unwrap();
+            assert!(request.contains("market=CN"));
+            write!(cn, "HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\npartial").unwrap();
+            let (mut us, _) = listener.accept().unwrap();
+            request.clear();
+            BufReader::new(&us).read_line(&mut request).unwrap();
+            assert!(request.contains("market=US"));
+            let body = sample_catalog_json();
+            write!(
+                us,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(350))
+            .build()
+            .unwrap();
+        let result = tauri::async_runtime::block_on(cached_catalog(
+            &StoreCache::default(),
+            &client,
+            &base,
+            "x64",
+            false,
+        ));
+        assert_eq!(result.unwrap().0.version, "26.1215.5372.0");
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_fast_catalog_failure_still_tries_the_second_market_and_is_not_cached() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let mut markets = Vec::new();
+            for reply in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                    line.clear();
+                }
+                markets.push(request.contains("market=CN"));
+                let (status, body) = if reply < 2 {
+                    ("503 Service Unavailable", String::new())
+                } else {
+                    ("200 OK", sample_catalog_json())
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+            markets
+        });
+        let client = Client::builder().no_proxy().build().unwrap();
+        let cache = StoreCache::default();
+        let probe =
+            || tauri::async_runtime::block_on(cached_catalog(&cache, &client, &base, "x64", true));
+        assert!(probe().is_err());
+        assert!(cache.blocking_lock().is_none());
+        assert_eq!(probe().unwrap().0.version, "26.1215.5372.0");
+        // CN fails, US is still tried, then the next probe starts over with CN.
+        assert_eq!(server.join().unwrap(), [true, false, true]);
+    }
+
+    #[test]
+    fn interactive_probe_waits_for_success_and_only_shares_grace_timeouts() {
+        tauri::async_runtime::block_on(async {
+            let cache = Mutex::new(None);
+            let grace = Duration::from_millis(30);
+            let oa = || async {
+                Ok(OpenAiSourceInfo {
+                    version: Some("2.0.0.0".into()),
+                    etag: None,
+                    latency_ms: 0,
+                })
+            };
+            let entry = parse_display_catalog_for_arch(&sample_catalog_json(), "x64").unwrap();
+            let store = || async { Ok((entry.clone(), 1)) };
+            let mut calls = 0;
+            for _ in 0..2 {
+                let result = interactive_probe(&cache, grace, oa(), async {
+                    calls += 1;
+                    std::future::pending().await
+                })
+                .await;
+                assert!(result.openai.is_ok() && result.store.is_err());
+            }
+            assert_eq!(calls, 1);
+            cache.lock().await.as_mut().unwrap().0 -= TIMEOUT_TTL;
+            let both = interactive_probe(&cache, grace, oa(), store()).await;
+            assert!(both.openai.is_ok() && both.store.is_ok());
+            let failed = interactive_probe(&cache, grace, async { Err("refused".into()) }, async {
+                tokio::time::sleep(grace * 2).await;
+                store().await
+            })
+            .await;
+            assert!(failed.openai.is_err() && failed.store.is_ok());
+            let slow = interactive_probe(&cache, grace, std::future::pending(), store()).await;
+            assert!(slow.openai.is_err() && slow.store.is_ok());
+            assert!(cache.lock().await.is_some());
+        });
+    }
+
+    #[test]
+    fn an_etag_only_cdn_response_still_bounds_interactive_waits() {
+        tauri::async_runtime::block_on(async {
+            let cache = Mutex::new(None);
+            let cdn = async {
+                Ok(OpenAiSourceInfo {
+                    version: None,
+                    etag: Some("tag".into()),
+                    latency_ms: 0,
+                })
+            };
+            let probe = interactive_probe(
+                &cache,
+                Duration::from_millis(15),
+                cdn,
+                std::future::pending(),
+            );
+            let result = tokio::time::timeout(Duration::from_secs(1), probe)
+                .await
+                .unwrap();
+            assert!(matches!(
+                select_remote_source(&result, Lang::En),
+                SelectedRemote::EtagOnly { .. }
+            ));
+            assert!(cache.lock().await.is_some());
+        });
     }
 
     #[test]

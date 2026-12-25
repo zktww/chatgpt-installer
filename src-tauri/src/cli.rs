@@ -439,8 +439,11 @@ fn execute(
             let compare = !local && !has("--no-update-check");
             let mut target_known = false;
             if compare && scope == Scope::Machine {
-                let remote = crate::store::best_remote_cdn_info(crate::sys::native_arch())
-                    .and_then(|(_, info)| info.version);
+                let remote = crate::store::best_remote_cdn_info(
+                    crate::sys::native_arch(),
+                    crate::store::ProbeMode::Complete,
+                )
+                .and_then(|(_, info)| info.version);
                 match machine_target(remote, crate::deployment::provisioned_version)? {
                     MachineTarget::Current(version) => {
                         return Ok(deployment_result(

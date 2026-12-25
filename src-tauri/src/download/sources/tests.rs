@@ -34,11 +34,36 @@ fn quiet(state: &DownloadState) -> DownloadHooks<'_> {
 
 fn source_job<'a>(url: &'a str, dest: &'a Path, hooks: &'a DownloadHooks<'a>) -> Sources<'a> {
     Sources {
+        probe_mode: ProbeMode::Interactive,
         openai_url: url,
         dest,
         hooks,
         exact_version: None,
         on_source: &|_| {},
+    }
+}
+
+#[test]
+fn only_unpinned_downloads_without_checkpoints_use_a_grace_period() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("test.msix");
+    let state = DownloadState::default();
+    let hooks = quiet(&state);
+    let mut job = source_job("", &dest, &hooks);
+    for (initial, pinned, expected) in [
+        (ProbeMode::Interactive, None, ProbeMode::Interactive),
+        (ProbeMode::Interactive, Some(VERSION), ProbeMode::Complete),
+        (ProbeMode::Complete, None, ProbeMode::Complete),
+    ] {
+        job.probe_mode = initial;
+        job.exact_version = pinned;
+        let err = job
+            .select(|mode| {
+                assert_eq!(mode, expected);
+                Err(AppError::network("test"))
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "NETWORK_ERROR");
     }
 }
 
@@ -63,7 +88,7 @@ fn interrupted_equal_version_download_preserves_sparse_progress_and_original_err
     let hooks = quiet(&state);
     let error = source_job(&url, &dest, &hooks)
         .run(
-            || Ok(report(VERSION, &plan)),
+            |_| Ok(report(VERSION, &plan)),
             &|_| panic!("must not request a Store plan"),
             || panic!("unexpected registration query"),
         )
@@ -74,6 +99,111 @@ fn interrupted_equal_version_download_preserves_sparse_progress_and_original_err
     assert_eq!(fs::read(dest.with_extension("part.etag")).unwrap(), b"v1");
     assert_eq!(fs::read(segments_meta_path(&dest)).unwrap(), bytes);
     server.join().unwrap();
+}
+
+#[test]
+fn missing_alternate_is_probed_in_full_if_the_first_source_fails_before_progress() {
+    for first in [PackageSource::Store, PackageSource::OpenAi] {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("test.msix");
+        let (url, server) = scripted_server(vec![
+            ("head ", NO_HEAD),
+            (
+                "get ",
+                if first == PackageSource::OpenAi {
+                    NOT_FOUND
+                } else {
+                    FULL
+                },
+            ),
+        ]);
+        let (store_url, store_server) = scripted_server(if first == PackageSource::OpenAi {
+            vec![("get ", FULL)]
+        } else {
+            vec![]
+        });
+        let plan = make_store_plan(store_url, VERSION, b"abcdef");
+        let state = DownloadState::default();
+        let hooks = quiet(&state);
+        let mut probes = Vec::new();
+        let result = source_job(&url, &dest, &hooks).run(
+            |mode| {
+                probes.push(mode);
+                let mut r = report(VERSION, &plan);
+                if mode == ProbeMode::Interactive {
+                    match first {
+                        PackageSource::OpenAi => r.store = Err("timeout".into()),
+                        PackageSource::Store => r.openai = Err("timeout".into()),
+                    }
+                }
+                Ok(r)
+            },
+            &|_| {
+                if first == PackageSource::Store {
+                    Err(AppError::network("SFS offline"))
+                } else {
+                    Ok(plan.clone())
+                }
+            },
+            || Ok(None),
+        );
+        assert_eq!(probes, [ProbeMode::Interactive, ProbeMode::Complete]);
+        assert_eq!(result.unwrap(), 6);
+        assert_eq!(fs::read(&dest).unwrap(), b"abcdef");
+        server.join().unwrap();
+        store_server.join().unwrap();
+    }
+}
+
+#[test]
+fn delayed_newer_store_release_can_rescue_a_failed_unpinned_cdn_download() {
+    for (cdn, version, pinned, allowed) in [
+        (Some(VERSION), NEWER, None, true),
+        (None, NEWER, None, true),
+        (Some(VERSION), NEWER, Some(VERSION), false),
+        (Some(VERSION), "1.0.0.0", None, false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("test.msix");
+        let (url, server) = scripted_server(vec![("head ", NO_HEAD), ("get ", NOT_FOUND)]);
+        let (store_url, store_server) = scripted_server(if allowed {
+            vec![("get ", FULL)]
+        } else {
+            vec![]
+        });
+        let plan = make_store_plan(store_url, version, b"abcdef");
+        let state = DownloadState::default();
+        let hooks = quiet(&state);
+        let mut job = source_job(&url, &dest, &hooks);
+        job.exact_version = pinned;
+        let mut calls = 0;
+        let result = job.run(
+            |_| {
+                calls += 1;
+                let mut sources = report(VERSION, &plan);
+                sources.openai.as_mut().unwrap().version = cdn.map(str::to_owned);
+                if calls == 1 {
+                    sources.store = Err("timeout".into());
+                }
+                Ok(sources)
+            },
+            &|entry| {
+                assert!(allowed);
+                assert_eq!(entry.unwrap().version, NEWER);
+                Ok(plan.clone())
+            },
+            || panic!("unexpected registration query"),
+        );
+        if allowed {
+            assert_eq!(result.unwrap(), 6);
+            assert!(dest.with_extension("sha256").is_file());
+        } else {
+            assert_eq!(result.unwrap_err().code, "NETWORK_ERROR");
+            assert!(!dest.exists());
+        }
+        server.join().unwrap();
+        store_server.join().unwrap();
+    }
 }
 
 #[test]
@@ -91,7 +221,7 @@ fn equal_version_fallback_resolves_store_before_switching_and_keeps_original_fai
         let state = DownloadState::default();
         let hooks = quiet(&state);
         let result = source_job(&url, &dest, &hooks).run(
-            || Ok(report(VERSION, &plan)),
+            |_| Ok(report(VERSION, &plan)),
             &|_| {
                 if store_available {
                     Ok(plan.clone())
@@ -144,7 +274,8 @@ fn both_sources_retry_the_original_probe_and_resume_from_the_same_offset_on_ties
                 ..quiet(&state)
             };
             let result = source_job(&url, &dest, &hooks).run(
-                || {
+                |mode| {
+                    assert_eq!(mode, crate::store::ProbeMode::Complete);
                     probes += 1;
                     let mut current = report(VERSION, &plan);
                     if probes == 1 || !recovers {
@@ -217,7 +348,7 @@ fn confirmed_newer_source_restarts_without_sending_the_other_sources_validator()
         };
         job.on_source = &check;
         job.run(
-            || Ok(report(if store_newer { VERSION } else { NEWER }, &plan)),
+            |_| Ok(report(if store_newer { VERSION } else { NEWER }, &plan)),
             &|_| Ok(plan.clone()),
             || Ok(None),
         )
@@ -249,7 +380,7 @@ fn store_fallback_obeys_version_registration_and_error_guards() {
         job.exact_version = exact;
         job.on_source = &|_| panic!("unexpected fallback");
         let result = job.run(
-            || Ok(report(candidate, &plan)),
+            |_| Ok(report(candidate, &plan)),
             &|_| Err(AppError::new(error, "", "original")),
             || Ok(local.map(str::to_owned)),
         );
@@ -289,7 +420,7 @@ fn store_plan_and_transfer_outages_fall_back_only_without_progress() {
         let state = DownloadState::default();
         let hooks = quiet(&state);
         let result = source_job(&url, &dest, &hooks).run(
-            || Ok(report(VERSION, &plan)),
+            |_| Ok(report(VERSION, &plan)),
             &|_| {
                 if let Some(code) = plan_error {
                     Err(AppError::new(code, "", ""))
@@ -346,7 +477,7 @@ fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
     };
     let bytes = job
         .run(
-            || Ok(report(VERSION, &plan)),
+            |_| Ok(report(VERSION, &plan)),
             &|_| Err(AppError::network("offline")),
             || Ok(None),
         )
@@ -356,7 +487,7 @@ fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
     fs::write(dest.with_extension("part"), []).unwrap();
     let reused = job
         .run(
-            || Ok(report(VERSION, &plan)),
+            |_| Ok(report(VERSION, &plan)),
             &|_| Err(AppError::network("offline")),
             || Ok(None),
         )
@@ -388,7 +519,7 @@ fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
     job.on_source = &record;
     let bytes = job
         .run(
-            || Ok(report(VERSION, &delivery)),
+            |_| Ok(report(VERSION, &delivery)),
             &|_| Ok(delivery.clone()),
             || Ok(None),
         )
@@ -413,7 +544,7 @@ fn a_versionless_cdn_cannot_override_a_pinned_store_target_or_reuse_a_changed_et
         let mut job = source_job("", &dest, &hooks);
         job.exact_version = exact_version;
         job.run(
-            || {
+            |_| {
                 let mut sources = report(VERSION, &plan);
                 sources.openai.as_mut().unwrap().version = None;
                 Ok(sources)
@@ -449,7 +580,7 @@ fn get_only_proxies_validate_the_origin_and_resume_even_without_a_version_header
         let hooks = quiet(&state);
         source_job(&url, &dest, &hooks)
             .run(
-                || {
+                |_| {
                     let meta = interruptible(crate::cdn::probe(&url, true), &state, None)??;
                     assert!(meta.success());
                     assert_eq!(meta.length, 6);
@@ -632,7 +763,7 @@ fn pause_and_disk_errors_preserve_equal_version_checkpoints_without_switching() 
             ..quiet(&state)
         };
         let result = source_job(&url, &dest, &hooks).run(
-            || Ok(report(VERSION, &plan)),
+            |_| Ok(report(VERSION, &plan)),
             &|_| panic!("non-network failures must not switch sources"),
             || Ok(None),
         );
