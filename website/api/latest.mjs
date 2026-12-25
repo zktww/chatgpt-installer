@@ -7,6 +7,12 @@ const STORE_CATALOG_URL = `https://displaycatalog.mp.microsoft.com/v7.0/products
 
 const FULL_CACHE_CONTROL = 'public, max-age=300, s-maxage=900, stale-while-revalidate=86400';
 const DEGRADED_CACHE_CONTROL = 'public, max-age=30, s-maxage=30';
+// Cloudflare disables stale-while-revalidate when s-maxage is present. This header
+// overrides Cache-Control at its edge only and is never sent to browsers.
+const EDGE_CACHE_CONTROL = 'max-age=900, stale-while-revalidate=21600';
+
+// The OpenAI CDN alone can take 2 s when healthy.
+const OFFICIAL_SOURCE_TIMEOUT_MS = 3500;
 
 function withStepTimeout(parentSignal, ms) {
   const step = AbortSignal.timeout(ms);
@@ -100,13 +106,10 @@ export async function fetchInstallerRelease(signal) {
     if (signal?.aborted) return null;
   }
 
-  const [apiRes, rawRes] = await Promise.allSettled([
-    fetchInstallerReleaseFromApi(withStepTimeout(signal, 1400)),
-    fetchInstallerReleaseFromPublishedJson(withStepTimeout(signal, 2200)),
-  ]);
-  const fromApi = apiRes.status === 'fulfilled' ? apiRes.value : null;
-  if (fromApi) return fromApi;
-  return rawRes.status === 'fulfilled' ? rawRes.value : null;
+  // Start both, but do not wait for the file once the API has answered.
+  const published = fetchInstallerReleaseFromPublishedJson(withStepTimeout(signal, 2200)).catch(() => null);
+  const fromApi = await fetchInstallerReleaseFromApi(withStepTimeout(signal, 1400)).catch(() => null);
+  return fromApi ?? published;
 }
 
 async function headOfficialMsix(userAgent, signal) {
@@ -227,8 +230,8 @@ async function fetchMicrosoftStoreChatGpt(signal) {
 
 async function fetchOfficialChatGpt(signal) {
   const [oaRes, stRes] = await Promise.allSettled([
-    fetchOpenAiCdnChatGpt(signal),
-    fetchMicrosoftStoreChatGpt(signal),
+    fetchOpenAiCdnChatGpt(withStepTimeout(signal, OFFICIAL_SOURCE_TIMEOUT_MS)),
+    fetchMicrosoftStoreChatGpt(withStepTimeout(signal, OFFICIAL_SOURCE_TIMEOUT_MS)),
   ]);
   const openai = oaRes.status === 'fulfilled' ? oaRes.value : null;
   const store = stRes.status === 'fulfilled' ? stRes.value : null;
@@ -239,10 +242,10 @@ async function fetchOfficialChatGpt(signal) {
     source: entry.source,
   } : null;
 
-  if (openai && store) {
-    return strip(compareFourPart(store.parsed, openai.parsed) > 0 ? store : openai);
-  }
-  return strip(openai || store);
+  const newest = openai && store
+    ? (compareFourPart(store.parsed, openai.parsed) > 0 ? store : openai)
+    : openai || store;
+  return { official: strip(newest), confirmed: Boolean(openai && store) };
 }
 
 export async function GET(request) {
@@ -256,14 +259,15 @@ export async function GET(request) {
     ]);
 
     const installer = instRes.status === 'fulfilled' ? instRes.value : null;
-    const official = offRes.status === 'fulfilled' ? offRes.value : null;
+    const { official = null, confirmed = false } = (offRes.status === 'fulfilled' && offRes.value) || {};
 
     if (!installer && !official) {
       return Response.json({ error: 'Unable to resolve upstream metadata' }, { status: 502 });
     }
 
     const suffix = installer ? `?version=${installer.version}` : '';
-    const complete = Boolean(installer && (installerOnly || official));
+    // One missing source may hide a newer version, so check again soon.
+    const complete = Boolean(installer && (installerOnly || confirmed));
     return Response.json(
       {
         ...(installer || {}),
@@ -275,6 +279,8 @@ export async function GET(request) {
       {
         headers: {
           'Cache-Control': complete ? FULL_CACHE_CONTROL : DEGRADED_CACHE_CONTROL,
+          // Keep the existing self-update cache policy. Only the website gets the Cloudflare override.
+          ...(complete && !installerOnly && { 'Cloudflare-CDN-Cache-Control': EDGE_CACHE_CONTROL }),
         },
       }
     );

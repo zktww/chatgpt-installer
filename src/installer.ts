@@ -45,6 +45,7 @@ export type DownloadState = DownloadProgress & {
   resumedFrom: number;
   cached: boolean;
   completedWhilePausing?: boolean;
+  manualReview?: boolean;
   network?: DownloadStatus & { retryAt: number };
   transferNote?: 'fallback' | 'restarting';
 };
@@ -506,11 +507,15 @@ export class Installer {
     await this.checkEnvironment(false, resume || mode !== 'guided');
   }
 
+  private releasePackage() {
+    void this.backend.invoke('clear_local_msix').catch(() => {});
+  }
+
   async checkEnvironment(preserveNotice = false, advance = false) {
     if (!this.state.ready || this.state.app?.auto_update_running) return;
     if (this.state.localPackage !== null) {
       this.patch({ localPackage: null, verified: null });
-      void this.backend.invoke('clear_local_msix').catch(() => {});
+      this.releasePackage();
     }
     const pending = { step: 'environment', checks: null } as const;
     this.show(pending, preserveNotice);
@@ -578,8 +583,8 @@ export class Installer {
   home(fresh = false) {
     if (!this.state.ready) return;
     this.expectedUpdate = undefined;
-    if (this.state.localPackage !== null) {
-      void this.backend.invoke('clear_local_msix').catch(() => {});
+    if (this.state.localPackage !== null || this.state.screen.step === 'verify') {
+      this.releasePackage();
     }
     if (fresh) {
       // Supersede any startup probe and retire the obsolete task, keeping the file.
@@ -601,7 +606,13 @@ export class Installer {
     else if (screen.step === 'download' && !downloading(download)) void this.checkEnvironment();
     else if (screen.step === 'verify' && !screen.checking) {
       if (localPackage !== null) this.home();
-      else this.show({ step: 'download' });
+      else {
+        this.releasePackage();
+        // Retire the completion timer and keep the original quick-install target.
+        // Returning to the package now requires an explicit Install action.
+        this.patch({ verified: null, download: { ...download, manualReview: true } });
+        this.show({ step: 'download' });
+      }
     }
   }
 
@@ -729,7 +740,7 @@ export class Installer {
       this.expectedUpdate = !review && this.state.mode === 'quick' && this.state.app?.registered_version
         ? verified.version : undefined;
       this.patch({ verified, mode: review ? 'guided' : this.state.mode, screen: { step: 'verify', checking: false } });
-      if (this.state.mode === 'quick') await this.install();
+      if (this.state.mode === 'quick' && !download.manualReview) await this.install();
     } catch (error) {
       if (this.state.screen !== checking) return;
       const problem = appError(error, 'VERIFY_FAILED');

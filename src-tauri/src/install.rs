@@ -588,13 +588,74 @@ pub fn installed_app_version() -> Result<Option<String>, AppError> {
 }
 
 #[cfg(windows)]
-pub(crate) fn confirmed_user_version() -> Result<Option<String>, AppError> {
-    let out = ps::run(&format!(r#"
+fn registration_query() -> String {
+    format!(
+        r#"
         $ErrorActionPreference = 'Stop'
         $pkg = Get-AppxPackage -Name '{EXPECTED_IDENTITY}' | Where-Object {{ $_.PackageFamilyName -eq '{PACKAGE_FAMILY}' }} | Sort-Object {{ [version]$_.Version }} -Descending | Select-Object -First 1
         if ($pkg) {{ Write-Output $pkg.PackageFullName }} else {{ Write-Output 'ABSENT' }}
-    "#)).map_err(|_| unknown_registration())?;
+    "#
+    )
+}
+
+#[cfg(windows)]
+fn parse_registration(out: std::process::Output) -> Result<Option<String>, AppError> {
     registration_result(out.status.success(), &out.stdout)
+}
+
+#[cfg(windows)]
+pub(crate) fn confirmed_user_version() -> Result<Option<String>, AppError> {
+    parse_registration(ps::run(&registration_query()).map_err(|_| unknown_registration())?)
+}
+
+/// Start PowerShell and load the AppX command while the package is verified.
+/// A Store install or uninstall during verification must be visible to the query.
+#[cfg(windows)]
+pub(crate) fn verify_with_registration<T>(
+    verify: impl FnOnce() -> Result<T, AppError>,
+) -> Result<(T, Option<String>), AppError> {
+    let query = registration_query();
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'\nGet-Command Get-AppxPackage | Out-Null\n{}",
+        gated_query(&query)
+    );
+    let (verified, output) = verify_and_signal(&script, verify)?;
+    // Restricted PowerShell hosts may not support redirected console input.
+    let version = match output {
+        Some(out) if out.status.success() => parse_registration(out)?,
+        _ => confirmed_user_version()?,
+    };
+    Ok((verified, version))
+}
+
+#[cfg(windows)]
+fn gated_query(query: &str) -> String {
+    format!("if ([Console]::ReadLine() -ne 'verified') {{ exit 1 }}\n{query}")
+}
+
+#[cfg(windows)]
+fn verify_and_signal<T>(
+    script: &str,
+    verify: impl FnOnce() -> Result<T, AppError>,
+) -> Result<(T, Option<std::process::Output>), AppError> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let child = ps::command(script)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let verified = verify();
+    let output = child.ok().and_then(|mut child| {
+        if let Some(mut input) = child.stdin.take() {
+            if verified.is_ok() {
+                let _ = input.write_all(b"verified\n");
+            }
+        }
+        // EOF without the signal skips the query. Always reap the child.
+        child.wait_with_output().ok()
+    });
+    Ok((verified?, output))
 }
 
 #[cfg(not(windows))]
@@ -679,6 +740,47 @@ mod tests {
                 "INSTALL_UNCONFIRMED"
             );
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn registration_observes_changes_during_verification_and_preserves_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = dir.path().join("registration.txt");
+        let path = ps::quote_single(&current.to_string_lossy());
+        let ready = dir.path().join("ready");
+        let script = format!(
+            "New-Item -ItemType File -Path {} | Out-Null\n{}",
+            ps::quote_single(&ready.to_string_lossy()),
+            gated_query(&format!("Get-Content -LiteralPath {path}"))
+        );
+        let package = "OpenAI.Codex_2.0.0.0_x64__2p2nqsd0c76g0";
+        for (before, after, expected) in [
+            ("ABSENT", package, Some("2.0.0.0")),
+            (package, "ABSENT", None),
+        ] {
+            std::fs::write(&current, before).unwrap();
+            let (_, output) = verify_and_signal(&script, || {
+                // Wait for the child to start before simulating a Store change.
+                let start = std::time::Instant::now();
+                while !ready.exists() {
+                    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                std::fs::write(&current, after).unwrap();
+                Ok(())
+            })
+            .unwrap();
+            std::fs::remove_file(&ready).unwrap();
+            assert_eq!(
+                parse_registration(output.unwrap()).unwrap().as_deref(),
+                expected
+            );
+        }
+        let error =
+            verify_and_signal::<()>("exit 1", || Err(AppError::new("BAD_SIGNATURE", "", "")))
+                .unwrap_err();
+        assert_eq!(error.code, "BAD_SIGNATURE");
     }
 
     #[test]

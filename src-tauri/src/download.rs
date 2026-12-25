@@ -486,8 +486,8 @@ fn read_etag(path: &Path) -> Result<Option<String>, AppError> {
 /// 本地已完整的安装包是否已落后于双源（OpenAI CDN + Microsoft Store）中的最高版本。
 /// 优先用官方四段版本号对比清单版本；其次对比 ETag；双源均不可达时保守返回 false（继续用本地包，
 /// 之后的数字签名与 SHA-256 校验仍会兜底安全性）。
-pub fn is_local_stale_for_arch(arch: &str, dest: &Path) -> bool {
-    let Some((_, cdn)) = crate::store::best_remote_cdn_info(arch) else {
+pub fn is_local_stale_for_arch(arch: &str, dest: &Path, mode: crate::store::ProbeMode) -> bool {
+    let Some((_, cdn)) = crate::store::best_remote_cdn_info(arch, mode) else {
         return false;
     };
     stale_for(dest, cdn)
@@ -556,6 +556,24 @@ pub(crate) fn selected_store_entry(
     let version = meta.as_ref().and_then(|m| m.version.as_deref());
     let saved = checkpoint(dest).ok()?.resumable_source(etag);
     crate::store::prefer_store(&store.version, version, saved).then_some(store)
+}
+
+// A grace timeout may hide the original source. Before rejecting a
+// download-only resume for lack of space, check for reusable bytes there.
+pub(crate) fn resume_space(
+    dest: &Path,
+    free: Option<u64>,
+    estimate: impl Fn() -> u64,
+    refresh: impl FnOnce(crate::store::PackageSource),
+) -> u64 {
+    let required = estimate();
+    if free.is_some_and(|n| n < required) {
+        if let Some(source) = checkpoint(dest).ok().and_then(|c| c.source()) {
+            refresh(source);
+            return estimate();
+        }
+    }
+    required
 }
 
 pub(crate) fn download_space_for_arch(arch: &str, openai_url: &str, dest: &Path) -> u64 {
@@ -691,6 +709,7 @@ pub fn run_download_for_arch(
     dest: &Path,
     exact_version: Option<&str>,
     scope: crate::deployment::Scope,
+    probe_mode: crate::store::ProbeMode,
 ) -> Result<u64, AppError> {
     let state: State<DownloadState> = app.state();
     state.limit.store(
@@ -714,6 +733,7 @@ pub fn run_download_for_arch(
     };
 
     let sources = sources::Sources {
+        probe_mode,
         openai_url,
         dest,
         exact_version,
@@ -722,8 +742,15 @@ pub fn run_download_for_arch(
             let _ = app.emit("download-source", source);
         },
     };
+    let installed = move || match scope {
+        crate::deployment::Scope::Machine => crate::deployment::provisioned_version(),
+        _ => crate::install::installed_app_version(),
+    };
     sources.run(
-        || interruptible(crate::store::probe_sources(arch), &state, None)?,
+        |mode| {
+            let probe = crate::store::probe_for_transfer(arch, mode, installed);
+            interruptible(probe, &state, None)?
+        },
         &|entry| {
             interruptible(
                 crate::store::resolve_store_download_plan(arch, entry),
@@ -731,10 +758,7 @@ pub fn run_download_for_arch(
                 None,
             )?
         },
-        || match scope {
-            crate::deployment::Scope::Machine => crate::deployment::provisioned_version(),
-            _ => crate::install::installed_app_version(),
-        },
+        installed,
     )
 }
 

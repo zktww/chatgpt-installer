@@ -25,13 +25,18 @@ fn item(id: &'static str, title: &'static str, detail: String, status: &'static 
 }
 
 /// 执行全部检查项。任一 fail 都应阻止进入下一步。
-/// 网络检测最慢（最多 15 秒），放到独立线程与本地检测并行。
-pub fn check_env(app: &AppHandle, download_only: bool, arch: &str) -> Vec<EnvItem> {
+/// Run network probes concurrently with the local checks.
+pub fn check_env(
+    app: &AppHandle,
+    download_only: bool,
+    arch: &str,
+    mode: crate::store::ProbeMode,
+) -> Vec<EnvItem> {
     let lang = current_lang();
     std::thread::scope(|s| {
         let target = crate::download::target_for(app, arch).ok();
         let net = s.spawn(move || {
-            let mut net = check_network(lang, arch);
+            let mut net = check_network(lang, arch, mode);
             if let Some((_, path)) = target {
                 apply_offline_cache(&mut net, lang, &path);
             }
@@ -413,9 +418,14 @@ fn check_disk(app: &AppHandle, lang: Lang, download_arch: Option<&str>) -> EnvIt
     let dl_label = drive_label(&dir, lang);
     let dl_free = crate::sys::free_bytes(&dir);
     if let Some(arch) = download_arch {
-        let required = crate::download::target_for(app, arch)
-            .map_or(DOWNLOAD_DRIVE_BYTES, |(url, dest)| {
-                crate::download::download_space_for_arch(arch, &url, &dest)
+        let required =
+            crate::download::target_for(app, arch).map_or(DOWNLOAD_DRIVE_BYTES, |(url, dest)| {
+                crate::download::resume_space(
+                    &dest,
+                    dl_free,
+                    || crate::download::download_space_for_arch(arch, &url, &dest),
+                    |source| crate::store::refresh_resume_metadata(arch, source),
+                )
             });
         let mib = required.div_ceil(1024 * 1024);
         let (status, detail) = match dl_free {
@@ -516,7 +526,7 @@ fn evaluate_dual_network(lang: Lang, report: &crate::store::DualSourceReport) ->
     }
 }
 
-fn check_network(lang: Lang, arch: &str) -> EnvItem {
+fn check_network(lang: Lang, arch: &str, mode: crate::store::ProbeMode) -> EnvItem {
     let title = tr(lang, "网络连通", "Network");
     if msix_url_for_arch(arch).is_none() {
         let detail = tr(
@@ -526,7 +536,7 @@ fn check_network(lang: Lang, arch: &str) -> EnvItem {
         );
         return item("net", title, detail.into(), "fail");
     }
-    match crate::store::probe_dual_sources(arch) {
+    match tauri::async_runtime::block_on(crate::store::probe_sources(arch, mode)) {
         Ok(report) => evaluate_dual_network(lang, &report),
         Err(e) => item(
             "net",
@@ -875,7 +885,10 @@ mod tests {
         for lang in [Lang::Zh, Lang::En] {
             assert_eq!(check_arch(lang, "arm64").status, "ok");
             assert_eq!(check_arch(lang, "x86").status, "fail");
-            assert_eq!(check_network(lang, "unknown").status, "fail");
+            assert_eq!(
+                check_network(lang, "unknown", crate::store::ProbeMode::Complete).status,
+                "fail"
+            );
             for (service, gpo, local, expected) in [
                 (SvcStart::Disabled, Some(0), Some(0), "fail"),
                 (SvcStart::Missing, None, Some(1), "fail"),

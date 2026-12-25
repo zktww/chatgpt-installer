@@ -27,12 +27,13 @@ pub(crate) fn powershell_exe() -> std::path::PathBuf {
     std::path::PathBuf::from("powershell.exe")
 }
 
-/// 执行一段 PowerShell 脚本，返回完整输出（含退出码）。
+/// Build the same hidden, isolated PowerShell process for direct and piped queries.
 /// 显式移除从父终端（如 PowerShell 7 `pwsh` 或开发终端）继承的 `PSModulePath`，
 /// 让 Windows PowerShell 5.1 自动初始化其原生 `$PSHome\Modules`，防止 `Microsoft.PowerShell.Security` 等内置模块自动加载失败。
 #[cfg(windows)]
-pub fn run(script: &str) -> Result<std::process::Output, AppError> {
-    std::process::Command::new(powershell_exe())
+pub(crate) fn command(script: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(powershell_exe());
+    command
         .env_remove("PSModulePath")
         .args([
             "-NoProfile",
@@ -42,21 +43,25 @@ pub fn run(script: &str) -> Result<std::process::Output, AppError> {
             "-Command",
             script,
         ])
-        .creation_flags(NO_WINDOW)
-        .output()
-        .map_err(|e| {
-            AppError::new(
-                "PS_FAILED",
-                pick(
-                    "无法调用 Windows PowerShell",
-                    "Unable to invoke Windows PowerShell",
-                ),
-                match current_lang() {
-                    Lang::Zh => format!("请确认 Windows PowerShell 5.1 可用：{e}"),
-                    Lang::En => format!("Ensure Windows PowerShell 5.1 is available: {e}"),
-                },
-            )
-        })
+        .creation_flags(NO_WINDOW);
+    command
+}
+
+#[cfg(windows)]
+pub fn run(script: &str) -> Result<std::process::Output, AppError> {
+    command(script).output().map_err(|e| {
+        AppError::new(
+            "PS_FAILED",
+            pick(
+                "无法调用 Windows PowerShell",
+                "Unable to invoke Windows PowerShell",
+            ),
+            match current_lang() {
+                Lang::Zh => format!("请确认 Windows PowerShell 5.1 可用：{e}"),
+                Lang::En => format!("Ensure Windows PowerShell 5.1 is available: {e}"),
+            },
+        )
+    })
 }
 
 #[cfg(not(windows))]

@@ -2,6 +2,9 @@
 //!
 //! 信任依据是**签名是否有效**，而非哈希比对——
 //! 官方下载地址是固定 latest 指针，版本会变，哈希无法 pin。
+#[cfg(windows)]
+pub(crate) mod handoff;
+
 use std::io::Read;
 use std::path::Path;
 
@@ -56,7 +59,7 @@ pub fn verify_package(msix_path: &Path) -> Result<VerifyInfo, AppError> {
 }
 
 // Alternate architectures are accepted only for saving and exporting files.
-// Every deployment still enters through verify_package using the native architecture.
+// A handoff always starts with verify_package on the native architecture.
 pub fn verify_for_arch(msix_path: &Path, host_arch: &str) -> Result<VerifyInfo, AppError> {
     #[cfg(not(windows))]
     {
@@ -96,7 +99,7 @@ pub fn verify_for_arch(msix_path: &Path, host_arch: &str) -> Result<VerifyInfo, 
 }
 
 /// The signature provider is the only platform dependency after file metadata
-/// and OS checks. All checks run on every attempted deployment.
+/// and OS checks. A result can be consumed once while the same file is locked.
 #[cfg(any(windows, test))]
 fn verify_content(
     msix_path: &Path,
