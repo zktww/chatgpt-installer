@@ -506,49 +506,64 @@ pub(crate) fn evaluate_dual_update_check(
 }
 
 pub(crate) fn run_check_update(app: &AppHandle) -> Result<UpdateCheck, AppError> {
-    check_for_installation(app, installed_app_version()?)
+    check_for_installation(app, RegistrationQuery::Startup)
 }
 
 /// Explicit checks and silent installs must see the current AppX registration.
 pub(crate) fn run_confirmed_check(app: &AppHandle) -> Result<UpdateCheck, AppError> {
-    check_for_installation(app, crate::install::confirmed_user_version()?)
+    check_for_installation(app, RegistrationQuery::Confirmed)
+}
+
+enum RegistrationQuery {
+    Startup,
+    Confirmed,
 }
 
 fn check_for_installation(
     app: &AppHandle,
-    installed_version: Option<String>,
+    query: RegistrationQuery,
 ) -> Result<UpdateCheck, AppError> {
-    let lang = current_lang();
     let arch = crate::sys::native_arch();
-    if msix_url_for_arch(arch).is_none() {
-        return Err(AppError::new(
-            "NO_PACKAGE",
-            pick("不支持的 CPU 架构", "Unsupported CPU architecture"),
-            pick(
-                "当前架构没有对应的官方安装包。",
-                "No official package is available for this CPU architecture.",
-            ),
-        ));
-    }
-    let record = if installed_version.is_some() {
-        crate::settings::load_install_record(app)
-    } else {
-        None
-    };
-    if installed_version.is_none() && crate::autoupdate::is_running() {
-        let skipped = crate::store::DualSourceReport {
-            openai: Err("skipped".into()),
-            store: Err("skipped".into()),
-            store_latency_ms: 0,
+    let remote = || crate::store::probe_dual_sources(arch);
+    // The scheduler must skip network access if the app was removed.
+    let (installed_version, report) =
+        if matches!(query, RegistrationQuery::Confirmed) && !crate::autoupdate::is_running() {
+            std::thread::scope(|scope| {
+                let local = scope.spawn(crate::install::confirmed_user_version);
+                let report = remote();
+                let version = local
+                    .join()
+                    .map_err(|_| crate::install::unknown_registration())??;
+                Ok::<_, AppError>((version, report?))
+            })?
+        } else {
+            let version = match query {
+                RegistrationQuery::Startup => installed_app_version()?,
+                RegistrationQuery::Confirmed => crate::install::confirmed_user_version()?,
+            };
+            if version.is_none() && crate::autoupdate::is_running() {
+                let skipped = crate::store::DualSourceReport {
+                    openai: Err("skipped".into()),
+                    store: Err("skipped".into()),
+                    store_latency_ms: 0,
+                };
+                return Ok(evaluate_dual_update_check(
+                    None,
+                    None,
+                    &skipped,
+                    current_lang(),
+                ));
+            }
+            (version, remote()?)
         };
-        return Ok(evaluate_dual_update_check(None, record, &skipped, lang));
-    }
-    let report = crate::store::probe_dual_sources(arch)?;
+    let record = installed_version
+        .as_ref()
+        .and_then(|_| crate::settings::load_install_record(app));
     Ok(evaluate_dual_update_check(
         installed_version,
         record,
         &report,
-        lang,
+        current_lang(),
     ))
 }
 
@@ -680,7 +695,11 @@ pub async fn check_self_update(
                 has_update: false,
             });
         }
-        let latest_version = fetch_latest_self_version();
+        let (latest_version, profile) = std::thread::scope(|scope| {
+            let profile = scope.spawn(|| crate::self_update::profile(&app));
+            let latest = fetch_latest_self_version();
+            (latest, profile.join().unwrap_or_else(|_| crate::self_update::unknown_profile()))
+        });
         let has_update = latest_version
             .as_deref()
             .and_then(|latest| cmp_versions(latest, current_version))
@@ -696,7 +715,7 @@ pub async fn check_self_update(
         Ok(SelfUpdateInfo {
             enabled,
             current_version,
-            profile: Some(crate::self_update::profile(&app)),
+            profile: Some(profile),
             latest_version,
             has_update,
         })
