@@ -99,11 +99,14 @@ impl Transfer {
         };
         state.cancel.store(false, Ordering::SeqCst);
         state.paused.store(false, Ordering::SeqCst);
-        let target_arch = job.arch;
+        // The GUI can only pause once this returns. Defer its freshness check
+        // to the interruptible source selection, using the same report for both.
+        // CLI disk budgeting still needs the confirmed size up front.
         job.cached = prepare_cache(&job.dest, || {
-            download::is_local_stale_for_arch(target_arch, &job.dest, job.probe_mode)
+            probe_mode == ProbeMode::Interactive
+                || download::is_local_stale_for_arch(job.arch, &job.dest, probe_mode)
         })?;
-        if download::selected_store_entry(target_arch, &job.dest).is_some() {
+        if download::selected_store_entry(job.arch, &job.dest).is_some() {
             job.source = crate::store::PackageSource::Store;
         }
         push_log(

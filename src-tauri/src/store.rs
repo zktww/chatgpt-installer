@@ -1082,6 +1082,65 @@ fn partial_probe(arch: &str) -> &'static PartialProbe {
     }
 }
 
+// The newest version any probe has reported in this process. It outlives the
+// metadata caches, so a shortened probe can tell that it lost a known release.
+// If that release is withdrawn, the only cost is waiting for both sources.
+type SeenVersion = std::sync::Mutex<Option<String>>;
+static SEEN_X64: SeenVersion = SeenVersion::new(None);
+static SEEN_ARM64: SeenVersion = SeenVersion::new(None);
+
+fn seen_version(arch: &str) -> &'static SeenVersion {
+    if arch == "arm64" {
+        &SEEN_ARM64
+    } else {
+        &SEEN_X64
+    }
+}
+
+fn is_newer(version: &str, than: &str) -> bool {
+    cmp_versions(version, than).is_some_and(|order| order.is_gt())
+}
+
+fn reported_version(report: &DualSourceReport) -> Option<String> {
+    match select_remote_source(report, current_lang()) {
+        SelectedRemote::Versioned { version, .. } => Some(version),
+        _ => None,
+    }
+}
+
+fn remember_version(seen: &SeenVersion, report: &DualSourceReport) {
+    let Some(version) = reported_version(report) else {
+        return;
+    };
+    let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.as_deref().is_none_or(|old| is_newer(&version, old)) {
+        *seen = Some(version);
+    }
+}
+
+/// A report cut short by the grace period may hide the only newer release.
+/// Transfer from it only when that cannot repeat the installed version or
+/// fall behind a release this process has already seen.
+fn partial_is_enough(
+    version: Option<&str>,
+    seen: Option<&str>,
+    installed: &Result<Option<String>, AppError>,
+) -> bool {
+    let Ok(installed) = installed else {
+        return false;
+    };
+    match version {
+        Some(version) => {
+            seen.is_none_or(|seen| !is_newer(seen, version))
+                && installed
+                    .as_deref()
+                    .is_none_or(|local| is_newer(version, local))
+        }
+        // Without a version there is nothing to compare.
+        None => seen.is_none() && installed.is_none(),
+    }
+}
+
 impl DualSourceReport {
     fn from_results(
         openai: Result<OpenAiSourceInfo, String>,
@@ -1117,14 +1176,14 @@ async fn interactive_probe(
     grace: Duration,
     openai: impl std::future::Future<Output = Result<OpenAiSourceInfo, String>>,
     store: impl std::future::Future<Output = Result<(StoreCatalogEntry, u128), String>>,
-) -> DualSourceReport {
+) -> (DualSourceReport, bool) {
     use futures_util::future::{select, Either};
     let mut last = cache.lock().await;
     if let Some((_, report)) = last
         .as_ref()
         .filter(|(time, _)| time.elapsed() < TIMEOUT_TTL)
     {
-        return report.clone();
+        return (report.clone(), true);
     }
     let (openai, store) = (std::pin::pin!(openai), std::pin::pin!(store));
     let mut expired = false;
@@ -1142,7 +1201,7 @@ async fn interactive_probe(
         Either::Right((st, other)) => DualSourceReport::from_results(other.await, st),
     };
     *last = expired.then(|| (Instant::now(), report.clone()));
-    report
+    (report, expired)
 }
 
 async fn probe_openai(url: &str) -> Result<OpenAiSourceInfo, String> {
@@ -1180,6 +1239,53 @@ pub(crate) async fn probe_sources(
     arch: &str,
     mode: ProbeMode,
 ) -> Result<DualSourceReport, AppError> {
+    Ok(probe_with_grace(arch, mode).await?.0)
+}
+
+/// Probe for a new transfer. Interactive mode still skips a slow source, unless
+/// the faster one has nothing newer to offer.
+pub(crate) async fn probe_for_transfer(
+    arch: &str,
+    mode: ProbeMode,
+    installed: impl FnOnce() -> Result<Option<String>, AppError> + Send + 'static,
+) -> Result<DualSourceReport, AppError> {
+    let (report, partial) = probe_with_grace(arch, mode).await?;
+    if !partial {
+        return Ok(report);
+    }
+    // probe_with_grace has already validated the architecture.
+    let seen = seen_version(normalize_arch(arch).unwrap());
+    let complete = probe_sources(arch, ProbeMode::Complete);
+    settle_partial(report, seen, installed, complete).await
+}
+
+async fn settle_partial(
+    report: DualSourceReport,
+    seen: &SeenVersion,
+    installed: impl FnOnce() -> Result<Option<String>, AppError> + Send + 'static,
+    complete: impl std::future::Future<Output = Result<DualSourceReport, AppError>>,
+) -> Result<DualSourceReport, AppError> {
+    // The query may start PowerShell. Keep it off the task that polls for cancel.
+    let installed = tauri::async_runtime::spawn_blocking(installed)
+        .await
+        .unwrap_or_else(|e| Err(AppError::new("INTERNAL", "", e.to_string())));
+    let version = reported_version(&report);
+    // Another check may have learned of a newer release while AppX was queried.
+    let enough = {
+        let seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+        partial_is_enough(version.as_deref(), seen.as_deref(), &installed)
+    };
+    if enough {
+        return Ok(report);
+    }
+    complete.await
+}
+
+/// The flag is true when the grace period ended before the other source answered.
+async fn probe_with_grace(
+    arch: &str,
+    mode: ProbeMode,
+) -> Result<(DualSourceReport, bool), AppError> {
     let target_arch = normalize_arch(arch).ok_or_else(|| {
         AppError::new(
             "NO_PACKAGE",
@@ -1199,7 +1305,7 @@ pub(crate) async fn probe_sources(
             .map_err(|e| format!("{} {}", e.message, e.hint))
     };
     let partial = partial_probe(target_arch);
-    Ok(match mode {
+    let result = match mode {
         ProbeMode::Interactive => {
             interactive_probe(partial, Duration::from_secs(3), oa, store).await
         }
@@ -1208,9 +1314,11 @@ pub(crate) async fn probe_sources(
             if let Ok(mut previous) = partial.try_lock() {
                 *previous = None;
             }
-            DualSourceReport::from_results(oa, st)
+            (DualSourceReport::from_results(oa, st), false)
         }
-    })
+    };
+    remember_version(seen_version(target_arch), &result.0);
+    Ok(result)
 }
 
 /// 纯函数：按四段整数版本号从双源报告中选出最优来源（更高版本优先，同版本优先 OpenAI CDN）。
@@ -1323,8 +1431,13 @@ pub fn select_for_download(
 
 /// 供 `is_local_stale` 等调用的统一最新云端信息（优先四段最高版本）。
 pub fn best_remote_cdn_info(arch: &str, mode: ProbeMode) -> Option<(PackageSource, CdnInfo)> {
-    let report = tauri::async_runtime::block_on(probe_sources(arch, mode)).ok()?;
-    match select_remote_source(&report, current_lang()) {
+    let probe = probe_for_transfer(arch, mode, crate::install::installed_app_version);
+    let report = tauri::async_runtime::block_on(probe).ok()?;
+    remote_cdn_info(select_remote_source(&report, current_lang()))
+}
+
+pub(crate) fn remote_cdn_info(selected: SelectedRemote) -> Option<(PackageSource, CdnInfo)> {
+    match selected {
         SelectedRemote::Versioned {
             source,
             version,
@@ -1793,27 +1906,105 @@ mod tests {
             let store = || async { Ok((entry.clone(), 1)) };
             let mut calls = 0;
             for _ in 0..2 {
-                let result = interactive_probe(&cache, grace, oa(), async {
+                let (result, partial) = interactive_probe(&cache, grace, oa(), async {
                     calls += 1;
                     std::future::pending().await
                 })
                 .await;
-                assert!(result.openai.is_ok() && result.store.is_err());
+                assert!(partial && result.openai.is_ok() && result.store.is_err());
             }
             assert_eq!(calls, 1);
             cache.lock().await.as_mut().unwrap().0 -= TIMEOUT_TTL;
-            let both = interactive_probe(&cache, grace, oa(), store()).await;
-            assert!(both.openai.is_ok() && both.store.is_ok());
-            let failed = interactive_probe(&cache, grace, async { Err("refused".into()) }, async {
+            let (both, partial) = interactive_probe(&cache, grace, oa(), store()).await;
+            assert!(!partial && both.openai.is_ok() && both.store.is_ok());
+            let refused = async { Err("refused".into()) };
+            let (failed, partial) = interactive_probe(&cache, grace, refused, async {
                 tokio::time::sleep(grace * 2).await;
                 store().await
             })
             .await;
-            assert!(failed.openai.is_err() && failed.store.is_ok());
-            let slow = interactive_probe(&cache, grace, std::future::pending(), store()).await;
-            assert!(slow.openai.is_err() && slow.store.is_ok());
+            assert!(!partial && failed.openai.is_err() && failed.store.is_ok());
+            let (slow, partial) =
+                interactive_probe(&cache, grace, std::future::pending(), store()).await;
+            assert!(partial && slow.openai.is_err() && slow.store.is_ok());
             assert!(cache.lock().await.is_some());
         });
+    }
+
+    #[test]
+    fn a_partial_report_is_used_for_a_transfer_only_if_it_is_an_upgrade() {
+        const OLD: &str = "1.0.0.0";
+        const CDN: &str = "2.0.0.0";
+        const NEW: &str = "3.0.0.0";
+        let mut entry = parse_display_catalog_for_arch(&sample_catalog_json(), "x64").unwrap();
+        entry.version = NEW.into();
+        let report = |version: Option<&str>, store| DualSourceReport {
+            openai: Ok(OpenAiSourceInfo {
+                version: version.map(str::to_owned),
+                etag: None,
+                latency_ms: 0,
+            }),
+            store,
+            store_latency_ms: 0,
+        };
+        let failed = || Err(AppError::new("REGISTRATION_UNKNOWN", "", ""));
+        for (version, seen, installed, waits) in [
+            // The CDN only has the installed version, or an older one.
+            (Some(CDN), Some(CDN), Ok(Some(CDN)), true),
+            (Some(CDN), Some(CDN), Ok(Some(NEW)), true),
+            // An upgrade, but below the release the user was told about.
+            (Some(CDN), Some(NEW), Ok(Some(OLD)), true),
+            (Some(CDN), Some(NEW), Ok(None), true),
+            (Some(CDN), Some(CDN), failed(), true),
+            (None, None, Ok(Some(OLD)), true),
+            (None, Some(CDN), Ok(None), true),
+            // Nothing to lose: keep the short wait.
+            (Some(CDN), Some(CDN), Ok(Some(OLD)), false),
+            (Some(CDN), Some(CDN), Ok(None), false),
+            (Some(CDN), None, Ok(None), false),
+            (None, None, Ok(None), false),
+        ] {
+            let case = format!("{version:?} {seen:?} {installed:?}");
+            let installed = installed.map(|v| v.map(str::to_owned));
+            let mut waited = false;
+            let result = tauri::async_runtime::block_on(settle_partial(
+                report(version, Err("timeout".into())),
+                &SeenVersion::new(seen.map(str::to_owned)),
+                move || installed,
+                async {
+                    waited = true;
+                    Ok(report(version, Ok(entry.clone())))
+                },
+            ))
+            .unwrap();
+            assert_eq!(waited, waits, "{case}");
+            let expected = if waits { Some(NEW) } else { version };
+            assert_eq!(reported_version(&result).as_deref(), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn the_newest_seen_version_survives_older_and_failed_probes() {
+        let seen = SeenVersion::new(None);
+        let mut entry = parse_display_catalog_for_arch(&sample_catalog_json(), "x64").unwrap();
+        for (store, expected) in [
+            (None, None),
+            (Some("2.0.0.0"), Some("2.0.0.0")),
+            (Some("10.0.0.0"), Some("10.0.0.0")),
+            (Some("9.0.0.0"), Some("10.0.0.0")),
+            (None, Some("10.0.0.0")),
+        ] {
+            let store = store.map(|version| {
+                entry.version = version.into();
+                (entry.clone(), 0)
+            });
+            let report = DualSourceReport::from_results(
+                Err("offline".into()),
+                store.ok_or_else(|| "offline".into()),
+            );
+            remember_version(&seen, &report);
+            assert_eq!(seen.lock().unwrap().as_deref(), expected);
+        }
     }
 
     #[test]
@@ -1833,14 +2024,53 @@ mod tests {
                 cdn,
                 std::future::pending(),
             );
-            let result = tokio::time::timeout(Duration::from_secs(1), probe)
+            let (result, partial) = tokio::time::timeout(Duration::from_secs(1), probe)
                 .await
                 .unwrap();
+            assert!(partial);
             assert!(matches!(
                 select_remote_source(&result, Lang::En),
                 SelectedRemote::EtagOnly { .. }
             ));
             assert!(cache.lock().await.is_some());
+        });
+    }
+
+    #[test]
+    fn a_cached_grace_timeout_must_not_hide_a_newer_store_package() {
+        tauri::async_runtime::block_on(async {
+            let cache = Mutex::new(None);
+            let grace = Duration::from_millis(10);
+            let oa = || async {
+                Ok(OpenAiSourceInfo {
+                    version: Some("2.0.0.0".into()),
+                    etag: None,
+                    latency_ms: 1,
+                })
+            };
+            let mut entry = parse_display_catalog_for_arch(&sample_catalog_json(), "x64").unwrap();
+            entry.version = "3.0.0.0".into();
+            let store = || async { Ok((entry.clone(), 1)) };
+            // Environment check times out. The transfer immediately hits that cache.
+            let _ = interactive_probe(&cache, grace, oa(), std::future::pending()).await;
+            let (report, partial) = interactive_probe(&cache, grace, oa(), store()).await;
+            assert!(partial && report.store.is_err());
+            let report = settle_partial(
+                report,
+                &SeenVersion::new(None),
+                || Ok(Some("2.0.0.0".into())),
+                async { Ok(DualSourceReport::from_results(oa().await, store().await)) },
+            )
+            .await
+            .unwrap();
+            assert!(
+                matches!(
+                    select_remote_source(&report, Lang::En),
+                    SelectedRemote::Versioned { source: PackageSource::Store, ref version, .. }
+                        if version == "3.0.0.0"
+                ),
+                "selected {report:?}"
+            );
         });
     }
 

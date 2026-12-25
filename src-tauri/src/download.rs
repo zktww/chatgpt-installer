@@ -742,8 +742,15 @@ pub fn run_download_for_arch(
             let _ = app.emit("download-source", source);
         },
     };
+    let installed = move || match scope {
+        crate::deployment::Scope::Machine => crate::deployment::provisioned_version(),
+        _ => crate::install::installed_app_version(),
+    };
     sources.run(
-        |mode| interruptible(crate::store::probe_sources(arch, mode), &state, None)?,
+        |mode| {
+            let probe = crate::store::probe_for_transfer(arch, mode, installed);
+            interruptible(probe, &state, None)?
+        },
         &|entry| {
             interruptible(
                 crate::store::resolve_store_download_plan(arch, entry),
@@ -751,10 +758,7 @@ pub fn run_download_for_arch(
                 None,
             )?
         },
-        || match scope {
-            crate::deployment::Scope::Machine => crate::deployment::provisioned_version(),
-            _ => crate::install::installed_app_version(),
-        },
+        installed,
     )
 }
 

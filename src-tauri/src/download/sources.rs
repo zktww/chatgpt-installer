@@ -124,7 +124,13 @@ impl Sources<'_> {
         resolve: &ResolvePlan<'_>,
         installed: impl FnOnce() -> Result<Option<String>, AppError>,
     ) -> Result<u64, AppError> {
-        match self.select(&mut probe)? {
+        let selected = self.select(&mut probe)?;
+        if self.probe_mode == ProbeMode::Interactive && self.exact_version.is_none() {
+            if let Some(bytes) = self.reuse_current_package(&selected)? {
+                return Ok(bytes);
+            }
+        }
+        match selected {
             SelectedRemote::Versioned {
                 source: PackageSource::OpenAi,
                 version,
@@ -204,6 +210,32 @@ impl Sources<'_> {
             SelectedRemote::EtagOnly { .. } => self.openai_or_store(None, None, probe, resolve),
             SelectedRemote::Unavailable { .. } => self.openai(),
         }
+    }
+
+    // A transfer that resumes a checkpoint must never be replaced by the
+    // previous complete package, even when its manifest has the same version.
+    fn reuse_current_package(&self, selected: &SelectedRemote) -> Result<Option<u64>, AppError> {
+        let Some(bytes) = crate::transfer::reusable_cache_size(self.dest)? else {
+            return Ok(None);
+        };
+        let source = match crate::store::remote_cdn_info(selected.clone()) {
+            Some((source, info)) => {
+                if stale_for(self.dest, info) {
+                    return Ok(None);
+                }
+                source
+            }
+            None => PackageSource::OpenAi,
+        };
+        self.check_cancel()?;
+        (self.hooks.on_log)(&format!("[download] reusing cached package, {bytes} bytes"));
+        // As before, show the local version only once verification confirms it.
+        (self.on_source)(DownloadSource {
+            source,
+            version: "",
+            cached: true,
+        });
+        Ok(Some(bytes))
     }
 
     fn openai_or_store(

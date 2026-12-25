@@ -442,11 +442,8 @@ fn store_plan_and_transfer_outages_fall_back_only_without_progress() {
     }
 }
 
-#[test]
-fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
-    let dir = tempfile::tempdir().unwrap();
-    let dest = dir.path().join("test.msix");
-    let mut archive = zip::ZipWriter::new(File::create(&dest).unwrap());
+fn write_cached_package(dest: &Path) -> u64 {
+    let mut archive = zip::ZipWriter::new(File::create(dest).unwrap());
     archive
         .start_file("AppxManifest.xml", zip::write::SimpleFileOptions::default())
         .unwrap();
@@ -461,7 +458,60 @@ fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
     archive
         .write_all(&vec![0; crate::verify::MIN_PACKAGE_BYTES as usize])
         .unwrap();
-    let size = archive.finish().unwrap().metadata().unwrap().len();
+    archive.finish().unwrap().metadata().unwrap().len()
+}
+
+#[test]
+fn interactive_cache_reuse_checks_the_same_report_as_source_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("test.msix");
+    let size = write_cached_package(&dest);
+    let state = DownloadState::default();
+    let hooks = quiet(&state);
+    let mut job = source_job("", &dest, &hooks);
+    let cached = AtomicBool::new(false);
+    let record = |s: DownloadSource<'_>| cached.store(s.cached, Ordering::SeqCst);
+    job.on_source = &record;
+    let current = make_store_plan(String::new(), VERSION, b"abcdef");
+    let bytes = job
+        .run(
+            |_| Ok(report(VERSION, &current)),
+            &|_| panic!("the cached package is current"),
+            || panic!("unexpected fallback"),
+        )
+        .unwrap();
+    assert_eq!(bytes, size);
+    assert!(cached.swap(false, Ordering::SeqCst));
+
+    // A late, newer Store catalog supersedes both the CDN and the local file.
+    let (url, server) = scripted_server(vec![("get ", FULL)]);
+    let newer = make_store_plan(url, NEWER, b"abcdef");
+    let mut calls = 0;
+    let bytes = job
+        .run(
+            |_| {
+                calls += 1;
+                Ok(report(VERSION, &newer))
+            },
+            &|entry| {
+                assert_eq!(entry.unwrap().version, NEWER);
+                Ok(newer.clone())
+            },
+            || panic!("unexpected fallback"),
+        )
+        .unwrap();
+    assert_eq!(calls, 1);
+    assert!(!cached.load(Ordering::SeqCst));
+    assert_eq!(bytes, 6);
+    assert_eq!(fs::read(&dest).unwrap(), b"abcdef");
+    server.join().unwrap();
+}
+
+#[test]
+fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("test.msix");
+    let size = write_cached_package(&dest);
     let plan = make_store_plan(String::new(), NEWER, b"abcdef");
     let state = DownloadState::default();
     let hooks = quiet(&state);
