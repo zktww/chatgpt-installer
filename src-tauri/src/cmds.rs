@@ -34,6 +34,8 @@ pub struct LogState {
 /// 应用上下文：提权重启时透传的原始用户信息、用户选定的本地包与续跑动作。
 #[derive(Default)]
 pub struct AppCtx {
+    #[cfg(windows)]
+    pub(crate) verification: crate::verify::handoff::Pending,
     pub pkg_dir_override: Mutex<Option<PathBuf>>,
     /// 原用户的 LOCALAPPDATA（--data-dir 透传）：跨用户提权时，
     /// 设置文件与安装记录写回原用户位置，而非管理员账号的 AppData。
@@ -103,7 +105,15 @@ pub(crate) fn local_msix_override(app: &AppHandle) -> Option<PathBuf> {
     guard.clone()
 }
 
+pub(crate) fn release_verification(app: &AppHandle) {
+    #[cfg(windows)]
+    app.state::<AppCtx>().verification.take();
+    #[cfg(not(windows))]
+    let _ = app;
+}
+
 fn set_local_msix_state(app: &AppHandle, val: Option<PathBuf>) {
+    release_verification(app);
     if let Some(ctx) = app.try_state::<AppCtx>() {
         if let Ok(mut guard) = ctx.local_msix.lock() {
             *guard = val;
@@ -247,6 +257,7 @@ pub async fn open_pkg_dir(app: AppHandle) -> Result<(), AppError> {
 
 fn save_pkg_dir(app: &AppHandle, path: &str) -> Result<String, AppError> {
     ensure_not_downloading(app)?;
+    release_verification(app);
     let dir = app
         .state::<AppCtx>()
         .change_pkg_dir(|| crate::settings::save_custom_dir(app, path))?;
@@ -589,6 +600,7 @@ pub fn discard_package(app: AppHandle, arch: Option<String>) -> Result<(), AppEr
     }
     let dir = pkg_dir(&app)?;
     let arch = crate::maintenance::architecture(arch.as_deref())?;
+    release_verification(&app);
     crate::maintenance::clean(&dir, arch, true)?;
     crate::maintenance::clean(&dir, arch, false)?;
     push_log(&app, "[download] local package discarded");
@@ -622,7 +634,20 @@ pub async fn verify_package(
             &app,
             &format!("[verify] {} (external_local={is_local})", path.display()),
         );
-        match crate::verify::verify_for_arch(&path, arch) {
+        let verify = || {
+            #[cfg(windows)]
+            if cfg!(feature = "locked-msix-handoff")
+                && !is_local
+                && matches!(mode, "quick" | "guided")
+                && !is_admin()
+                && !crate::autoupdate::is_running()
+            {
+                return app.state::<AppCtx>().verification.verify(&path);
+            }
+            release_verification(&app);
+            crate::verify::verify_for_arch(&path, arch)
+        };
+        match verify() {
             Ok(info) => {
                 if !is_local && mode == "download" {
                     let _ = crate::maintenance::clear_pending(&app);

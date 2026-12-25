@@ -8,6 +8,10 @@ license = "MIT"
 homepage = "https://installer.zktww.cn"
 repository = "https://github.com/zktww/chatgpt-installer"
 
+[features]
+# Enable for clean Windows 10/11 VM acceptance before changing release defaults.
+locked-msix-handoff = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

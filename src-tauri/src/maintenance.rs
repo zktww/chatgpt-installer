@@ -426,6 +426,7 @@ pub async fn tools_action(
                 let had_partial = regular(&file.with_extension("part"));
                 let task = pending_from(&settings::read_settings(&app), &dir)
                     .filter(|job| clears_task(job, arch, parts, had_partial));
+                cmds::release_verification(&app);
                 clean(&dir, arch, parts)?;
                 if let Some(job) = task {
                     clear_matching_pending(&app, &job)?;

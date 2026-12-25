@@ -140,6 +140,8 @@ fn main() {
             data_dir_override: std::sync::Mutex::new(data_dir),
             local_msix: std::sync::Mutex::new(local_msix),
             resume_action: std::sync::Mutex::new(resume_action),
+            #[cfg(windows)]
+            verification: Default::default(),
         })
         .invoke_handler(tauri::generate_handler![
             self_update::update_installer,
