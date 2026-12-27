@@ -247,8 +247,7 @@ fn task_name() -> Result<&'static str, AppError> {
     if let Some(name) = NAME.get() {
         return Ok(name);
     }
-    let sid =
-        crate::ps::text("[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value")?;
+    let sid = crate::sys::current_user_sid().unwrap_or_default();
     if !sid.starts_with("S-1-") || !sid[4..].bytes().all(|c| c.is_ascii_digit() || c == b'-') {
         return Err(AppError::new(
             "TASK_FAILED",

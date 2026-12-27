@@ -7,6 +7,7 @@ use crate::cmds::push_log;
 use crate::download::{self, DownloadInfo, DownloadState};
 use crate::errors::AppError;
 use crate::maintenance::cache_file_size;
+use crate::store::ProbeMode;
 
 pub(crate) fn complete_cache_size(dest: &Path) -> Result<Option<u64>, AppError> {
     let complete = cache_file_size(dest)?.filter(|&len| len > 0);
@@ -54,6 +55,7 @@ pub struct Transfer {
     url: String,
     dest: PathBuf,
     source: crate::store::PackageSource,
+    probe_mode: ProbeMode,
     cached: Option<u64>,
 }
 
@@ -72,6 +74,14 @@ impl Transfer {
     }
 
     pub fn for_arch(app: &AppHandle, arch: &str) -> Result<Self, AppError> {
+        Self::prepare_with_mode(app, arch, ProbeMode::Complete)
+    }
+
+    pub(crate) fn prepare_with_mode(
+        app: &AppHandle,
+        arch: &str,
+        probe_mode: ProbeMode,
+    ) -> Result<Self, AppError> {
         let norm_arch = crate::maintenance::architecture(Some(arch))?;
         let (url, dest) = download::target_for(app, norm_arch)?;
         let state = app.state::<DownloadState>();
@@ -83,16 +93,20 @@ impl Transfer {
             arch: norm_arch,
             url,
             dest,
+            probe_mode,
             source: crate::store::PackageSource::OpenAi,
             cached: None,
         };
         state.cancel.store(false, Ordering::SeqCst);
         state.paused.store(false, Ordering::SeqCst);
-        let target_arch = job.arch;
+        // The GUI can only pause once this returns. Defer its freshness check
+        // to the interruptible source selection, using the same report for both.
+        // CLI disk budgeting still needs the confirmed size up front.
         job.cached = prepare_cache(&job.dest, || {
-            download::is_local_stale_for_arch(target_arch, &job.dest)
+            probe_mode == ProbeMode::Interactive
+                || download::is_local_stale_for_arch(job.arch, &job.dest, probe_mode)
         })?;
-        if download::selected_store_entry(target_arch, &job.dest).is_some() {
+        if download::selected_store_entry(job.arch, &job.dest).is_some() {
             job.source = crate::store::PackageSource::Store;
         }
         push_log(
@@ -141,6 +155,7 @@ impl Transfer {
                 &self.dest,
                 exact_version,
                 scope,
+                self.probe_mode,
             ),
         }
     }

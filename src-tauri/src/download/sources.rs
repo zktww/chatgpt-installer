@@ -3,8 +3,8 @@
 use super::*;
 use crate::deployment::verify_upgrade_target;
 use crate::store::{
-    select_for_download, DualSourceReport, PackageSource, SelectedRemote, StoreCatalogEntry,
-    StoreDownloadPlan,
+    select_for_download, DualSourceReport, PackageSource, ProbeMode, SelectedRemote,
+    StoreCatalogEntry, StoreDownloadPlan,
 };
 
 #[cfg(test)]
@@ -14,6 +14,7 @@ type ResolvePlan<'a> =
     dyn Fn(Option<StoreCatalogEntry>) -> Result<StoreDownloadPlan, AppError> + Sync + 'a;
 
 pub(super) struct Sources<'a> {
+    pub probe_mode: ProbeMode,
     pub openai_url: &'a str,
     pub dest: &'a Path,
     pub exact_version: Option<&'a str>,
@@ -51,7 +52,7 @@ impl Sources<'_> {
 
     fn select(
         &self,
-        mut probe: impl FnMut() -> Result<DualSourceReport, AppError>,
+        mut probe: impl FnMut(ProbeMode) -> Result<DualSourceReport, AppError>,
     ) -> Result<SelectedRemote, AppError> {
         let progress = checkpoint(self.dest)?;
         let saved = progress.source();
@@ -68,7 +69,12 @@ impl Sources<'_> {
                 wait_backoff_or_cancel(self.hooks.state, Duration::from_millis(delay))?;
             }
             self.check_cancel()?;
-            let report = probe()?;
+            let mode = if saved.is_none() && self.exact_version.is_none() && attempt == 0 {
+                self.probe_mode
+            } else {
+                ProbeMode::Complete
+            };
+            let report = probe(mode)?;
             self.check_cancel()?;
             let available = match saved {
                 Some(PackageSource::OpenAi) => report.openai.is_ok(),
@@ -114,71 +120,43 @@ impl Sources<'_> {
 
     pub(super) fn run(
         &self,
-        probe: impl FnMut() -> Result<DualSourceReport, AppError>,
+        mut probe: impl FnMut(ProbeMode) -> Result<DualSourceReport, AppError>,
         resolve: &ResolvePlan<'_>,
         installed: impl FnOnce() -> Result<Option<String>, AppError>,
     ) -> Result<u64, AppError> {
-        let SelectedRemote::Versioned {
-            source,
-            version,
-            store_entry,
-            openai_info,
-            ..
-        } = self.select(probe)?
-        else {
-            if self.exact_version.is_some() {
-                return Err(AppError::network(pick(
-                    "无法确认指定版本",
-                    "Cannot confirm the requested version",
-                )));
+        let selected = self.select(&mut probe)?;
+        if self.probe_mode == ProbeMode::Interactive && self.exact_version.is_none() {
+            if let Some(bytes) = self.reuse_current_package(&selected)? {
+                return Ok(bytes);
             }
-            return self.openai();
-        };
-        verify_upgrade_target(&version, self.exact_version)?;
-        match source {
-            PackageSource::OpenAi => {
+        }
+        match selected {
+            SelectedRemote::Versioned {
+                source: PackageSource::OpenAi,
+                version,
+                store_entry,
+                ..
+            } => {
+                verify_upgrade_target(&version, self.exact_version)?;
                 (self.hooks.on_log)(&format!(
                     "[download] source={} v{version}",
-                    source.host_hint()
+                    PackageSource::OpenAi.host_hint()
                 ));
                 (self.on_source)(DownloadSource {
-                    source,
+                    source: PackageSource::OpenAi,
                     version: &version,
                     cached: false,
                 });
-                let err = match self.openai() {
-                    Ok(bytes) => return Ok(bytes),
-                    Err(err) => err,
-                };
-                self.check_cancel()?;
-                let Some(entry) = store_entry
-                    .filter(|st| cmp_versions(&st.version, &version).is_some_and(|v| v.is_eq()))
-                else {
-                    return Err(err);
-                };
-                if !can_switch(&err, self.dest, source)? {
-                    return Err(err);
-                }
-                let plan = match resolve(Some(entry)) {
-                    Ok(plan) => plan,
-                    Err(failure) => {
-                        self.check_cancel()?;
-                        (self.hooks.on_log)(&format!(
-                            "[download] Store fallback unavailable: {}",
-                            failure.code
-                        ));
-                        return Err(err);
-                    }
-                };
-                self.check_cancel()?;
-                verify_upgrade_target(&plan.catalog.version, Some(&version))?;
-                (self.hooks.on_log)(&format!(
-                    "[download] OpenAI CDN failed ({}), switching to Store v{version}",
-                    err.code
-                ));
-                self.store(plan, resolve)
+                self.openai_or_store(Some(&version), store_entry, probe, resolve)
             }
-            PackageSource::Store => {
+            SelectedRemote::Versioned {
+                source: PackageSource::Store,
+                version,
+                store_entry,
+                openai_info,
+                ..
+            } => {
+                verify_upgrade_target(&version, self.exact_version)?;
                 let Some(entry) = store_entry else {
                     return Err(AppError::network(pick(
                         "缺少商店目录信息",
@@ -191,15 +169,20 @@ impl Sources<'_> {
                     Err(err) => err,
                 };
                 self.check_cancel()?;
+                if self.exact_version.is_some()
+                    || !can_switch(&err, self.dest, PackageSource::Store)?
+                {
+                    return Err(err);
+                }
+                let openai_info =
+                    openai_info.or_else(|| probe(ProbeMode::Complete).ok()?.openai.ok());
+                self.check_cancel()?;
                 let Some(candidate) = openai_info
                     .and_then(|oa| oa.version)
                     .filter(|v| crate::verify::valid_package_version(v))
                 else {
                     return Err(err);
                 };
-                if self.exact_version.is_some() || !can_switch(&err, self.dest, source)? {
-                    return Err(err);
-                }
                 match installed() {
                     Ok(None) => {}
                     Ok(Some(local))
@@ -220,7 +203,90 @@ impl Sources<'_> {
                 });
                 cached.map_or_else(|| self.openai(), Ok)
             }
+            _ if self.exact_version.is_some() => Err(AppError::network(pick(
+                "无法确认指定版本",
+                "Cannot confirm the requested version",
+            ))),
+            SelectedRemote::EtagOnly { .. } => self.openai_or_store(None, None, probe, resolve),
+            SelectedRemote::Unavailable { .. } => self.openai(),
         }
+    }
+
+    // A transfer that resumes a checkpoint must never be replaced by the
+    // previous complete package, even when its manifest has the same version.
+    fn reuse_current_package(&self, selected: &SelectedRemote) -> Result<Option<u64>, AppError> {
+        let Some(bytes) = crate::transfer::reusable_cache_size(self.dest)? else {
+            return Ok(None);
+        };
+        let source = match crate::store::remote_cdn_info(selected.clone()) {
+            Some((source, info)) => {
+                if stale_for(self.dest, info) {
+                    return Ok(None);
+                }
+                source
+            }
+            None => PackageSource::OpenAi,
+        };
+        self.check_cancel()?;
+        (self.hooks.on_log)(&format!("[download] reusing cached package, {bytes} bytes"));
+        // As before, show the local version only once verification confirms it.
+        (self.on_source)(DownloadSource {
+            source,
+            version: "",
+            cached: true,
+        });
+        Ok(Some(bytes))
+    }
+
+    fn openai_or_store(
+        &self,
+        version: Option<&str>,
+        store_entry: Option<StoreCatalogEntry>,
+        mut probe: impl FnMut(ProbeMode) -> Result<DualSourceReport, AppError>,
+        resolve: &ResolvePlan<'_>,
+    ) -> Result<u64, AppError> {
+        let err = match self.openai() {
+            Ok(bytes) => return Ok(bytes),
+            Err(err) => err,
+        };
+        self.check_cancel()?;
+        if !can_switch(&err, self.dest, PackageSource::OpenAi)? {
+            return Err(err);
+        }
+        // The first probe may have stopped waiting for a slow but usable
+        // alternate. Recover it only when switching cannot lose progress.
+        let store_entry = store_entry.or_else(|| probe(ProbeMode::Complete).ok()?.store.ok());
+        self.check_cancel()?;
+        let Some(entry) = store_entry else {
+            return Err(err);
+        };
+        match version.map(|v| cmp_versions(&entry.version, v)) {
+            Some(Some(std::cmp::Ordering::Equal)) => {}
+            // A late catalog may reveal a newer release. Never change a
+            // pinned target or discard a checkpoint to switch versions.
+            None | Some(Some(std::cmp::Ordering::Greater))
+                if self.exact_version.is_none() && checkpoint(self.dest)?.bytes == 0 => {}
+            _ => return Err(err),
+        }
+        let version = entry.version.clone();
+        let plan = match resolve(Some(entry)) {
+            Ok(plan) => plan,
+            Err(failure) => {
+                self.check_cancel()?;
+                (self.hooks.on_log)(&format!(
+                    "[download] Store fallback unavailable: {}",
+                    failure.code
+                ));
+                return Err(err);
+            }
+        };
+        self.check_cancel()?;
+        verify_upgrade_target(&plan.catalog.version, Some(&version))?;
+        (self.hooks.on_log)(&format!(
+            "[download] OpenAI CDN failed ({}), switching to Store v{version}",
+            err.code
+        ));
+        self.store(plan, resolve)
     }
 
     fn openai(&self) -> Result<u64, AppError> {

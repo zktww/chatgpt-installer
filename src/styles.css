@@ -807,6 +807,11 @@ input, textarea, .selectable, .error-card, .file-directory p, .check-copy p, .lo
   margin-block: 16px 8px;
 }
 
+/* Progress arrives every 200 ms, so Fluent's 300 ms width transition never settles and repaints every frame. */
+.download-card .fui-ProgressBar__bar {
+  transition: none;
+}
+
 .install-card .progress-heading {
   margin-top: 0;
 }

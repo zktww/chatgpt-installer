@@ -119,10 +119,13 @@ function resolveFallbackTarget(pathname) {
   return null;
 }
 
-async function serveFallbackStaticAsset(request, pathname) {
+async function serveFallbackStaticAsset(request, { pathname, searchParams }) {
   const target = resolveFallbackTarget(pathname);
   if (!target) return null;
-  const upstream = await fetch(`${REPO_RAW_ASSETS_BASE}${target.repoPath}`, {
+  // Keep the release in the upstream cache key, or a new page can show an image cached for the previous one.
+  const version = searchParams.get('v') ?? '';
+  const query = /^\d+\.\d+\.\d+$/.test(version) ? `?v=${version}` : '';
+  const upstream = await fetch(`${REPO_RAW_ASSETS_BASE}${target.repoPath}${query}`, {
     method: request.method === 'HEAD' ? 'HEAD' : 'GET',
     headers: { 'User-Agent': 'chatgpt-installer-cf-worker/1.0' },
     cf: {
@@ -130,8 +133,19 @@ async function serveFallbackStaticAsset(request, pathname) {
       cacheTtlByStatus: { '200-299': target.ttl, '404': 15, '500-599': 0 },
     },
     signal: request.signal,
-  });
-  if (!upstream.ok) return null;
+  }).catch(() => null);
+  if (upstream?.status === 404) return null;
+  if (!upstream?.ok) {
+    // A rate limit or an outage is temporary. A cacheable 404 would hide a page that exists.
+    return withSecurityHeaders(new Response(request.method === 'HEAD' ? null : 'Service Unavailable', {
+      status: 503,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Retry-After': '30',
+      },
+    }));
+  }
   const headers = {
     'Content-Type': target.contentType,
     'Cache-Control': target.cacheControl,
@@ -273,7 +287,7 @@ export default {
       if (pathname === '/index.html' || HTML_INDEX_RE.test(pathname)) {
         return withSecurityHeaders(Response.redirect(`${url.origin}${pathname.slice(0, -10)}${url.search}`, 308));
       }
-      const fallbackAsset = await serveFallbackStaticAsset(request, pathname);
+      const fallbackAsset = await serveFallbackStaticAsset(request, url);
       if (fallbackAsset) return fallbackAsset;
 
       return withSecurityHeaders(new Response('Not Found', {

@@ -198,6 +198,23 @@ fn classify(scheduled: bool, setup: bool, signature: &str) -> &'static str {
     }
 }
 
+#[cfg(any(windows, test))]
+fn cached_signature(
+    cache: &Mutex<Option<&'static str>>,
+    query: impl FnOnce() -> &'static str,
+) -> &'static str {
+    // Only one cold query may run, even if diagnostics and startup overlap.
+    let mut cached = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(status) = *cached {
+        return status;
+    }
+    let status = query();
+    if status != "unknown" {
+        *cached = Some(status);
+    }
+    status
+}
+
 // This is a hint for the UI only. Staging independently verifies both binaries.
 pub(crate) fn profile(app: &AppHandle) -> Profile {
     #[cfg(windows)]
@@ -206,13 +223,18 @@ pub(crate) fn profile(app: &AppHandle) -> Profile {
         crate::settings::default_data_dir(app),
     ) {
         if let Some(parent) = exe.parent() {
-            let path = ps::quote_literal(&exe.to_string_lossy());
-            let script = format!("$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath {path}; if ($s.Status -eq 'Valid' -and $s.SignerCertificate) {{ 'VALID' }} elseif ($s.Status -eq 'NotSigned') {{ 'UNSIGNED' }}");
-            let signature_status = match ps::run(&script) {
-                Ok(o) if o.status.success() && o.stdout.trim_ascii() == b"VALID" => "valid",
-                Ok(o) if o.status.success() && o.stdout.trim_ascii() == b"UNSIGNED" => "unsigned",
-                _ => "unknown",
-            };
+            static SIGNATURE: Mutex<Option<&str>> = Mutex::new(None);
+            let signature_status = cached_signature(&SIGNATURE, || {
+                let path = ps::quote_literal(&exe.to_string_lossy());
+                let script = format!("$ErrorActionPreference='Stop'; $s=Get-AuthenticodeSignature -LiteralPath {path}; if ($s.Status -eq 'Valid' -and $s.SignerCertificate) {{ 'VALID' }} elseif ($s.Status -eq 'NotSigned') {{ 'UNSIGNED' }}");
+                match ps::run(&script) {
+                    Ok(o) if o.status.success() && o.stdout.trim_ascii() == b"VALID" => "valid",
+                    Ok(o) if o.status.success() && o.stdout.trim_ascii() == b"UNSIGNED" => {
+                        "unsigned"
+                    }
+                    _ => "unknown",
+                }
+            });
             let build_kind = classify(
                 parent == data.join("bin"),
                 parent.join("uninstall.exe").is_file(),
@@ -924,6 +946,39 @@ pub async fn reveal_self_update() -> Result<(), AppError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_signature_hints_share_a_single_query() {
+        let attempts = AtomicUsize::new(0);
+        let cache = Mutex::new(None);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    assert_eq!(
+                        cached_signature(&cache, || {
+                            attempts.fetch_add(1, Ordering::SeqCst);
+                            "valid"
+                        }),
+                        "valid"
+                    );
+                });
+            }
+        });
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn signature_hint_retries_component_errors_and_caches_definitive_results() {
+        for known in ["valid", "unsigned"] {
+            let cache = Mutex::new(None);
+            assert_eq!(cached_signature(&cache, || "unknown"), "unknown");
+            assert_eq!(cached_signature(&cache, || known), known);
+            assert_eq!(
+                cached_signature(&cache, || panic!("unnecessary recheck")),
+                known
+            );
+        }
+    }
     use sha2::{Digest, Sha256};
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;

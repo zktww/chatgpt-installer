@@ -13,6 +13,67 @@ pub fn is_admin() -> bool {
     false
 }
 
+/// Read the same process identity used by WindowsIdentity.GetCurrent().User.
+#[cfg(windows)]
+pub(crate) fn current_user_sid() -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, LocalFree},
+        Security::{
+            Authorization::ConvertSidToStringSidA, GetTokenInformation, TokenUser,
+            SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    #[repr(C)]
+    struct UserInfo {
+        user: TOKEN_USER,
+        sid: [u8; SECURITY_MAX_SID_SIZE as usize],
+    }
+    let mut info = std::mem::MaybeUninit::<UserInfo>::uninit();
+    let mut token = std::ptr::null_mut();
+    let mut text = std::ptr::null_mut();
+    let mut size = 0;
+    // SAFETY: the aligned buffer fits TOKEN_USER and its inline SID. The SID
+    // remains valid in that buffer after the query handle is closed.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let ok = GetTokenInformation(
+            token,
+            TokenUser,
+            info.as_mut_ptr().cast(),
+            size_of::<UserInfo>() as u32,
+            &mut size,
+        );
+        CloseHandle(token);
+        if ok == 0 || ConvertSidToStringSidA((*info.as_ptr()).user.User.Sid, &mut text) == 0 {
+            return None;
+        }
+        // String SIDs contain only ASCII. Copy before freeing the Win32 buffer.
+        let sid = std::ffi::CStr::from_ptr(text.cast())
+            .to_str()
+            .ok()
+            .map(str::to_owned);
+        LocalFree(text.cast());
+        sid
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn current_user_sid() -> Option<String> {
+    None
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn native_task_sid_matches_existing_windows_tasks() {
+    let previous =
+        crate::ps::text("[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value")
+            .unwrap();
+    assert!(current_user_sid().is_some_and(|sid| sid == previous));
+}
+
 /// 本机**原生** CPU 架构（"x86_64" / "aarch64"）。
 ///
 /// 不能用 `std::env::consts::ARCH`：那是编译期常量。CI 只出 x64 版本，

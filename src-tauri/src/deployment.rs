@@ -475,6 +475,31 @@ fn explicit_reinstall(scope: Scope, intent: InstallIntent<'_>) -> bool {
     scope == Scope::Default && matches!(intent, InstallIntent::Install)
 }
 
+fn interactive_upgrade(scope: Scope, intent: InstallIntent<'_>) -> bool {
+    scope == Scope::Default && matches!(intent, InstallIntent::Upgrade(_))
+}
+
+fn is_older(registered: Option<&str>, package: &str) -> bool {
+    registered
+        .and_then(|version| download::cmp_versions(version, package))
+        .is_some_and(|order| order.is_lt())
+}
+
+/// Ask before verifying the whole package, but only when an upgrade is certain.
+/// Any other state may be a no-op, which must succeed while the app stays open.
+/// The full verification still runs after the user agrees to close the app.
+fn check_idle_before_upgrade(
+    registered: Option<&str>,
+    package: &str,
+    expected: Option<&str>,
+) -> Result<(), AppError> {
+    if !is_older(registered, package) {
+        return Ok(());
+    }
+    verify_upgrade_target(package, expected)?;
+    Err(AppError::chatgpt_running())
+}
+
 fn registration_current(
     installed: Option<&str>,
     package: &str,
@@ -506,11 +531,19 @@ fn install(
     intent: InstallIntent<'_>,
 ) -> Result<InstallResult, AppError> {
     let scheduled = matches!(intent, InstallIntent::Scheduled(_));
+    let admin = is_admin();
+    #[cfg(windows)]
+    let pending = {
+        use tauri::Manager;
+        app.state::<crate::cmds::AppCtx>()
+            .verification
+            .take()
+            .filter(|_| scope == Scope::Default && !scheduled && !force_shutdown && !admin)
+    };
     let expected = match intent {
         InstallIntent::Install | InstallIntent::FirstInstall => None,
         InstallIntent::Upgrade(version) | InstallIntent::Scheduled(version) => Some(version),
     };
-    let admin = is_admin();
     if scope == Scope::Machine && !admin {
         return Err(AppError::need_elevation());
     }
@@ -549,6 +582,20 @@ fn install(
     let reinstall = explicit_reinstall(scope, intent);
     if reinstall && !cross_account {
         require_idle(force_shutdown, false)?;
+    } else if interactive_upgrade(scope, intent)
+        && !cross_account
+        && !force_shutdown
+        && chatgpt_running() == Some(true)
+    {
+        // An unreadable package is reported by the full verification below.
+        if let Ok(manifest) = crate::verify::read_manifest(&msix) {
+            let hint = crate::install::registered_version_hint();
+            if is_older(hint.as_deref(), &manifest.version) {
+                // A stale registry entry alone must never trigger a close prompt.
+                let confirmed = crate::install::confirmed_user_version().ok().flatten();
+                check_idle_before_upgrade(confirmed.as_deref(), &manifest.version, expected)?;
+            }
+        }
     }
     if scope == Scope::Machine {
         let staged_info = provision_machine(
@@ -576,7 +623,15 @@ fn install(
         return Ok(staged_info);
     }
 
-    let info = run_verify_package(&msix)?;
+    #[cfg(windows)]
+    let ((info, guard), installed) = crate::install::verify_with_registration(|| {
+        crate::verify::handoff::for_deployment(&msix, pending.filter(|_| !is_external_local))
+    })?;
+    #[cfg(not(windows))]
+    let (info, installed) = (
+        run_verify_package(&msix)?,
+        crate::install::confirmed_user_version()?,
+    );
     push_log(
         app,
         &format!(
@@ -586,7 +641,6 @@ fn install(
     );
 
     // A registry hint can outlive an uninstall or lag an update during download.
-    let installed = crate::install::confirmed_user_version()?;
     if registration_current(installed.as_deref(), &info.version, reinstall, expected)? {
         push_log(app, "[install] version already registered, no changes");
         return Ok(InstallResult {
@@ -608,6 +662,16 @@ fn install(
     let can_repair = admin && scope == Scope::Default;
     if can_repair {
         prepare_services(app, allow_repair)?;
+    }
+    #[cfg(windows)]
+    if let Some(locked) = &guard {
+        if !locked.matches(&msix) {
+            return Err(AppError::new(
+                "PACKAGE_VERSION_CHANGED",
+                pick("安装包已变化", "Package changed"),
+                pick("请重新校验安装包。", "Verify the package again."),
+            ));
+        }
     }
     let already_current = register_package(
         app,
@@ -633,6 +697,10 @@ fn install(
             e
         }
     })?;
+    // The registration subprocess has finished reading the package. Release
+    // the read-only handles before removing the downloaded files.
+    #[cfg(windows)]
+    drop(guard);
     if already_current {
         return Ok(InstallResult {
             version: info.version,
@@ -673,6 +741,35 @@ mod tests {
             "PACKAGE_VERSION_CHANGED"
         );
         assert!(update(None, "2.0.0.0").is_err());
+    }
+
+    #[test]
+    fn only_a_certain_upgrade_asks_to_close_the_app_before_verification() {
+        let intent = InstallIntent::Upgrade("2.0.0.0");
+        assert!(interactive_upgrade(Scope::Default, intent));
+        for scope in [Scope::User, Scope::Machine] {
+            assert!(!interactive_upgrade(scope, intent));
+        }
+        for intent in [
+            InstallIntent::Install,
+            InstallIntent::FirstInstall,
+            InstallIntent::Scheduled("2.0.0.0"),
+        ] {
+            assert!(!interactive_upgrade(Scope::Default, intent));
+        }
+        let check =
+            |registered, expected| check_idle_before_upgrade(registered, "2.0.0.0", Some(expected));
+        assert_eq!(
+            check(Some("1.0.0.0"), "2.0.0.0").unwrap_err().code,
+            "CHATGPT_RUNNING"
+        );
+        for registered in [Some("2.0.0.0"), Some("3.0.0.0"), Some("unknown"), None] {
+            assert!(check(registered, "2.0.0.0").is_ok());
+        }
+        assert_eq!(
+            check(Some("1.0.0.0"), "3.0.0.0").unwrap_err().code,
+            "PACKAGE_VERSION_CHANGED"
+        );
     }
 
     #[test]

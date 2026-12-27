@@ -77,7 +77,12 @@ pub fn report(app: &AppHandle) -> Result<Value, AppError> {
         let registration = scope.spawn(install::confirmed_user_version);
         let provisioning = scope.spawn(|| admin.then(crate::deployment::provisioned_version));
         let profile = scope.spawn(|| crate::self_update::profile(app));
-        let items = env_check::check_env(app, false, sys::native_arch());
+        let items = env_check::check_env(
+            app,
+            false,
+            sys::native_arch(),
+            crate::store::ProbeMode::Complete,
+        );
         (
             items,
             components.join().unwrap_or(false),

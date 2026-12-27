@@ -721,6 +721,37 @@ fn download_only_space_credits_matching_progress_and_never_sparse_reservations()
     assert_eq!(download_space(&dest, Some(&head)), DOWNLOAD_DRIVE_BYTES);
 }
 
+#[test]
+fn only_a_space_shortfall_with_a_checkpoint_requires_an_extra_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("test.msix");
+    let no_query = |_| panic!("unnecessary network wait");
+    for bytes in [b"".as_slice(), b"partial"] {
+        fs::write(dest.with_extension("part"), bytes).unwrap();
+        assert_eq!(resume_space(&dest, Some(1), || 2, no_query), 2);
+    }
+    for (tag, expected) in [
+        ("v1", crate::store::PackageSource::OpenAi),
+        ("store:identity:hash", crate::store::PackageSource::Store),
+    ] {
+        fs::write(dest.with_extension("part.etag"), tag).unwrap();
+        assert_eq!(resume_space(&dest, Some(2), || 2, no_query), 2);
+        let required = std::cell::Cell::new(2);
+        assert_eq!(
+            resume_space(
+                &dest,
+                Some(1),
+                || required.get(),
+                |source| {
+                    assert_eq!(source, expected);
+                    required.set(1);
+                }
+            ),
+            1
+        );
+    }
+}
+
 fn sha256_bytes(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();

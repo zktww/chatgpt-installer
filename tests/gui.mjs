@@ -363,6 +363,8 @@ try {
   await page.getByText(/秒后重试/).waitFor();
   assert.equal(await page.getByText(/MB\/s/).count(), 0);
   await capture('retry');
+  assert.equal(await page.locator('.download-card .fui-ProgressBar__bar').evaluate(
+    bar => getComputedStyle(bar).transitionDuration), '0s');
   await button('暂停下载').click();
   await button('继续下载').click();
   await button('打开下载目录').waitFor();

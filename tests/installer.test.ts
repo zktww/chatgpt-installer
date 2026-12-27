@@ -404,6 +404,48 @@ test('Tauri CSP preserves runtime style-src unsafe-inline for Fluent UI CSS-in-J
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+test('manual verification after cancelling a quick install cannot trigger deployment', async () => {
+  for (const code of ['CHATGPT_RUNNING', 'NEED_ELEVATION']) {
+    const { installer, emit, calls } = createMockHarness({
+      install_package: () => { throw { code, message: 'Confirmation needed' }; },
+    });
+    await installer.start();
+    await tick();
+    await installer.begin('quick');
+    emit('download-done', { total: 100 });
+    await installer.verify();
+    assert.equal(installer.getSnapshot().screen.step, 'install');
+    if (code === 'CHATGPT_RUNNING') installer.cancelCloseConfirm();
+    else installer.cancelElevation();
+    installer.back();
+    assert.equal(installer.getSnapshot().screen.step, 'download');
+    await installer.verify();
+    assert.equal(installer.getSnapshot().screen.step, 'verify');
+    assert.equal(calls.filter(c => c.name === 'install_package').length, 1);
+    await installer.install();
+    assert.deepEqual(calls.filter(c => c.name === 'install_package').at(-1)?.args,
+      { forceShutdown: false, expectedUpdate: '26.1201.5006.0' });
+  }
+});
+
+test('leaving the verification page releases the package and returning verifies it again', async () => {
+  const { installer, calls, emit } = createMockHarness();
+  await installer.start();
+  await installer.begin('guided');
+  installer.enterDownload();
+  await tick();
+  emit('download-done', { total: 100_000_000 });
+  await installer.verify();
+  assert.ok(installer.getSnapshot().verified);
+  installer.back();
+  assert.equal(installer.getSnapshot().verified, null);
+  assert.equal(calls.at(-1)?.name, 'clear_local_msix');
+  await installer.verify();
+  assert.equal(calls.filter(c => c.name === 'verify_package').length, 2);
+  installer.home();
+  assert.equal(calls.filter(c => c.name === 'clear_local_msix').length, 2);
+});
+
 test('a pending pause wins over completion and duplicate native events in every mode', async () => {
   await Promise.all((['quick', 'guided', 'download'] as const).map(async mode => {
     const { installer, calls, emit } = createMockHarness({ pause_download: () => {} });
