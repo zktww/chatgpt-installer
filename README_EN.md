@@ -2,11 +2,11 @@
 
 An independent, open-source Windows installer. It compares the latest official ChatGPT desktop release across OpenAI's CDN and Microsoft Store, verifies the package locally on your PC, and installs or updates it without opening the Microsoft Store app. The project is unaffiliated with OpenAI and Microsoft.
 
-[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.10.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller?lang=en) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
+[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.10.2-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller?lang=en) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
 
 [简体中文](README.md) · **English** · [Official Website](https://installer.zktww.cn/en/) · [Installation guides](https://installer.zktww.cn/en/#guides) · [Direct Portable Download (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [Quick Start](#quick-start) · [Common Error Codes](#common-error-codes) · [Issues](../../issues)
 
-**[What's new in v1.10.1](docs/release-notes-v1.10.1.md#english)** · Isolates transient per-segment drops and timeouts inside the affected worker without aborting healthy parallel streams, adds automatic concurrency self-recovery and a high-water sliding retry window for 800+ MB MSIX transfers, and protects sparse checkpoints during transient probes.
+**[What's new in v1.10.2](docs/release-notes-v1.10.2.md#english)** · Bounds single-source hang waits during interactive probes to ~3 seconds with slow-source version guards, prompts early (~0.47 s) to close running ChatGPT on confirmed upgrades while pre-warming AppX registration queries, reads user SIDs natively via Win32, and cuts download progress WebView2 CPU usage from ~45% to ~2.3%.
 
 ![The home screen offers Step by step, Local .msix, Download only and Install Now](website/assets/screenshot-home-en.png)
 
@@ -35,7 +35,7 @@ An independent, open-source Windows installer. It compares the latest official C
 >
 > **Architecture** Both helper EXEs are x64 programs. ARM64 PCs need x64 emulation to run the helper, which can download native ARM64 ChatGPT packages.
 >
-> **To upgrade the helper**, download and SHA-256 verify the latest build directly inside **Settings → Installer updates**, then close the portable app and replace its EXE or run the new setup wizard. You can keep ChatGPT installed. Both v1.10.1 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
+> **To upgrade the helper**, download and SHA-256 verify the latest build directly inside **Settings → Installer updates**, then close the portable app and replace its EXE or run the new setup wizard. You can keep ChatGPT installed. Both v1.10.2 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
 >
 > [SmartScreen and file checks](https://installer.zktww.cn/en/guides/smartscreen/) · [Upgrade guide](https://installer.zktww.cn/en/guides/update/)
 
@@ -140,7 +140,9 @@ See the [deployment guide](docs/enterprise-deployment.md) and [PowerShell wrappe
 - **Manual checks.** Open Settings → Installer updates even with startup alerts off. Retry a failed check without changing preferences. The release notes, checksums and download point to the same version. Scheduled copies direct you to update the original helper.
 - **Diagnostics.** Expand Helper and deployment details for signature, account type, provisioning, last deployment scope and recent error codes. Standard users skip machine provisioning queries.
 
-## Downloads and installation in v1.10.1
+## Downloads and installation in v1.10.2
+
+- Interactive environment checks and fresh unpinned downloads wait at most 3 seconds for the second official source once one succeeds, adopting a partial report immediately only when its version exceeds the installed app and matches or exceeds the highest version seen in this session (otherwise waiting for both sources); resumes, pinned versions, diagnostics, and CLI checks wait for complete dual-source probes. Interactive upgrades prompt early when ChatGPT is running on a confirmed older version and still run full 4-step signature verification before deployment.
 
 - Individual segment stalls, early disconnects, and retryable `5xx / 408 / 429` responses retry locally inside that worker without tearing down healthy parallel connections, while every `≥ 4 MiB` of net high-water progress resets the sliding retry window and steps concurrency back up after link recovery.
 
