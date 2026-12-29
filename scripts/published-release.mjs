@@ -13,12 +13,31 @@ export const signing = {
   unknown: { zh: `请查阅 v${version} 发布说明，核对助手 EXE 的签名状态。`, en: `Check the v${version} release notes for the signing status of both helper EXEs.` },
 }[signature];
 
+export const policySigning = {
+  unsigned: {
+    zh: `（证书签发配置中；当前 v${version} 产物尚未附带 Windows 发布者签名，可通过 SHA256SUMS.txt 与 GitHub 构建溯源证明核验）`,
+    en: ` (pending certificate provisioning; v${version} binaries are unsigned and accompanied by SHA256SUMS.txt and GitHub Artifact Attestations)`,
+  },
+  signed: {
+    zh: `（当前 v${version} 产物已附带 Windows 发布者签名，并同步提供 SHA256SUMS.txt 与 GitHub 构建溯源证明）`,
+    en: ` (v${version} binaries are signed and accompanied by SHA256SUMS.txt and GitHub Artifact Attestations)`,
+  },
+  unknown: {
+    zh: `（请查阅 v${version} 发布说明核对签名状态；产物同步提供 SHA256SUMS.txt 与 GitHub 构建溯源证明）`,
+    en: ` (see the v${version} release notes for binary signing status; accompanied by SHA256SUMS.txt and GitHub Artifact Attestations)`,
+  },
+}[signature];
+
 export function pinHome(html, lang) {
   const prefix = lang === 'zh'
     ? /(?:v[\d.]+ 的两个助手 EXE [^。]+。|请查阅 v[\d.]+ 发布说明，核对助手 EXE 的签名状态。)(?=如遇 SmartScreen)/g
     : /(?:Both v[\d.]+ helper EXEs are (?:unsigned\.|signed\. Verify the publisher\.)|Check the v[\d.]+ release notes for the signing status of both helper EXEs\.)(?= If SmartScreen)/g;
+  const footerPolicy = lang === 'zh'
+    ? /(?<=SignPath Foundation<\/a>)（[^）]*SHA256SUMS\.txt[^）]*）/g
+    : /(?<=SignPath Foundation<\/a>) \([^)]*SHA256SUMS\.txt[^)]*\)/g;
   return html
     .replace(prefix, signing[lang])
+    .replace(footerPolicy, policySigning[lang])
     .replace(/(\/dl\/[\w.-]+\?version=)\d+\.\d+\.\d+(?=")/g, `$1${version}`)
     .replace(/(data-github-portable href="[^"]+\/download\/v)\d+\.\d+\.\d+\//g, `$1${version}/`)
     .replace(/"softwareVersion":\s*"[\d.]+"/g, `"softwareVersion": "${version}"`)

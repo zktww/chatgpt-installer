@@ -86,22 +86,33 @@ function forwardRequest(request, targetUrl) {
   });
 }
 
+const STATIC_CODE_PATHS = new Set(['/styles.css', '/guides.css', '/app.js']);
+
 function resolveFallbackTarget(pathname) {
+  // Cloudflare disables stale-while-revalidate when s-maxage is in Cache-Control;
+  // Cloudflare-CDN-Cache-Control enables instant edge SWR without delaying IndexNow.
   if (pathname === '/' || HTML_DIR_RE.test(pathname)) {
     return {
       repoPath: `${pathname}index.html`,
       contentType: 'text/html; charset=utf-8',
-      ttl: 300,
-      cacheControl: 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600',
+      ttl: 60,
+      cacheControl: 'public, max-age=60, stale-while-revalidate=3600',
+      edgeCacheControl: 'max-age=60, stale-while-revalidate=86400',
     };
   }
   const rootType = ROOT_STATIC_CONTENT_TYPES[pathname];
   if (rootType) {
+    const isStaticCode = STATIC_CODE_PATHS.has(pathname);
     return {
       repoPath: pathname,
       contentType: rootType,
-      ttl: 300,
-      cacheControl: 'public, max-age=60, s-maxage=300, stale-while-revalidate=3600',
+      ttl: isStaticCode ? 300 : 60,
+      cacheControl: isStaticCode
+        ? 'public, max-age=300, stale-while-revalidate=86400'
+        : 'public, max-age=60, stale-while-revalidate=3600',
+      edgeCacheControl: isStaticCode
+        ? 'max-age=300, stale-while-revalidate=604800'
+        : 'max-age=60, stale-while-revalidate=86400',
     };
   }
   const assetPath = pathname === '/favicon.ico' ? '/assets/favicon.ico' : pathname;
@@ -113,7 +124,8 @@ function resolveFallbackTarget(pathname) {
       repoPath: assetPath,
       contentType,
       ttl: 604800,
-      cacheControl: 'public, max-age=604800, s-maxage=604800, stale-while-revalidate=86400',
+      cacheControl: 'public, max-age=604800, stale-while-revalidate=86400',
+      edgeCacheControl: 'max-age=604800, stale-while-revalidate=2592000',
     };
   }
   return null;
@@ -149,6 +161,7 @@ async function serveFallbackStaticAsset(request, { pathname, searchParams }) {
   const headers = {
     'Content-Type': target.contentType,
     'Cache-Control': target.cacheControl,
+    'Cloudflare-CDN-Cache-Control': target.edgeCacheControl,
   };
   const etag = upstream.headers.get('etag');
   if (etag) headers.ETag = etag;

@@ -261,7 +261,7 @@ See [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/appxpkg/tr
 
 ## Code Signing Policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org) *(pending certificate provisioning; current `v1.9.1` release binaries are unsigned and can be verified via `SHA256SUMS.txt` and [GitHub Artifact Attestations](https://github.com/zktww/chatgpt-installer/attestations))*.
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org) *(pending certificate provisioning; current release binaries are unsigned and can be verified via `SHA256SUMS.txt` and [GitHub Artifact Attestations](https://github.com/zktww/chatgpt-installer/attestations))*.
 
 - **Authors, Committers & Reviewers**: [@zktww](https://github.com/zktww)
 - **Approvers**: [@zktww](https://github.com/zktww)

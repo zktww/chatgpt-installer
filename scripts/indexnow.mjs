@@ -46,7 +46,7 @@ function changes(before) {
   return plan(sitemap, previous, new Set(paths.split('\0')));
 }
 
-export async function notify(pages, key, request = fetch, attempts = 20) {
+export async function notify(pages, key, request = fetch, attempts = 38) {
   if (!pages.length) return;
   if (!Number.isInteger(attempts) || attempts < 1) throw new Error('Invalid attempt limit');
   if (!/^[a-f0-9]{32}$/.test(key)) throw new Error('Missing or invalid INDEXNOW_KEY');

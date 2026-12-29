@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { published, signing } from '../scripts/published-release.mjs';
+import { published, signing, policySigning } from '../scripts/published-release.mjs';
 import { guides } from '../scripts/guide-content.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -310,6 +310,7 @@ test('both site translations keep release sync markers without claiming live dat
     assert.equal(app.softwareVersion, version);
     const lang = path.includes('/en/') ? 'en' : 'zh';
     assert.equal(html.split(signing[lang]).length - 1, 2, 'Check visible FAQ and structured metadata');
+    assert.ok(html.includes(policySigning[lang]), 'Keep footer code-signing policy version in sync');
     for (const article of ['install', 'smartscreen']) {
       assert.ok(read(path.replace('index.html', 'guides/' + article + '/index.html')).includes(signing[lang]));
     }
@@ -418,6 +419,9 @@ test('README links and website images match the release and language', () => {
     assert.ok(readme.includes(`](${notes}${zh ? '' : '#english'})`), 'Review the release summary in both READMEs');
     assert.ok(readme.includes(`](website/assets/${home}.png)`));
     assert.ok(readme.includes(`](${diag})`) && bytes(diag).length > 0);
+    const policyBlock = readme.split('## Code Signing Policy')[1]?.split(/^---$/m)[0] ?? '';
+    assert.ok(policyBlock.includes('SignPath Foundation'), 'Missing SignPath Foundation policy block');
+    assert.doesNotMatch(policyBlock, /\bv\d+\.\d+\.\d+\b/, 'Keep README Code Signing Policy version-agnostic');
     for (const file of [home + '.png', card]) {
       assert.ok(bytes('website/assets/' + file).length > 0);
       assert.ok(html.includes(`/assets/${file}?v=${version}"`), 'Refresh ' + file + ' with npm run docs:screenshots');
@@ -652,16 +656,22 @@ test('Cloudflare Worker serves APIs, staged and dynamic downloads, IndexNow, red
   const rawHome = await worker.fetch(request('/'), {});
   assert.equal(rawHome.status, 200);
   assert.equal(rawHome.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(rawHome.headers.get('cache-control'), 'public, max-age=60, stale-while-revalidate=3600');
+  assert.equal(rawHome.headers.get('cloudflare-cdn-cache-control'), 'max-age=60, stale-while-revalidate=86400');
   assert.equal(rawHome.headers.get('etag'), '"raw1"');
   assert.match(await rawHome.text(), /<title>zh<\/title>/);
 
   const rawCss = await worker.fetch(request('/styles.css'), {});
   assert.equal(rawCss.status, 200);
   assert.equal(rawCss.headers.get('content-type'), 'text/css; charset=utf-8');
+  assert.equal(rawCss.headers.get('cache-control'), 'public, max-age=300, stale-while-revalidate=86400');
+  assert.equal(rawCss.headers.get('cloudflare-cdn-cache-control'), 'max-age=300, stale-while-revalidate=604800');
 
   const rawImgHead = await worker.fetch(request('/assets/screenshot-home.webp', { method: 'HEAD' }), {});
   assert.equal(rawImgHead.status, 200);
   assert.equal(rawImgHead.headers.get('content-type'), 'image/webp');
+  assert.equal(rawImgHead.headers.get('cache-control'), 'public, max-age=604800, stale-while-revalidate=86400');
+  assert.equal(rawImgHead.headers.get('cloudflare-cdn-cache-control'), 'max-age=604800, stale-while-revalidate=2592000');
   assert.equal(await rawImgHead.text(), '');
 
   const dynamicDl = await worker.fetch(request('/dl/chatgpt-installer.exe?version=1.9.1'), {});

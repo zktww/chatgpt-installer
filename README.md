@@ -272,7 +272,7 @@ Windows 部署错误码的完整说明见 [Microsoft Learn](https://learn.micros
 
 ## Code Signing Policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)（证书签发配置中；当前 `v1.9.1` 发布产物暂未附带 Windows 发布者签名，可通过同版本 `SHA256SUMS.txt` 与 [GitHub 构建溯源证明](https://github.com/zktww/chatgpt-installer/attestations) 独立核验）。
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)（证书签发配置中；当前发布产物暂未附带 Windows 发布者签名，可通过同版本 `SHA256SUMS.txt` 与 [GitHub 构建溯源证明](https://github.com/zktww/chatgpt-installer/attestations) 独立核验）。
 
 - **Authors, Committers & Reviewers（提交与审核者）**：[@zktww](https://github.com/zktww)
 - **Approvers（签名审批者）**：[@zktww](https://github.com/zktww)
