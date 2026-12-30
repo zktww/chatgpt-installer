@@ -173,7 +173,7 @@ jobs:
         run: npm run tauri -- build -- --locked
 
       - name: Build Tauri app (Windows ARM64)
-        run: npm run tauri -- build --target aarch64-pc-windows-msvc --config "{\"build\":{\"beforeBuildCommand\":\"\"}}" -- --locked
+        run: npm run tauri -- build --target aarch64-pc-windows-msvc -- --locked
 
       # 统一安装包文件名并汇总到独立 dist-release 目录：
       # 产品名含中文时 Tauri 生成的文件名为「ChatGPT._x.y.z_{x64|arm64}-setup.exe」，统一改名便于 winget 等渠道固定引用

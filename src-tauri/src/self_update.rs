@@ -279,11 +279,7 @@ pub(crate) fn download_url(asset: &str, current: &str) -> Option<String> {
     download_url_for_arch(asset, current, AssetArch::for_host())
 }
 
-pub(crate) fn download_url_for_arch(
-    asset: &str,
-    current: &str,
-    host: AssetArch,
-) -> Option<String> {
+pub(crate) fn download_url_for_arch(asset: &str, current: &str, host: AssetArch) -> Option<String> {
     let (kind, version) = asset.split_once(':')?;
     if matches!(kind, "release" | "checksums") && release_version(version) {
         return Some(if kind == "release" {
