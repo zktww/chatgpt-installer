@@ -13,7 +13,9 @@ function Assert-FileDigest([string]$path, [string]$expected) {
 
 function Assert-Update([string]$old, [string]$new) {
     Assert-FileDigest $old $env:CG_UPDATE_ORIGINAL_HASH
-    if ((Assert-Signed $old) -ne (Assert-Signed $new)) { throw 'Signer mismatch' }
+    if ($env:CG_UPDATE_REQUIRE_SIGNED -ne 'no') {
+        if ((Assert-Signed $old) -ne (Assert-Signed $new)) { throw 'Signer mismatch' }
+    }
     Assert-FileDigest $new $env:CG_UPDATE_HASH
     $info = (Get-Item -LiteralPath $new).VersionInfo
     $current = (Get-Item -LiteralPath $old).VersionInfo
@@ -52,9 +54,11 @@ function Install-Replacement([string]$old, [string]$new) {
         Assert-FileDigest $old $env:CG_UPDATE_HASH
         $status = Start-UpdatedInstaller $old
     } catch {
-        # A backup in a writable folder must still be the original, signed binary.
+        # A backup in a writable folder must still be the original verified binary.
         Assert-FileDigest $previous $env:CG_UPDATE_ORIGINAL_HASH
-        Assert-Signed $previous | Out-Null
+        if ($env:CG_UPDATE_REQUIRE_SIGNED -ne 'no') {
+            Assert-Signed $previous | Out-Null
+        }
         [IO.File]::Replace($previous, $old, $new)
         Assert-FileDigest $old $env:CG_UPDATE_ORIGINAL_HASH
         Start-Process -FilePath $old -ArgumentList '--update-rolled-back'
@@ -67,7 +71,13 @@ function Invoke-PortableUpdate {
     $ErrorActionPreference = 'Stop'
     $old = $env:CG_UPDATE_OLD
     $new = $env:CG_UPDATE_NEW
-    if (!$new) { Assert-Signed $old | Out-Null; return }
+    if (!$new) {
+        Assert-FileDigest $old $env:CG_UPDATE_ORIGINAL_HASH
+        if ($env:CG_UPDATE_REQUIRE_SIGNED -ne 'no') {
+            Assert-Signed $old | Out-Null
+        }
+        return
+    }
     Assert-Update $old $new
     if ($env:CG_UPDATE_APPLY -ne 'yes') { return }
     $parentApp = Get-Process -Id ([int]$env:CG_UPDATE_PID) -ErrorAction SilentlyContinue

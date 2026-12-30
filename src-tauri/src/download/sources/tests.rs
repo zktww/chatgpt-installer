@@ -918,3 +918,79 @@ fn stalled_response_headers_time_out_and_retry_the_saved_range() {
     assert_eq!(fs::read(&dest).unwrap(), b"abcdef");
     server.join().unwrap();
 }
+
+#[test]
+fn versioned_openai_release_url_resumes_across_distinct_etags_and_falls_back_on_404() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("ChatGPT-x64.msix");
+    let plan = make_store_plan(String::new(), "26.1215.1.0", b"abcdef");
+
+    // 1. Versioned release URL responds 200 with its own ETag ("ver-tag" != rolling "v1"),
+    //    writes openai:<ver>:<wire_etag> checkpoint, and resumes even after rolling URL advances!
+    let (base, server) = scripted_server(vec![
+        (
+            "head /resume/codex-app-prod/releases/26.1218.14179.0/chatgpt-x64.msix",
+            "200 OK\r\nContent-Length: 6\r\nAccept-Ranges: bytes\r\nETag: \"ver-tag\"\r\nConnection: close\r\n\r\n",
+        ),
+        (
+            "head /resume/codex-app-prod/releases/26.1218.14179.0/chatgpt-x64.msix",
+            NO_HEAD,
+        ),
+        (
+            "range: bytes=3-",
+            "206 Partial Content\r\nContent-Range: bytes 3-5/6\r\nContent-Length: 3\r\nETag: \"ver-tag\"\r\nConnection: close\r\n\r\ndef",
+        ),
+    ]);
+    let rolling_url = format!("{base}/codex-app-prod/ChatGPT-x64.msix");
+    let tag = "openai:26.1218.14179.0:\"ver-tag\"";
+    fs::write(dest.with_extension("part"), b"abc").unwrap();
+    fs::write(dest.with_extension("part.etag"), tag).unwrap();
+
+    let state = DownloadState::default();
+    let hooks = quiet(&state);
+    let mut job = source_job(&rolling_url, &dest, &hooks);
+    job.exact_version = Some("26.1218.14179.0");
+    // Rolling latest URL has ALREADY moved on to 26.1225.9999.0 with ETag "newer-tag"!
+    let bytes = job
+        .run(
+            |_| {
+                Ok(DualSourceReport {
+                    openai: Ok(OpenAiSourceInfo {
+                        version: Some("26.1225.9999.0".into()),
+                        etag: Some("\"newer-tag\"".into()),
+                        latency_ms: 1,
+                    }),
+                    store: Ok(plan.catalog.clone()),
+                    store_latency_ms: 1,
+                })
+            },
+            &|_| panic!("must not use Store when versioned OpenAI URL serves pinned target"),
+            || Ok(None),
+        )
+        .unwrap();
+    assert_eq!(bytes, 6);
+    assert_eq!(fs::read(&dest).unwrap(), b"abcdef");
+    server.join().unwrap();
+
+    // 2. If versioned URL returns 404 before progress, transparently fall back to rolling URL
+    let dest_fallback = dir.path().join("fallback.msix");
+    let (fb_base, fb_server) = scripted_server(vec![
+        (
+            "head /resume/codex-app-prod/releases/26.1218.14179.0/chatgpt-x64.msix",
+            NOT_FOUND,
+        ),
+        ("head /resume/codex-app-prod/chatgpt-x64.msix", NO_HEAD),
+        ("get /resume/codex-app-prod/chatgpt-x64.msix", FULL),
+    ]);
+    let fb_rolling = format!("{fb_base}/codex-app-prod/ChatGPT-x64.msix");
+    let got = source_job(&fb_rolling, &dest_fallback, &hooks)
+        .run(
+            |_| Ok(report("26.1218.14179.0", &plan)),
+            &|_| panic!("must fall back to rolling OpenAI URL before Store"),
+            || Ok(None),
+        )
+        .unwrap();
+    assert_eq!(got, 6);
+    assert_eq!(fs::read(&dest_fallback).unwrap(), b"abcdef");
+    fb_server.join().unwrap();
+}

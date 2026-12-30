@@ -48,12 +48,24 @@
       "destination": "/api/download?kind=portable"
     },
     {
+      "source": "/dl/chatgpt-installer-arm64.exe",
+      "destination": "/api/download?kind=portable-arm64"
+    },
+    {
       "source": "/dl/chatgpt-installer-setup.exe",
       "destination": "/api/download?kind=setup"
     },
     {
+      "source": "/dl/chatgpt-installer-arm64-setup.exe",
+      "destination": "/api/download?kind=setup-arm64"
+    },
+    {
       "source": "/dl/SHA256SUMS.txt",
       "destination": "/api/download?kind=checksums"
+    },
+    {
+      "source": "/dl/SHA256SUMS.sig",
+      "destination": "/api/download?kind=signature"
     },
     {
       "source": "/favicon.ico",

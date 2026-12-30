@@ -7,7 +7,15 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUN
 $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid installer version' }
 $portable = (Get-Item -LiteralPath 'dist-release/chatgpt-installer.exe').FullName
+$portableArm64 = (Get-Item -LiteralPath 'dist-release/chatgpt-installer-arm64.exe').FullName
 $setup = (Get-Item -LiteralPath "dist-release/chatgpt-installer_$($version)_x64-setup.exe").FullName
+$setupArm64 = (Get-Item -LiteralPath "dist-release/chatgpt-installer_$($version)_arm64-setup.exe").FullName
+
+$armBytes = [IO.File]::ReadAllBytes($portableArm64)
+$armPeOffset = [BitConverter]::ToInt32($armBytes, 0x3C)
+if ([BitConverter]::ToUInt16($armBytes, $armPeOffset + 4) -ne 0xAA64 -or (Get-Item -LiteralPath $setupArm64).Length -lt 1048576) {
+    throw 'ARM64 release artifacts failed PE architecture or size check'
+}
 $target = Join-Path $env:RUNNER_TEMP ('installer-test-' + [guid]::NewGuid().ToString('N'))
 $installed = Join-Path $target 'chatgpt-installer.exe'
 $uninstaller = Join-Path $target 'uninstall.exe'

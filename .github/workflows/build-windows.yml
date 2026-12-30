@@ -145,6 +145,7 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+          targets: aarch64-pc-windows-msvc
 
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -168,26 +169,40 @@ jobs:
           }
 
       # 用 npm 上的预编译 CLI，省掉每次 cargo install tauri-cli 的数分钟源码编译
-      - name: Build Tauri app
+      - name: Build Tauri app (Windows x64)
         run: npm run tauri -- build -- --locked
 
+      - name: Build Tauri app (Windows ARM64)
+        run: npm run tauri -- build --target aarch64-pc-windows-msvc --config "{\"build\":{\"beforeBuildCommand\":\"\"}}" -- --locked
+
       # 统一安装包文件名并汇总到独立 dist-release 目录：
-      # 产品名含中文时 Tauri 生成的文件名为「ChatGPT._x.y.z_x64-setup.exe」，统一改名便于 winget 等渠道固定引用
-      - name: Stage release binaries
+      # 产品名含中文时 Tauri 生成的文件名为「ChatGPT._x.y.z_{x64|arm64}-setup.exe」，统一改名便于 winget 等渠道固定引用
+      - name: Stage release binaries (x64 & ARM64)
         shell: pwsh
         run: |
           $ver = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          $portable = 'src-tauri/target/release/chatgpt-installer.exe'
-          $nsisDir = 'src-tauri/target/release/bundle/nsis'
-          $setupSrc = Get-ChildItem -Path $nsisDir -Filter '*-setup.exe' | Select-Object -First 1
-          if (-not (Test-Path $portable) -or $null -eq $setupSrc) {
-            Write-Error "构建产物缺失：portable=$(Test-Path $portable), setup=$($null -ne $setupSrc)"
+          $portableX64 = 'src-tauri/target/release/chatgpt-installer.exe'
+          $portableArm64 = 'src-tauri/target/aarch64-pc-windows-msvc/release/chatgpt-installer.exe'
+          $setupX64 = Get-ChildItem -Path 'src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe' | Select-Object -First 1
+          $setupArm64 = Get-ChildItem -Path 'src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis' -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not (Test-Path $portableX64) -or -not (Test-Path $portableArm64) -or $null -eq $setupX64 -or $null -eq $setupArm64) {
+            Write-Error "构建产物缺失：x64=$(Test-Path $portableX64)/$($null -ne $setupX64), arm64=$(Test-Path $portableArm64)/$($null -ne $setupArm64)"
             exit 1
           }
 
+          function Get-PeMachine([string]$FilePath) {
+            $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+            $peOffset = [System.BitConverter]::ToInt32($bytes, 0x3C)
+            return [System.BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          }
+          if ((Get-PeMachine $portableX64) -ne 0x8664) { throw "Expected x64 PE machine 0x8664 for $portableX64" }
+          if ((Get-PeMachine $portableArm64) -ne 0xAA64) { throw "Expected ARM64 PE machine 0xAA64 for $portableArm64" }
+
           New-Item -ItemType Directory -Path 'dist-release' -Force | Out-Null
-          Copy-Item -Path $portable -Destination 'dist-release/chatgpt-installer.exe' -Force
-          Copy-Item -Path $setupSrc.FullName -Destination "dist-release/chatgpt-installer_${ver}_x64-setup.exe" -Force
+          Copy-Item -Path $portableX64 -Destination 'dist-release/chatgpt-installer.exe' -Force
+          Copy-Item -Path $portableArm64 -Destination 'dist-release/chatgpt-installer-arm64.exe' -Force
+          Copy-Item -Path $setupX64.FullName -Destination "dist-release/chatgpt-installer_${ver}_x64-setup.exe" -Force
+          Copy-Item -Path $setupArm64.FullName -Destination "dist-release/chatgpt-installer_${ver}_arm64-setup.exe" -Force
           Get-ChildItem -Path 'dist-release'
 
       - name: Check packaged WebView2, styles and startup metrics
@@ -219,7 +234,23 @@ jobs:
       contents: read
       attestations: write
       id-token: write
+    outputs:
+      official-manifest-signed: ${{ steps.sign-manifest.outputs.official_key }}
     steps:
+      - name: Checkout manifest signer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /package.json
+            /scripts/sign-release.mjs
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
       - name: Download unsigned build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -274,8 +305,8 @@ jobs:
         shell: pwsh
         run: |
           $unsignedFiles = @(Get-ChildItem -Path 'dist-release' -Filter '*.exe' -File)
-          if ($unsignedFiles.Count -ne 2) {
-            Write-Error "预期 2 个待签名 EXE，实际找到 $($unsignedFiles.Count) 个。"
+          if ($unsignedFiles.Count -ne 4) {
+            Write-Error "预期 4 个待签名 EXE，实际找到 $($unsignedFiles.Count) 个。"
             exit 1
           }
           foreach ($exe in $unsignedFiles) {
@@ -293,8 +324,8 @@ jobs:
           REQUIRE_SIGNATURE: ${{ steps.signing-cfg.outputs.require_signature }}
         run: |
           $exes = @(Get-ChildItem -Path 'dist-release' -Filter '*.exe' -File | Sort-Object Name)
-          if ($exes.Count -ne 2) {
-            Write-Error "预期 dist-release 下有 2 个 EXE 产物，实际为 $($exes.Count) 个。"
+          if ($exes.Count -ne 4) {
+            Write-Error "预期 dist-release 下有 4 个 EXE 产物，实际为 $($exes.Count) 个。"
             exit 1
           }
 
@@ -323,7 +354,24 @@ jobs:
           [System.IO.File]::WriteAllText((Join-Path (Resolve-Path 'dist-release').Path 'SHA256SUMS.txt'), $sumsContent, $utf8NoBom)
 
           if (-not $requireSig) {
-            Write-Host "::notice::当前未配置 SignPath 且未开启 REQUIRE_CODE_SIGNING=true，允许继续生成无内嵌 Authenticode 签名的产物（将附带 GitHub 构建溯源证明）。"
+            Write-Host "::notice::当前未配置 SignPath 且未开启 REQUIRE_CODE_SIGNING=true，允许继续生成无内嵌 Authenticode 签名的产物（将附带 Ed25519 发布签名与 GitHub 构建溯源证明）。"
+          }
+
+      - name: Sign release manifest (Ed25519)
+        id: sign-manifest
+        shell: pwsh
+        env:
+          UPDATER_SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          $hasOfficialKey = -not [string]::IsNullOrWhiteSpace($env:UPDATER_SIGNING_KEY)
+          "official_key=$($hasOfficialKey.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          if ($env:IS_TAG -eq 'true') {
+            node scripts/sign-release.mjs --tag $env:REF_NAME --dir dist-release
+          } else {
+            $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            node scripts/sign-release.mjs --tag "v$ver" --dir dist-release --allow-ephemeral
           }
 
       - name: Upload verified release artifacts
@@ -333,6 +381,7 @@ jobs:
           path: |
             dist-release/*.exe
             dist-release/SHA256SUMS.txt
+            dist-release/SHA256SUMS.sig
           if-no-files-found: error
 
       - name: Attest build provenance
@@ -359,8 +408,17 @@ jobs:
           name: chatgpt-installer-windows
           path: dist-release
 
-      - name: Verify both EXE checksums before execution
-        run: node scripts/publish-release.mjs --verify-only
+      - name: Verify EXE checksums and Ed25519 signature before execution
+        shell: pwsh
+        env:
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          HAS_OFFICIAL_SIGNATURE: ${{ needs.sign-and-attest.outputs.official-manifest-signed }}
+        run: |
+          if ($env:IS_TAG -eq 'true' -or $env:HAS_OFFICIAL_SIGNATURE -eq 'true') {
+            node scripts/publish-release.mjs --verify-only
+          } else {
+            node scripts/publish-release.mjs --verify-checksums-only
+          }
 
       - name: Exercise final portable app and setup lifecycle
         shell: pwsh
@@ -384,6 +442,7 @@ jobs:
           sparse-checkout: |
             /docs/release-notes-*.md
             /scripts/publish-release.mjs
+            /scripts/sign-release.mjs
 
       - name: Download verified release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

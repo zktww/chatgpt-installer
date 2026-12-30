@@ -22,6 +22,12 @@ const PARALLEL_WORKERS: usize = 6;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(15);
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Compiled-in Ed25519 release-signing public key (32 bytes, hex).
+/// Private key lives exclusively in GitHub Actions Secret `UPDATER_SIGNING_KEY`.
+#[cfg(any(windows, test))]
+const RELEASE_SIGNING_PUBLIC_KEY_HEX: &str =
+    "5241dce30b2d7135bf3686a869cc944a6c86ecc90fdc0ab3d0f93a9419ee9515";
+
 static SELF_DOWNLOADING: AtomicBool = AtomicBool::new(false);
 static LAST_VERIFIED_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -30,6 +36,22 @@ struct SelfDownloadGuard;
 impl Drop for SelfDownloadGuard {
     fn drop(&mut self) {
         SELF_DOWNLOADING.store(false, Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AssetArch {
+    X64,
+    Arm64,
+}
+
+impl AssetArch {
+    pub(crate) fn for_host() -> Self {
+        if crate::sys::native_arch() == "aarch64" {
+            Self::Arm64
+        } else {
+            Self::X64
+        }
     }
 }
 
@@ -48,6 +70,18 @@ impl AssetKind {
         }
     }
 
+    pub(crate) fn parse_with_arch(raw: &str, host: AssetArch) -> Option<(Self, AssetArch)> {
+        match raw {
+            "portable" => Some((Self::Portable, host)),
+            "portable-x64" => Some((Self::Portable, AssetArch::X64)),
+            "portable-arm64" => Some((Self::Portable, AssetArch::Arm64)),
+            "setup" => Some((Self::Setup, host)),
+            "setup-x64" => Some((Self::Setup, AssetArch::X64)),
+            "setup-arm64" => Some((Self::Setup, AssetArch::Arm64)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Portable => "portable",
@@ -55,26 +89,45 @@ impl AssetKind {
         }
     }
 
-    pub(crate) fn upstream_filename(self, version: &str) -> String {
-        match self {
-            Self::Portable => String::from("chatgpt-installer.exe"),
-            Self::Setup => format!("chatgpt-installer_{version}_x64-setup.exe"),
+    pub(crate) fn upstream_filename_for(self, version: &str, arch: AssetArch) -> String {
+        use AssetArch::{Arm64, X64};
+        match (self, arch) {
+            (Self::Portable, X64) => String::from("chatgpt-installer.exe"),
+            (Self::Portable, Arm64) => String::from("chatgpt-installer-arm64.exe"),
+            (Self::Setup, X64) => format!("chatgpt-installer_{version}_x64-setup.exe"),
+            (Self::Setup, Arm64) => format!("chatgpt-installer_{version}_arm64-setup.exe"),
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn saved_filename(self, version: &str) -> String {
-        match self {
-            Self::Portable => format!("chatgpt-installer_v{version}.exe"),
-            Self::Setup => format!("chatgpt-installer_{version}_x64-setup.exe"),
+        self.saved_filename_for(version, AssetArch::X64)
+    }
+
+    pub(crate) fn saved_filename_for(self, version: &str, arch: AssetArch) -> String {
+        use AssetArch::{Arm64, X64};
+        match (self, arch) {
+            (Self::Portable, X64) => format!("chatgpt-installer_v{version}.exe"),
+            (Self::Portable, Arm64) => format!("chatgpt-installer_v{version}_arm64.exe"),
+            (Self::Setup, X64) => format!("chatgpt-installer_{version}_x64-setup.exe"),
+            (Self::Setup, Arm64) => format!("chatgpt-installer_{version}_arm64-setup.exe"),
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn mirror_urls(self, version: &str) -> [String; 2] {
-        let site_file = match self {
-            Self::Portable => "chatgpt-installer.exe",
-            Self::Setup => "chatgpt-installer-setup.exe",
+        self.mirror_urls_for(version, AssetArch::X64)
+    }
+
+    pub(crate) fn mirror_urls_for(self, version: &str, arch: AssetArch) -> [String; 2] {
+        use AssetArch::{Arm64, X64};
+        let site_file = match (self, arch) {
+            (Self::Portable, X64) => "chatgpt-installer.exe",
+            (Self::Portable, Arm64) => "chatgpt-installer-arm64.exe",
+            (Self::Setup, X64) => "chatgpt-installer-setup.exe",
+            (Self::Setup, Arm64) => "chatgpt-installer-arm64-setup.exe",
         };
-        let gh_file = self.upstream_filename(version);
+        let gh_file = self.upstream_filename_for(version, arch);
         [
             format!(
                 "{}/dl/{site_file}?version={version}",
@@ -99,6 +152,87 @@ fn checksum_mirror_urls(version: &str) -> [String; 2] {
             crate::constants::REPO_URL
         ),
     ]
+}
+
+#[cfg(windows)]
+fn signature_mirror_urls(version: &str) -> [String; 2] {
+    [
+        format!(
+            "{}/dl/SHA256SUMS.sig?version={version}",
+            crate::constants::SITE_URL_ZH
+        ),
+        format!(
+            "{}/releases/download/v{version}/SHA256SUMS.sig",
+            crate::constants::REPO_URL
+        ),
+    ]
+}
+
+#[cfg(any(windows, test))]
+fn decode_hex_fixed<const N: usize>(hex: &str) -> Option<[u8; N]> {
+    if hex.len() != N * 2 {
+        return None;
+    }
+    let mut out = [0u8; N];
+    let bytes = hex.as_bytes();
+    for (i, slot) in out.iter_mut().enumerate() {
+        let hi = (bytes[i * 2] as char).to_digit(16)? as u8;
+        let lo = (bytes[i * 2 + 1] as char).to_digit(16)? as u8;
+        *slot = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+#[cfg(any(windows, test))]
+fn parse_ed25519_sig_file(sig_text: &str) -> Option<[u8; 64]> {
+    if sig_text.is_empty() || sig_text.len() > 2048 {
+        return None;
+    }
+    let mut parsed = None;
+    for raw in sig_text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("untrusted comment:") {
+            continue;
+        }
+        let hex = line.strip_prefix("ed25519:")?;
+        if parsed.is_some() {
+            return None;
+        }
+        parsed = Some(decode_hex_fixed::<64>(hex)?);
+    }
+    parsed
+}
+
+#[cfg(any(windows, test))]
+fn verify_release_manifest_signature_with_key(
+    version: &str,
+    sums_text: &str,
+    sig_text: &str,
+    pubkey_hex: &str,
+) -> bool {
+    if !release_version(version) || sums_text.is_empty() || sums_text.len() > 8192 {
+        return false;
+    }
+    let Some(pubkey_bytes) = decode_hex_fixed::<32>(pubkey_hex) else {
+        return false;
+    };
+    let Some(sig_bytes) = parse_ed25519_sig_file(sig_text) else {
+        return false;
+    };
+    let normalized = sums_text.replace("\r\n", "\n");
+    let message = format!("chatgpt-installer-release-v1\nv{version}\n{normalized}");
+    let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &pubkey_bytes);
+    key.verify(message.as_bytes(), &sig_bytes).is_ok()
+}
+
+#[cfg(windows)]
+fn verify_release_manifest_signature(version: &str, sums_text: &str, sig_text: &str) -> bool {
+    verify_release_manifest_signature_with_key(
+        version,
+        sums_text,
+        sig_text,
+        RELEASE_SIGNING_PUBLIC_KEY_HEX,
+    )
 }
 
 fn checksum_for(list: &str, expected_name: &str) -> Option<String> {
@@ -142,6 +276,14 @@ fn newer_release(version: &str, current: &str) -> bool {
 
 // Manual downloads are pinned to the checked release. Never accept a URL from the UI.
 pub(crate) fn download_url(asset: &str, current: &str) -> Option<String> {
+    download_url_for_arch(asset, current, AssetArch::for_host())
+}
+
+pub(crate) fn download_url_for_arch(
+    asset: &str,
+    current: &str,
+    host: AssetArch,
+) -> Option<String> {
     let (kind, version) = asset.split_once(':')?;
     if matches!(kind, "release" | "checksums") && release_version(version) {
         return Some(if kind == "release" {
@@ -156,8 +298,8 @@ pub(crate) fn download_url(asset: &str, current: &str) -> Option<String> {
     if !newer_release(version, current) {
         return None;
     }
-    let parsed = AssetKind::parse(kind)?;
-    let [primary, _] = parsed.mirror_urls(version);
+    let (parsed, arch) = AssetKind::parse_with_arch(kind, host)?;
+    let [primary, _] = parsed.mirror_urls_for(version, arch);
     Some(primary)
 }
 
@@ -309,8 +451,23 @@ fn blocked() -> AppError {
         "UPDATE_UNVERIFIED",
         pick("无法安全更新安装助手", "Cannot safely update the installer"),
         pick(
-            "仅支持同一有效签名的便携版。未签名、证书变化或安装版请从发布页手动更新。",
-            "Requires a portable copy signed by the same valid certificate. For unsigned builds, certificate changes or setup installations use Releases.",
+            "仅支持普通权限下的正式便携版或向导安装版原位升级。提权会话、计划任务副本或目录不可写时请从发布页手动更新。",
+            "Requires a standard-privilege portable or setup installation in a writable folder. For elevated sessions or scheduled copies, use Releases.",
+        ),
+    )
+}
+
+#[cfg(windows)]
+fn signature_invalid() -> AppError {
+    AppError::new(
+        "UPDATE_SIGNATURE_INVALID",
+        pick(
+            "新版助手数字签名校验未通过",
+            "Installer release signature check failed",
+        ),
+        pick(
+            "未能验证官方 Ed25519 发布签名清单（SHA256SUMS.sig），已中止自动升级。请稍后重试或前往 GitHub 发布页核对。",
+            "Could not verify the official Ed25519 release signature (SHA256SUMS.sig). Auto-update aborted; retry later or verify on GitHub Releases.",
         ),
     )
 }
@@ -643,12 +800,9 @@ fn download_from_url(
     Err(AppError::network(format!("HTTP {}", headers.status)))
 }
 
-fn fetch_expected_checksum(
-    checksum_urls: &[String],
-    expected_filename: &str,
-) -> Result<String, AppError> {
+fn fetch_text_from_mirrors(urls: &[String], max_bytes: u64) -> Result<String, AppError> {
     let mut last_err = None;
-    for url in checksum_urls {
+    for url in urls {
         let resp = crate::cdn::client()?
             .get(url)
             .timeout(HEADER_TIMEOUT)
@@ -656,12 +810,12 @@ fn fetch_expected_checksum(
             .and_then(|r| r.error_for_status());
         match resp {
             Ok(ok_resp) => {
-                let mut list = String::new();
-                match ok_resp.take(8193).read_to_string(&mut list) {
-                    Ok(_) => match checksum_for(&list, expected_filename) {
-                        Some(hash) => return Ok(hash),
-                        None => last_err = Some(blocked()),
-                    },
+                let mut text = String::new();
+                match ok_resp.take(max_bytes + 1).read_to_string(&mut text) {
+                    Ok(_) if (text.len() as u64) <= max_bytes && !text.is_empty() => {
+                        return Ok(text)
+                    }
+                    Ok(_) => last_err = Some(blocked()),
                     Err(err) => last_err = Some(AppError::network(err.to_string())),
                 }
             }
@@ -671,6 +825,28 @@ fn fetch_expected_checksum(
         }
     }
     Err(last_err.unwrap_or_else(blocked))
+}
+
+fn fetch_expected_checksum(
+    checksum_urls: &[String],
+    expected_filename: &str,
+) -> Result<String, AppError> {
+    let list = fetch_text_from_mirrors(checksum_urls, 8192)?;
+    checksum_for(&list, expected_filename).ok_or_else(blocked)
+}
+
+#[cfg(windows)]
+fn fetch_signed_expected_checksum(
+    version: &str,
+    expected_filename: &str,
+) -> Result<String, AppError> {
+    let sums_text = fetch_text_from_mirrors(&checksum_mirror_urls(version), 8192)?;
+    let sig_text = fetch_text_from_mirrors(&signature_mirror_urls(version), 2048)
+        .map_err(|_| signature_invalid())?;
+    if !verify_release_manifest_signature(version, &sums_text, &sig_text) {
+        return Err(signature_invalid());
+    }
+    checksum_for(&sums_text, expected_filename).ok_or_else(signature_invalid)
 }
 
 fn download_verified_to_path(
@@ -733,9 +909,48 @@ fn resolve_self_update_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
     Ok(fallback)
 }
 
+fn make_progress_emitter(app: &AppHandle) -> impl Fn(u64, u64) + '_ {
+    let last_emit = Mutex::new(Instant::now() - Duration::from_secs(1));
+    move |downloaded: u64, total: u64| {
+        let force = downloaded == 0 || (total > 0 && downloaded >= total);
+        let should_emit = if force {
+            true
+        } else if let Ok(mut ts) = last_emit.try_lock() {
+            if ts.elapsed() >= Duration::from_millis(80) {
+                *ts = Instant::now();
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if should_emit {
+            let percent = if total > 0 {
+                (downloaded as f64 / total as f64 * 100.0).min(100.0)
+            } else {
+                0.0
+            };
+            let _ = app.emit(
+                "self-update-progress",
+                SelfUpdateProgress {
+                    downloaded,
+                    total,
+                    percent,
+                },
+            );
+        }
+    }
+}
+
 #[cfg(windows)]
 fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     use std::{os::windows::process::CommandExt, process::Command};
+    if SELF_DOWNLOADING.swap(true, Ordering::SeqCst) {
+        return Err(AppError::busy());
+    }
+    let _guard = SelfDownloadGuard;
+
     if crate::sys::is_admin()
         || crate::autoupdate::is_running()
         || !newer_release(version, env!("CARGO_PKG_VERSION"))
@@ -745,11 +960,77 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     }
     let exe = std::env::current_exe().map_err(maintenance::io)?;
     let parent = exe.parent().ok_or_else(blocked)?;
-    if parent.join("uninstall.exe").exists()
-        || parent == crate::settings::default_data_dir(app)?.join("bin")
-    {
+    let data_dir = crate::settings::default_data_dir(app)?;
+    if parent == data_dir.join("bin") {
         return Err(blocked());
     }
+    let host_arch = AssetArch::for_host();
+    let is_setup = parent.join("uninstall.exe").is_file();
+    let emit_progress = make_progress_emitter(app);
+
+    if is_setup {
+        if tempfile::NamedTempFile::new_in(parent).is_err() {
+            return Err(blocked());
+        }
+        let upstream_name = AssetKind::Setup.upstream_filename_for(version, host_arch);
+        let expected = fetch_signed_expected_checksum(version, &upstream_name)?;
+        fs::create_dir_all(&data_dir).map_err(maintenance::io)?;
+        let dir = tempfile::Builder::new()
+            .prefix("ChatGPT-Installer-setup-update-")
+            .tempdir_in(&data_dir)
+            .map_err(maintenance::io)?;
+        let setup_exe = dir.path().join(&upstream_name);
+        let urls = AssetKind::Setup.mirror_urls_for(version, host_arch);
+        download_verified_to_path(
+            &urls,
+            &expected,
+            &setup_exe,
+            HEADER_TIMEOUT,
+            CHUNK_TIMEOUT,
+            &emit_progress,
+        )?;
+        let setup_script = r#"$ErrorActionPreference = 'Stop'
+$parentApp = Get-Process -Id ([int]$env:CG_UPDATE_PID) -ErrorAction SilentlyContinue
+if ($parentApp -and !$parentApp.WaitForExit(30000)) { throw 'Installer is still running' }
+if ((Get-FileHash -LiteralPath $env:CG_UPDATE_NEW -Algorithm SHA256).Hash -ne $env:CG_UPDATE_HASH) {
+    throw 'Hash mismatch'
+}
+$proc = Start-Process -FilePath $env:CG_UPDATE_NEW -ArgumentList ('/S /D=' + $env:CG_UPDATE_DIR) -Wait -PassThru
+if ($proc.ExitCode -ne 0 -or !(Test-Path -LiteralPath $env:CG_UPDATE_OLD -PathType Leaf)) {
+    throw 'Silent setup upgrade failed'
+}
+Start-Process -FilePath $env:CG_UPDATE_OLD
+Remove-Item -LiteralPath $env:CG_UPDATE_STAGE_DIR -Recurse -Force -ErrorAction SilentlyContinue"#;
+        let stage_dir = dir.keep();
+        let mut cmd = Command::new(ps::powershell_exe());
+        cmd.env_remove("PSModulePath")
+            .env("CG_UPDATE_PID", std::process::id().to_string())
+            .env("CG_UPDATE_NEW", &setup_exe)
+            .env("CG_UPDATE_HASH", &expected)
+            .env("CG_UPDATE_DIR", parent)
+            .env("CG_UPDATE_OLD", &exe)
+            .env("CG_UPDATE_STAGE_DIR", &stage_dir)
+            .args(["-NoProfile", "-NonInteractive", "-Command", setup_script])
+            .creation_flags(ps::NO_WINDOW)
+            .spawn()
+            .map_err(maintenance::io)?;
+        cmds::push_log(
+            app,
+            "[self-update] Ed25519-verified setup upgrade staged; launching silent installer",
+        );
+        app.exit(0);
+        return Ok(());
+    }
+
+    let current_prof = profile(app);
+    let require_authenticode = if current_prof.signature_status == "valid" {
+        "yes"
+    } else if current_prof.signature_status == "unsigned" {
+        "no"
+    } else {
+        return Err(blocked());
+    };
+
     let script = concat!(
         include_str!("../windows/portable-update.ps1"),
         "\nInvoke-PortableUpdate"
@@ -761,6 +1042,7 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
             .env_remove("CG_UPDATE_APPLY")
             .env_remove("CG_UPDATE_NEW")
             .env_remove("CG_INSTALLER_READY")
+            .env("CG_UPDATE_REQUIRE_SIGNED", require_authenticode)
             .env("CG_UPDATE_ORIGINAL_HASH", &original)
             .env("CG_UPDATE_OLD", &exe)
             .env("CG_UPDATE_VERSION", version)
@@ -776,16 +1058,22 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     {
         return Err(blocked());
     }
-    let expected =
-        fetch_expected_checksum(&checksum_mirror_urls(version), "chatgpt-installer.exe")?;
+    let upstream_name = AssetKind::Portable.upstream_filename_for(version, host_arch);
+    let expected = fetch_signed_expected_checksum(version, &upstream_name)?;
     let dir = tempfile::Builder::new()
         .prefix("ChatGPT-Installer-backup-")
         .tempdir_in(parent)
         .map_err(maintenance::io)?;
     let new = dir.path().join("update.exe");
-    let urls = AssetKind::Portable.mirror_urls(version);
-    let noop = |_: u64, _: u64| {};
-    download_verified_to_path(&urls, &expected, &new, HEADER_TIMEOUT, CHUNK_TIMEOUT, &noop)?;
+    let urls = AssetKind::Portable.mirror_urls_for(version, host_arch);
+    download_verified_to_path(
+        &urls,
+        &expected,
+        &new,
+        HEADER_TIMEOUT,
+        CHUNK_TIMEOUT,
+        &emit_progress,
+    )?;
     let mut cmd = make_command();
     cmd.env("CG_UPDATE_NEW", &new)
         .env("CG_UPDATE_HASH", expected)
@@ -799,7 +1087,7 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     let _backup = dir.keep();
     cmds::push_log(
         app,
-        "[self-update] signed replacement staged; original retained for rollback",
+        "[self-update] Ed25519-verified portable replacement staged; original retained for rollback",
     );
     app.exit(0);
     Ok(())
@@ -845,46 +1133,16 @@ pub async fn download_self_update(
         {
             return Err(blocked());
         }
+        let host_arch = AssetArch::for_host();
         let asset_kind = AssetKind::parse(&kind).ok_or_else(blocked)?;
-        let upstream_name = asset_kind.upstream_filename(&version);
+        let upstream_name = asset_kind.upstream_filename_for(&version, host_arch);
         let expected = fetch_expected_checksum(&checksum_mirror_urls(&version), &upstream_name)?;
         let dir = resolve_self_update_dir(&app)?;
-        let filename = asset_kind.saved_filename(&version);
+        let filename = asset_kind.saved_filename_for(&version, host_arch);
         let dest = dir.join(&filename);
+        let emit_progress = make_progress_emitter(&app);
 
-        let last_emit = Mutex::new(Instant::now() - Duration::from_secs(1));
-        let emit_progress = |downloaded: u64, total: u64| {
-            let force = downloaded == 0 || (total > 0 && downloaded >= total);
-            let should_emit = if force {
-                true
-            } else if let Ok(mut ts) = last_emit.try_lock() {
-                if ts.elapsed() >= Duration::from_millis(80) {
-                    *ts = Instant::now();
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            if should_emit {
-                let percent = if total > 0 {
-                    (downloaded as f64 / total as f64 * 100.0).min(100.0)
-                } else {
-                    0.0
-                };
-                let _ = app.emit(
-                    "self-update-progress",
-                    SelfUpdateProgress {
-                        downloaded,
-                        total,
-                        percent,
-                    },
-                );
-            }
-        };
-
-        let urls = asset_kind.mirror_urls(&version);
+        let urls = asset_kind.mirror_urls_for(&version, host_arch);
         let size = download_verified_to_path(
             &urls,
             &expected,
@@ -1012,11 +1270,60 @@ mod tests {
             ("setup", "chatgpt-installer-setup.exe"),
             ("portable", "chatgpt-installer.exe"),
         ] {
-            assert_eq!(
-                super::download_url(&format!("{kind}:1.8.2"), "1.8.1").unwrap(),
-                format!("https://installer.zktww.cn/dl/{file}?version=1.8.2")
-            );
+            let asset = format!("{kind}:1.8.2");
+            let url = super::download_url_for_arch(&asset, "1.8.1", AssetArch::X64);
+            let want = format!("https://installer.zktww.cn/dl/{file}?version=1.8.2");
+            assert_eq!(url, Some(want));
         }
+        for (kind, file) in [
+            ("setup", "chatgpt-installer-arm64-setup.exe"),
+            ("portable", "chatgpt-installer-arm64.exe"),
+            ("setup-arm64", "chatgpt-installer-arm64-setup.exe"),
+            ("portable-arm64", "chatgpt-installer-arm64.exe"),
+        ] {
+            let asset = format!("{kind}:1.11.0");
+            let url = super::download_url_for_arch(&asset, "1.10.2", AssetArch::Arm64);
+            let want = format!("https://installer.zktww.cn/dl/{file}?version=1.11.0");
+            assert_eq!(url, Some(want));
+        }
+    }
+
+    #[test]
+    fn ed25519_release_manifest_signature_binds_version_and_checksums() {
+        let pubkey = "c2296a8d42820c1cfb1e9be6b0b797f00407a09d15b010e7da554ff390404e7d";
+        let sig_hex = "28dc56a14d8d6d51e96f864f29b26cc3b5f52bb9e9dbbcf1222493881ea224f8f1b45e7c0c24bee505faa24ff585403bed6992ebf0e7a0cec506f76cdd9bce01";
+        let sums = format!(
+            "{}  chatgpt-installer.exe\n{}  chatgpt-installer-arm64.exe\n",
+            "a".repeat(64),
+            "b".repeat(64)
+        );
+        let sig_file = format!(
+            "untrusted comment: chatgpt-installer release signature v1.11.0\ned25519:{sig_hex}\n"
+        );
+
+        assert!(super::verify_release_manifest_signature_with_key(
+            "1.11.0", &sums, &sig_file, pubkey
+        ));
+        // CRLF line endings normalize cleanly
+        assert!(super::verify_release_manifest_signature_with_key(
+            "1.11.0",
+            &sums.replace('\n', "\r\n"),
+            &sig_file,
+            pubkey
+        ));
+        // Version downgrade / cross-version replay must fail
+        assert!(!super::verify_release_manifest_signature_with_key(
+            "1.11.1", &sums, &sig_file, pubkey
+        ));
+        // Tampered checksum must fail
+        assert!(!super::verify_release_manifest_signature_with_key(
+            "1.11.0",
+            &sums.replace('a', "c"),
+            &sig_file,
+            pubkey
+        ));
+        // Production public key must decode to 32 valid bytes
+        assert!(super::decode_hex_fixed::<32>(super::RELEASE_SIGNING_PUBLIC_KEY_HEX).is_some());
     }
 
     #[test]

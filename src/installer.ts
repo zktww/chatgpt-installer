@@ -463,9 +463,25 @@ export class Installer {
 
   async updateInstaller(version: string) {
     const update = this.state.selfUpdate;
-    if (this.state.screen.step !== 'welcome' || this.state.app?.auto_update_running || this.state.app?.admin ||
-        !update?.has_update || update.latest_version !== version || update.build_kind !== 'signed') return;
-    await this.backend.invoke('update_installer', { version });
+    const eligible = update?.build_kind === 'signed' || update?.build_kind === 'portable' || update?.build_kind === 'setup';
+    if (this.state.screen.step !== 'welcome' || this.state.app?.auto_update_running ||
+        this.state.app?.admin || this.state.app?.cross_account_admin ||
+        !update?.has_update || update.latest_version !== version || !eligible ||
+        downloading(this.state.download) || this.state.selfDownload?.status === 'downloading') return;
+    const kind: SelfUpdateKind = update.build_kind === 'setup' ? 'setup' : 'portable';
+    this.patch({
+      selfDownload: {
+        status: 'downloading',
+        version,
+        kind,
+        progress: { downloaded: 0, total: 0, percent: 0 },
+      },
+    });
+    try {
+      await this.backend.invoke('update_installer', { version });
+    } finally {
+      this.patch({ selfDownload: null });
+    }
   }
 
   async downloadSelfUpdate(version: string, kind: SelfUpdateKind): Promise<SelfUpdateDownload | null> {

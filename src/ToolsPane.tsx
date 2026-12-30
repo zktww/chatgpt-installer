@@ -155,12 +155,10 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
           ? tr('请退出管理员模式，用普通权限重新打开助手，或在发布页查看手动升级步骤。', 'Reopen the helper without elevation, or see Releases for manual upgrade instructions.')
           : kind === 'scheduled'
           ? tr('这是计划任务副本。请更新原助手并打开一次，任务副本将随之刷新。不要手动替换任务文件。', 'Update and reopen the original helper to refresh this scheduled copy. Leave the task file in place.')
-          : kind === 'signed'
-          ? tr('升级前将核对摘要、版本和签名证书。新版启动失败时，助手会尝试从已验证的备份恢复。', 'The helper checks the checksum, version and signing certificate. If startup fails, it tries to restore the verified backup.')
+          : kind === 'signed' || kind === 'portable'
+          ? tr('升级前将核验官方 Ed25519 发布签名、SHA-256 摘要与版本号，原位替换后自动重启；若新版启动失败会自动从备份恢复。', 'Verifies the official Ed25519 release signature, SHA-256 checksum and version before replacing in place; automatically restores the backup if startup fails.')
           : kind === 'setup'
-          ? tr('内置多连接加速下载并自动核验 SHA-256。完成后退出当前助手并运行新版安装向导，无需卸载 ChatGPT。', 'Downloads in-app with multi-connection acceleration and automatic SHA-256 verification. Close this helper and run the new setup wizard without uninstalling ChatGPT.')
-          : kind === 'portable'
-          ? tr('未确认便携版的有效签名。将在助手内多连接加速下载并自动核验 SHA-256，完成后退出旧助手手动替换 EXE。', 'A valid portable signature could not be confirmed. Downloads in-app with multi-connection acceleration and automatic SHA-256 verification; close this helper and replace the EXE manually.')
+          ? tr('升级前将核验官方 Ed25519 发布签名与 SHA-256 摘要，随后静默覆盖升级助手并重新打开，无需卸载 ChatGPT。', 'Verifies the official Ed25519 release signature and SHA-256 checksum, then upgrades the helper silently in place without uninstalling ChatGPT.')
           : tr('无法确认安装方式，请从发布页选择合适的文件。', 'Check Releases to choose the correct file for your installation.')}</p>}
         {dlActive && (
           <section className="tool-package self-dl-card" role="status">
@@ -197,14 +195,17 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
           {tag && <Button disabled={busy} onClick={() => void installer.openRepoUrl(`download:checksums:${tag}`)}>
             {tr('校验清单', 'Checksums')}
           </Button>}
+          {version && !elevated && (kind === 'signed' || kind === 'portable' || kind === 'setup') &&
+            <Button appearance="primary" disabled={busy || !canStart}
+              onClick={() => void run(() => installer.updateInstaller(version))}>{tr('验证并升级', 'Verify and update')}</Button>}
           {version && !elevated && manual && (
             <>
-              <Button appearance={dlReady ? 'secondary' : 'primary'} disabled={busy}
+              <Button appearance={kind === 'scheduled' && !dlReady ? 'primary' : 'secondary'} disabled={busy}
                 onClick={() => void run(async () => { await installer.downloadSelfUpdate(version, asset); })}>
                 {asset === 'setup' ? tr('下载新版安装程序', 'Download setup wizard') : tr('下载新版便携版', 'Download portable EXE')}
               </Button>
               {dlReady ? (
-                <Button appearance="primary" disabled={busy} onClick={() => void run(() => installer.revealSelfUpdate())}>
+                <Button appearance="secondary" disabled={busy} onClick={() => void run(() => installer.revealSelfUpdate())}>
                   {tr('打开所在文件夹', 'Show in folder')}
                 </Button>
               ) : (
@@ -214,9 +215,6 @@ export function ToolsPane({ page, installer, state, busy, setBusy, onClose }: Pr
               )}
             </>
           )}
-          {version && !elevated && kind === 'signed' &&
-            <Button appearance="primary" disabled={busy || !canStart}
-              onClick={() => void run(() => installer.updateInstaller(version))}>{tr('验证并升级', 'Verify and update')}</Button>}
         </div>
       </>}
     </div>

@@ -7,6 +7,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { published } from './published-release.mjs';
+import { verifyChecksumsSignature } from './sign-release.mjs';
 
 const REPO = 'zktww/chatgpt-installer';
 
@@ -74,25 +75,43 @@ export async function stageRelease({
   repo = REPO,
   fetchImpl = globalThis.fetch,
   retryDelayMs = 600,
+  publicKeyHex,
 } = {}) {
   if (!/^\d+\.\d+\.\d+$/.test(version)) {
     throw new Error(`Invalid release version: ${version}`);
   }
   const portable = 'chatgpt-installer.exe';
+  const arm64Portable = 'chatgpt-installer-arm64.exe';
   const setup = `chatgpt-installer_${version}_x64-setup.exe`;
+  const arm64Setup = `chatgpt-installer_${version}_arm64-setup.exe`;
   const sumsName = 'SHA256SUMS.txt';
+  const sigName = 'SHA256SUMS.sig';
   const baseUrl = `https://github.com/${repo}/releases/download/v${version}`;
 
   const sumsBytes = await fetchWithRetry(`${baseUrl}/${sumsName}`, fetchImpl, 3, retryDelayMs);
   const sumsText = sumsBytes.toString('utf8');
-  const expected = parseChecksums(sumsText, [portable, setup]);
+  const initial = parseChecksums(sumsText, [portable, setup]);
+  const hasArm64 = initial.has(arm64Portable) || initial.has(arm64Setup);
+  const binaries = hasArm64 ? [portable, arm64Portable, setup, arm64Setup] : [portable, setup];
+  const expected = hasArm64 ? parseChecksums(sumsText, binaries) : initial;
 
-  const [portableBytes, setupBytes] = await Promise.all([
-    fetchWithRetry(`${baseUrl}/${portable}`, fetchImpl, 3, retryDelayMs),
-    fetchWithRetry(`${baseUrl}/${setup}`, fetchImpl, 3, retryDelayMs),
+  const sigPromise = hasArm64
+    ? fetchWithRetry(`${baseUrl}/${sigName}`, fetchImpl, 3, retryDelayMs)
+    : Promise.resolve(null);
+  const [downloadedBinaries, sigBytes] = await Promise.all([
+    Promise.all(binaries.map((name) => fetchWithRetry(`${baseUrl}/${name}`, fetchImpl, 3, retryDelayMs))),
+    sigPromise,
   ]);
 
-  for (const [name, bytes] of [[portable, portableBytes], [setup, setupBytes]]) {
+  if (sigBytes !== null) {
+    const sigText = sigBytes.toString('utf8');
+    if (!verifyChecksumsSignature({ tag: `v${version}`, sumsText, sigText, publicKeyHex })) {
+      throw new Error(`Invalid Ed25519 signature in ${sigName} for v${version}`);
+    }
+  }
+
+  const verifiedEntries = binaries.map((name, idx) => [name, downloadedBinaries[idx]]);
+  for (const [name, bytes] of verifiedEntries) {
     if (bytes.length === 0) {
       throw new Error(`Empty binary downloaded for ${name}`);
     }
@@ -106,18 +125,21 @@ export async function stageRelease({
   rmSync(baseDir, { recursive: true, force: true });
   const targetDir = join(baseDir, `v${version}`);
   mkdirSync(targetDir, { recursive: true });
+  const files = { [sumsName]: sumsBytes.length };
   writeFileSync(join(targetDir, sumsName), sumsBytes);
-  writeFileSync(join(targetDir, portable), portableBytes);
-  writeFileSync(join(targetDir, setup), setupBytes);
+  if (sigBytes !== null) {
+    writeFileSync(join(targetDir, sigName), sigBytes);
+    files[sigName] = sigBytes.length;
+  }
+  for (const [name, bytes] of verifiedEntries) {
+    writeFileSync(join(targetDir, name), bytes);
+    files[name] = bytes.length;
+  }
 
   return {
     version,
     targetDir,
-    files: {
-      [sumsName]: sumsBytes.length,
-      [portable]: portableBytes.length,
-      [setup]: setupBytes.length,
-    },
+    files,
   };
 }
 

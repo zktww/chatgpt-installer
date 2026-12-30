@@ -12,6 +12,7 @@ import { GET as latest } from '../website/api/latest.mjs';
 import { GET as download, HEAD } from '../website/api/download.mjs';
 import worker from '../website/worker.mjs';
 import { parseChecksums, stageRelease } from '../scripts/stage-website-dl.mjs';
+import { generateEphemeralTestKeyPair, signChecksums } from '../scripts/sign-release.mjs';
 
 const request = (path, init) => new Request(new URL(path, 'https://example.test'), init);
 
@@ -26,7 +27,7 @@ test('installer metadata does not wait for the MSIX provider and pins all assets
   assert.equal(fetch.mock.callCount(), 1);
   const data = await response.json();
   assert.equal(data.version, '2.3.4');
-  for (const name of ['portableUrl', 'setupUrl', 'checksumsUrl']) {
+  for (const name of ['portableUrl', 'arm64PortableUrl', 'setupUrl', 'arm64SetupUrl', 'checksumsUrl', 'signatureUrl']) {
     assert.equal(new URL(data[name], 'https://example.test').searchParams.get('version'), data.version);
   }
 });
@@ -36,7 +37,12 @@ test('versioned proxies use the same release and preserve range headers', async 
     status: 206, headers: { etag: '"tag"', 'content-range': 'bytes 1-2/3' },
   }));
   for (const [kind, name] of Object.entries({
-    portable: 'chatgpt-installer.exe', setup: 'chatgpt-installer_2.3.4_x64-setup.exe', checksums: 'SHA256SUMS.txt',
+    portable: 'chatgpt-installer.exe',
+    'portable-arm64': 'chatgpt-installer-arm64.exe',
+    setup: 'chatgpt-installer_2.3.4_x64-setup.exe',
+    'setup-arm64': 'chatgpt-installer_2.3.4_arm64-setup.exe',
+    checksums: 'SHA256SUMS.txt',
+    signature: 'SHA256SUMS.sig',
   })) {
     const response = await download(request('/api/download?kind=' + kind + '&version=2.3.4', {
       headers: { Range: 'bytes=1-2', 'If-Range': '"tag"' },
@@ -50,7 +56,7 @@ test('versioned proxies use the same release and preserve range headers', async 
     assert.equal(response.headers.get('content-range'), 'bytes 1-2/3');
     assert.equal(response.headers.get('cache-control'), 'no-store');
   }
-  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(fetch.mock.callCount(), 6);
 });
 
 test('only a matching strong tag or exact HTTP date can resume a release', async t => {
@@ -509,6 +515,34 @@ test('versioned 200 downloads are immutable and stage-website-dl verifies SHA-25
   assert.deepEqual(readFileSync(join(staged.targetDir, 'chatgpt-installer.exe')), portableBuf);
   assert.deepEqual(readFileSync(join(staged.targetDir, 'chatgpt-installer_2.4.0_x64-setup.exe')), setupBuf);
 
+  const arm64PortableBuf = Buffer.from('verified-arm64-portable-exe');
+  const arm64SetupBuf = Buffer.from('verified-arm64-setup-exe');
+  const sums4 = [
+    `${sha(arm64PortableBuf)}  chatgpt-installer-arm64.exe`,
+    `${sha(portableBuf)}  chatgpt-installer.exe`,
+    `${sha(arm64SetupBuf)}  chatgpt-installer_2.5.0_arm64-setup.exe`,
+    `${sha(setupBuf)}  chatgpt-installer_2.5.0_x64-setup.exe`,
+  ].join('\n') + '\n';
+  const testKeys = generateEphemeralTestKeyPair();
+  const sig4 = signChecksums({ tag: 'v2.5.0', sumsText: sums4, privateKeyPem: testKeys.privateKeyPem });
+  const staged4 = await stageRelease({
+    version: '2.5.0',
+    baseDir: work,
+    retryDelayMs: 0,
+    publicKeyHex: testKeys.publicKeyHex,
+    fetchImpl: async url => {
+      if (url.endsWith('/SHA256SUMS.txt')) return new Response(sums4, { status: 200 });
+      if (url.endsWith('/SHA256SUMS.sig')) return new Response(sig4, { status: 200 });
+      if (url.endsWith('/chatgpt-installer-arm64.exe')) return new Response(arm64PortableBuf, { status: 200 });
+      if (url.endsWith('/chatgpt-installer_2.5.0_arm64-setup.exe')) return new Response(arm64SetupBuf, { status: 200 });
+      if (url.endsWith('/chatgpt-installer.exe')) return new Response(portableBuf, { status: 200 });
+      return new Response(setupBuf, { status: 200 });
+    },
+  });
+  assert.deepEqual(readFileSync(join(staged4.targetDir, 'chatgpt-installer-arm64.exe')), arm64PortableBuf);
+  assert.deepEqual(readFileSync(join(staged4.targetDir, 'chatgpt-installer_2.5.0_arm64-setup.exe')), arm64SetupBuf);
+  assert.equal(readFileSync(join(staged4.targetDir, 'SHA256SUMS.sig'), 'utf8'), sig4);
+
   await assert.rejects(
     () => stageRelease({
       version: '2.4.0',
@@ -629,8 +663,11 @@ test('Cloudflare Worker serves APIs, staged and dynamic downloads, IndexNow, red
   // 4. Canonical redirects, root download redirects & GitHub raw fallback when ASSETS is absent
   for (const [from, to] of [
     ['/chatgpt-installer.exe?src=root', 'https://example.test/dl/chatgpt-installer.exe?src=root'],
+    ['/chatgpt-installer-arm64.exe', 'https://example.test/dl/chatgpt-installer-arm64.exe'],
     ['/chatgpt-installer-setup.exe', 'https://example.test/dl/chatgpt-installer-setup.exe'],
+    ['/chatgpt-installer-arm64-setup.exe', 'https://example.test/dl/chatgpt-installer-arm64-setup.exe'],
     ['/SHA256SUMS.txt', 'https://example.test/dl/SHA256SUMS.txt'],
+    ['/SHA256SUMS.sig', 'https://example.test/dl/SHA256SUMS.sig'],
   ]) {
     const redir = await worker.fetch(request(from), {});
     assert.equal(redir.status, 302);

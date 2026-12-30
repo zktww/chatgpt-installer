@@ -148,7 +148,7 @@ fn probe_parallel_target(
     retry_probe: impl Fn() -> bool,
 ) -> Result<ParallelProbe, ParallelOutcome> {
     match target {
-        ActiveTarget::OpenAi { url } => {
+        ActiveTarget::OpenAi { url, .. } => {
             let result = interruptible(crate::cdn::probe(url, false), state, None)
                 .map_err(|err| ParallelOutcome::Failed(AttemptFailure::Terminal(err)))?;
             let head = match result {
@@ -174,9 +174,10 @@ fn probe_parallel_target(
             let Some(etag) = head.etag.filter(|v| !v.starts_with("W/")) else {
                 return Err(ParallelOutcome::FallbackSingle);
             };
+            let checkpoint_tag = target.openai_checkpoint_tag(&etag);
             Ok(ParallelProbe {
                 total: head.length,
-                checkpoint_tag: etag.clone(),
+                checkpoint_tag,
                 wire_etag: Some(etag),
             })
         }

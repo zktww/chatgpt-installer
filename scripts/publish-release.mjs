@@ -4,19 +4,33 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { RELEASE_SIGNING_PUBLIC_KEY_HEX, verifyChecksumsSignature } from './sign-release.mjs';
 
 const manifest = 'SHA256SUMS.txt';
+const signatureFile = 'SHA256SUMS.sig';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
-function verifyBundle(dir, tag) {
+export function verifyBundle(
+  dir,
+  tag,
+  { publicKeyHex = RELEASE_SIGNING_PUBLIC_KEY_HEX, requireSignature = true } = {},
+) {
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new Error('Expected vX.Y.Z');
-  const binaries = ['chatgpt-installer.exe', 'chatgpt-installer_' + tag.slice(1) + '_x64-setup.exe'];
-  const files = [...binaries, manifest];
+  const ver = tag.slice(1);
+  const binaries = [
+    'chatgpt-installer-arm64.exe',
+    'chatgpt-installer.exe',
+    'chatgpt-installer_' + ver + '_arm64-setup.exe',
+    'chatgpt-installer_' + ver + '_x64-setup.exe',
+  ];
+  const files = [...binaries, manifest, signatureFile];
   const entries = readdirSync(dir);
   if (entries.length !== files.length || !files.every(name => entries.includes(name))) {
     throw new Error('Expected portable, matching setup and checksums for ' + tag);
   }
   const hashes = new Map();
+  let sumsText = '';
+  let sigText = '';
   let lines;
   for (const name of files) {
     const path = join(dir, name);
@@ -24,20 +38,29 @@ function verifyBundle(dir, tag) {
     if (!info.isFile() || !info.size) throw new Error('Missing regular non-empty file: ' + name);
     const bytes = readFileSync(path);
     hashes.set(name, sha256(bytes));
-    if (name === manifest) lines = bytes.toString('utf8').replace(/\r?\n$/, '').split(/\r?\n/);
+    if (name === manifest) {
+      sumsText = bytes.toString('utf8');
+      lines = sumsText.replace(/\r?\n$/, '').split(/\r?\n/);
+    } else if (name === signatureFile) {
+      sigText = bytes.toString('utf8');
+    }
   }
-  if (lines.length !== 2 || !binaries.every(name => lines.includes(hashes.get(name) + '  ' + name))) {
-    throw new Error('SHA256SUMS.txt must match both installer binaries exactly');
+  if (lines.length !== binaries.length ||
+      !binaries.every(name => lines.includes(hashes.get(name) + '  ' + name))) {
+    throw new Error('SHA256SUMS.txt must match all 4 installer binaries exactly');
+  }
+  if (requireSignature && !verifyChecksumsSignature({ tag, sumsText, sigText, publicKeyHex })) {
+    throw new Error('SHA256SUMS.sig Ed25519 signature verification failed for ' + tag);
   }
   return hashes;
 }
 
-export function publish({ tag, repo, root = '.', gh }) {
+export function publish({ tag, repo, root = '.', gh, publicKeyHex = RELEASE_SIGNING_PUBLIC_KEY_HEX }) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
     throw new Error('Expected owner/repository');
   }
   const dir = join(root, 'dist-release');
-  const hashes = verifyBundle(dir, tag);
+  const hashes = verifyBundle(dir, tag, { publicKeyHex, requireSignature: true });
   const release = (verb, ...args) => gh('release', verb, tag, ...args, '--repo', repo);
 
   function inspect() {
@@ -91,13 +114,16 @@ export function publish({ tag, repo, root = '.', gh }) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3 || !['--verify-only', '--publish'].includes(process.argv[2])) {
+  if (process.argv.length !== 3 ||
+      !['--verify-only', '--verify-checksums-only', '--publish'].includes(process.argv[2])) {
     throw new Error('Specify --verify-only or --publish');
   }
-  if (process.argv[2] === '--verify-only') {
+  if (process.argv[2] === '--verify-only' || process.argv[2] === '--verify-checksums-only') {
     const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
-    verifyBundle('dist-release', 'v' + version);
-    console.log('Verified checksums for both v' + version + ' binaries.');
+    verifyBundle('dist-release', 'v' + version, {
+      requireSignature: process.argv[2] === '--verify-only',
+    });
+    console.log('Verified checksums and release bundle for v' + version + '.');
     process.exit(0);
   }
   const gh = (...args) => execFileSync('gh', args, { maxBuffer: 32 * 1024 ** 2, timeout: 120_000 });

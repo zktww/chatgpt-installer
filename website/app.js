@@ -227,12 +227,16 @@
       if (dlLink.origin === location.origin && dlLink.pathname.includes('/guides/') && !langLink && !href.startsWith('#')) {
         track('guide_click', { guide: dlLink.pathname.split('/').at(-2), page_path: location.pathname });
       } else if (dlLink.pathname.endsWith('.exe')) {
+        const isArm64 = dlLink.pathname.includes('-arm64');
         const isSetup = dlLink.pathname.endsWith('setup.exe');
+        const fileName = isSetup
+          ? (isArm64 ? 'chatgpt-installer-arm64-setup.exe' : 'chatgpt-installer-setup.exe')
+          : (isArm64 ? 'chatgpt-installer-arm64.exe' : 'chatgpt-installer.exe');
         const channel = dlLink.origin === location.origin && dlLink.pathname.startsWith('/dl/')
           ? 'edge_direct'
           : 'github_release';
         track('download_installer', {
-          file_name: isSetup ? 'chatgpt-installer-setup.exe' : 'chatgpt-installer.exe',
+          file_name: fileName,
           channel,
           page_path: window.location.pathname,
         });

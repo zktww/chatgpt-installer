@@ -236,7 +236,7 @@ try {
     await page.goto(url + '/?lang=en&scenario=' + profile);
     await page.locator('.update-pill-cta').click();
     await dialog.getByRole('button', { name: label, exact: true }).waitFor();
-    assert.equal(await button('Verify and update').count(), Number(profile === 'signed'));
+    assert.equal(await button('Verify and update').count(), Number(profile !== 'admin'));
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), profile);
     if (profile === 'setup') await capture('setup-update');
   }

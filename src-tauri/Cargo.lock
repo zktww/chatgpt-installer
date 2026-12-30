@@ -461,6 +461,7 @@ dependencies = [
  "futures-util",
  "quick-xml",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

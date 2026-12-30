@@ -61,3 +61,19 @@ pub fn msix_filename_for_arch(arch: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// 从 OpenAI 滚动直链推导对应四段版本的不可变版本化直链：
+/// `.../codex-app-prod/ChatGPT-{x64|arm64}.msix`
+/// -> `.../codex-app-prod/releases/<version>/ChatGPT-{x64|arm64}.msix`
+pub fn versioned_openai_url(base_url: &str, version: &str) -> Option<String> {
+    if !crate::verify::valid_package_version(version) {
+        return None;
+    }
+    for name in ["ChatGPT-x64.msix", "ChatGPT-arm64.msix"] {
+        let suffix = format!("/codex-app-prod/{name}");
+        if let Some(prefix) = base_url.strip_suffix(&suffix).filter(|p| !p.is_empty()) {
+            return Some(format!("{prefix}/codex-app-prod/releases/{version}/{name}"));
+        }
+    }
+    None
+}

@@ -6,14 +6,25 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test from 'node:test';
-import { publish } from '../scripts/publish-release.mjs';
+import { publish, verifyBundle } from '../scripts/publish-release.mjs';
+import {
+  RELEASE_SIGNING_PUBLIC_KEY_HEX,
+  generateEphemeralTestKeyPair,
+  signChecksums,
+  verifyChecksumsSignature,
+} from '../scripts/sign-release.mjs';
 
 const tag = 'v1.2.3';
 const repo = 'owner/project';
+const portableArm64 = 'chatgpt-installer-arm64.exe';
 const portable = 'chatgpt-installer.exe';
+const setupArm64 = 'chatgpt-installer_1.2.3_arm64-setup.exe';
 const setup = 'chatgpt-installer_1.2.3_x64-setup.exe';
 const sums = 'SHA256SUMS.txt';
-const names = [portable, setup, sums];
+const sig = 'SHA256SUMS.sig';
+const binaries = [portableArm64, portable, setupArm64, setup];
+const names = [...binaries, sums, sig];
+const testKeys = generateEphemeralTestKeyPair();
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'publish test '));
@@ -22,10 +33,14 @@ function fixture(t) {
   mkdirSync(dir);
   const get = name => readFileSync(join(dir, name));
   const put = (name, data) => writeFileSync(join(dir, name), data);
+  put(portableArm64, Buffer.from([0xaa, 0x64, 1]));
   put(portable, Buffer.from([0, 0xff, 42]));
+  put(setupArm64, 'fake arm64 setup');
   put(setup, 'fake setup');
-  const rows = [setup, portable].map(name => createHash('sha256').update(get(name)).digest('hex') + '  ' + name);
-  put(sums, rows.join('\n') + '\n');
+  const rows = binaries.map(name => createHash('sha256').update(get(name)).digest('hex') + '  ' + name);
+  const sumsContent = rows.join('\n') + '\n';
+  put(sums, sumsContent);
+  put(sig, signChecksums({ tag, sumsText: sumsContent, privateKeyPem: testKeys.privateKeyPem }));
   const writes = [];
   const remote = new Map(names.map(name => [name, get(name)]));
   const release = { tag_name: tag, draft: false, prerelease: false };
@@ -48,12 +63,22 @@ function fixture(t) {
     }
     assert.ok(['upload', 'create'].includes(arg));
     writes.push([arg, ...args]);
-    for (const file of args.slice(1, arg === 'create' ? 4 : 2)) {
+    for (const file of args.slice(1, arg === 'create' ? 1 + names.length : 2)) {
       assert.ok(!remote.has(basename(file)), 'must never upload over an existing file');
       remote.set(basename(file), readFileSync(file));
     }
   };
-  return { root, put, remote, writes, rows, release, gh, run: (runGh = gh) => publish({ tag, repo, root, gh: runGh }) };
+  return {
+    root,
+    dir,
+    put,
+    remote,
+    writes,
+    rows,
+    release,
+    gh,
+    run: (runGh = gh) => publish({ tag, repo, root, gh: runGh, publicKeyHex: testKeys.publicKeyHex }),
+  };
 }
 
 test('new release verifies the tag and uses release notes or generated notes', t => {
@@ -95,15 +120,25 @@ test('a changed binary or checksum aborts before any missing file is uploaded', 
   }
 });
 
-test('local mismatches, malformed lists and duplicate entries abort before contacting GitHub', t => {
-  for (const fault of ['mismatch', 'extra', 'duplicate', 'empty']) {
+test('local mismatches, malformed lists, forged signatures and duplicate entries abort before contacting GitHub', t => {
+  for (const fault of ['mismatch', 'extra', 'duplicate', 'empty', 'bad-sig', 'wrong-key']) {
     const f = fixture(t);
     if (fault === 'mismatch') f.put(setup, 'changed');
     if (fault === 'extra') f.put('other.exe', 'unexpected');
-    if (fault === 'duplicate') f.put(sums, f.rows[0] + '\n' + f.rows[0]);
+    if (fault === 'duplicate') f.put(sums, f.rows[0] + '\n' + f.rows[0] + '\n' + f.rows[2] + '\n' + f.rows[3]);
     if (fault === 'empty') f.put(sums, '');
+    if (fault === 'bad-sig') f.put(sig, 'untrusted comment: forged\ned25519:' + '0'.repeat(128) + '\n');
+    if (fault === 'wrong-key') {
+      assert.equal(RELEASE_SIGNING_PUBLIC_KEY_HEX.length, 64);
+      assert.throws(() => verifyBundle(f.dir, tag), /Ed25519 signature/);
+      continue;
+    }
     assert.throws(() => f.run(() => assert.fail('unexpected call')), /SHA256SUMS|Expected portable/);
   }
+  const sumsText = 'a'.repeat(64) + '  chatgpt-installer.exe\n';
+  const signed = signChecksums({ tag: 'v1.11.0', sumsText, privateKeyPem: testKeys.privateKeyPem });
+  assert.equal(verifyChecksumsSignature({ tag: 'v1.11.0', sumsText, sigText: signed, publicKeyHex: testKeys.publicKeyHex }), true);
+  assert.equal(verifyChecksumsSignature({ tag: 'v1.11.1', sumsText, sigText: signed, publicKeyHex: testKeys.publicKeyHex }), false);
 });
 
 test('network errors and ambiguous release state never trigger writes', t => {
@@ -136,11 +171,13 @@ test('verification entry point never publishes and checks the build version', t 
     cwd: f.root, encoding: 'utf8', env: { ...process.env, GH_TOKEN: '', GH_REPO: '', RELEASE_TAG: '' },
   });
   writeFileSync(join(f.root, 'package.json'), JSON.stringify({ version: '1.2.3' }));
-  assert.equal(run('--verify-only').status, 0);
+  assert.equal(run('--verify-checksums-only').status, 0);
+  // --verify-only requires the production public key, so ephemeral test keys must be rejected!
+  assert.notEqual(run('--verify-only').status, 0);
   assert.match(run().stderr, /Specify --verify-only/);
   assert.match(run('--typo').stderr, /Specify --verify-only/);
   writeFileSync(join(f.root, 'package.json'), JSON.stringify({ version: '1.2.4' }));
-  assert.match(run('--verify-only').stderr, /matching setup/);
+  assert.match(run('--verify-checksums-only').stderr, /matching setup/);
 });
 
 test('a version bump leaves published metadata alone until the verified release is pinned', t => {

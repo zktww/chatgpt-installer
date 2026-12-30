@@ -301,6 +301,19 @@ struct Checkpoint {
     segments: Option<Vec<SegmentRecord>>,
 }
 
+pub(crate) fn parse_openai_checkpoint_tag(tag: &str) -> Option<(&str, &str)> {
+    let rest = tag.strip_prefix("openai:")?;
+    let (ver, wire) = rest.split_once(':')?;
+    if !crate::verify::valid_package_version(ver) || wire.is_empty() || wire.starts_with("W/") {
+        return None;
+    }
+    Some((ver, wire))
+}
+
+pub(crate) fn format_openai_checkpoint_tag(version: &str, wire_etag: &str) -> String {
+    format!("openai:{version}:{wire_etag}")
+}
+
 impl Checkpoint {
     fn source(&self) -> Option<crate::store::PackageSource> {
         use crate::store::PackageSource;
@@ -309,19 +322,49 @@ impl Checkpoint {
         }
         match self.tag.as_deref()? {
             tag if tag.starts_with("store:") => Some(PackageSource::Store),
-            tag if tag.starts_with("W/") => None,
+            tag if parse_openai_checkpoint_tag(tag).is_some() => Some(PackageSource::OpenAi),
+            tag if tag.starts_with("openai:") || tag.starts_with("W/") => None,
             _ => Some(PackageSource::OpenAi),
         }
     }
 
-    fn resumable_source(&self, current_etag: Option<&str>) -> Option<crate::store::PackageSource> {
+    fn openai_version(&self) -> Option<&str> {
+        self.tag
+            .as_deref()
+            .and_then(parse_openai_checkpoint_tag)
+            .map(|(ver, _)| ver)
+    }
+
+    fn wire_etag(&self) -> Option<&str> {
+        let tag = self.tag.as_deref()?;
+        if let Some((_, wire)) = parse_openai_checkpoint_tag(tag) {
+            return Some(wire);
+        }
+        (!tag.starts_with("store:") && !tag.starts_with("openai:") && !tag.starts_with("W/"))
+            .then_some(tag)
+    }
+
+    fn resumable_source(
+        &self,
+        current_version: Option<&str>,
+        current_etag: Option<&str>,
+    ) -> Option<crate::store::PackageSource> {
         use crate::store::PackageSource;
         let saved = self.source()?;
-        if saved == PackageSource::OpenAi
-            && current_etag
+        if saved == PackageSource::OpenAi {
+            if let Some(ver) = self.openai_version() {
+                if current_version
+                    .is_some_and(|cur| !cmp_versions(ver, cur).is_some_and(|o| o.is_eq()))
+                {
+                    return None;
+                }
+                return Some(PackageSource::OpenAi);
+            }
+            if current_etag
                 .is_some_and(|tag| !tag.starts_with("W/") && self.tag.as_deref() != Some(tag))
-        {
-            return None;
+            {
+                return None;
+            }
         }
         Some(saved)
     }
@@ -530,7 +573,10 @@ fn reusable_progress(dest: &Path, meta: &crate::cdn::Metadata) -> Option<u64> {
     }
     let sparse = cache_file_size(&segments_meta_path(dest)).ok()?.is_some();
     let saved = checkpoint(dest).ok()?;
-    if saved.tag.as_deref() != Some(tag) {
+    let ver_matches = saved
+        .openai_version()
+        .is_some_and(|ver| Some(ver) == meta.version.as_deref());
+    if saved.tag.as_deref() != Some(tag) && !ver_matches {
         return None;
     }
     if sparse {
@@ -554,7 +600,7 @@ pub(crate) fn selected_store_entry(
     let meta = msix_url_for_arch(arch).and_then(crate::cdn::cached_metadata);
     let etag = meta.as_ref().and_then(|m| m.etag.as_deref());
     let version = meta.as_ref().and_then(|m| m.version.as_deref());
-    let saved = checkpoint(dest).ok()?.resumable_source(etag);
+    let saved = checkpoint(dest).ok()?.resumable_source(version, etag);
     crate::store::prefer_store(&store.version, version, saved).then_some(store)
 }
 
@@ -656,6 +702,7 @@ enum AttemptFailure {
 enum ActiveTarget<'a> {
     OpenAi {
         url: &'a str,
+        pinned_version: Option<&'a str>,
     },
     Store {
         plan: &'a crate::store::StoreDownloadPlan,
@@ -665,8 +712,22 @@ enum ActiveTarget<'a> {
 impl<'a> ActiveTarget<'a> {
     fn url(self) -> &'a str {
         match self {
-            Self::OpenAi { url } => url,
+            Self::OpenAi { url, .. } => url,
             Self::Store { plan } => &plan.url,
+        }
+    }
+
+    fn pinned_openai_version(self) -> Option<&'a str> {
+        match self {
+            Self::OpenAi { pinned_version, .. } => pinned_version,
+            Self::Store { .. } => None,
+        }
+    }
+
+    fn openai_checkpoint_tag(self, wire_etag: &str) -> String {
+        match self.pinned_openai_version() {
+            Some(ver) => format_openai_checkpoint_tag(ver, wire_etag),
+            None => wire_etag.to_owned(),
         }
     }
 
@@ -690,7 +751,7 @@ impl<'a> ActiveTarget<'a> {
 
     fn invalidate(self) {
         match self {
-            Self::OpenAi { url } => crate::cdn::invalidate(url),
+            Self::OpenAi { url, .. } => crate::cdn::invalidate(url),
             Self::Store { plan } => crate::store::invalidate_all_sources(plan.catalog.arch),
         }
     }
@@ -768,6 +829,16 @@ fn run_download_inner(
     hooks: &DownloadHooks<'_>,
     cfg: ParallelConfig,
 ) -> Result<u64, AppError> {
+    run_openai_download_inner(url, None, dest, hooks, cfg)
+}
+
+fn run_openai_download_inner(
+    url: &str,
+    pinned_version: Option<&str>,
+    dest: &Path,
+    hooks: &DownloadHooks<'_>,
+    cfg: ParallelConfig,
+) -> Result<u64, AppError> {
     let client = crate::cdn::download_client()?;
     let mut cfg = cfg;
     let mut retry_ctrl = RetryController::new(cfg.connections);
@@ -779,7 +850,10 @@ fn run_download_inner(
         before: 0,
         recovering: AtomicBool::new(false),
     };
-    let target = ActiveTarget::OpenAi { url };
+    let target = ActiveTarget::OpenAi {
+        url,
+        pinned_version,
+    };
 
     loop {
         if hooks.state.cancel.load(Ordering::SeqCst) {

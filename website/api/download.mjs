@@ -3,7 +3,9 @@ import { fetchInstallerRelease } from './latest.mjs';
 const REPO = 'zktww/chatgpt-installer';
 const LATEST_RELEASE_URL = `https://github.com/${REPO}/releases/latest`;
 const PORTABLE_LATEST_URL = `https://github.com/${REPO}/releases/latest/download/chatgpt-installer.exe`;
+const PORTABLE_ARM64_LATEST_URL = `https://github.com/${REPO}/releases/latest/download/chatgpt-installer-arm64.exe`;
 const CHECKSUMS_LATEST_URL = `https://github.com/${REPO}/releases/latest/download/SHA256SUMS.txt`;
+const SIGNATURE_LATEST_URL = `https://github.com/${REPO}/releases/latest/download/SHA256SUMS.sig`;
 
 function matchesIfRange(value, headers) {
   // Some asset hosts honor Range but ignore If-Range. Never join two releases.
@@ -16,14 +18,26 @@ function matchesIfRange(value, headers) {
 async function handle(request) {
   const url = new URL(request.url);
   const rawKind = url.searchParams.get('kind');
-  const kind = rawKind === 'setup' ? 'setup' : rawKind === 'checksums' ? 'checksums' : 'portable';
+  const ALLOWED_KINDS = new Set([
+    'portable',
+    'portable-arm64',
+    'setup',
+    'setup-arm64',
+    'checksums',
+    'signature',
+  ]);
+  const kind = ALLOWED_KINDS.has(rawKind) ? rawKind : 'portable';
 
   const version = url.searchParams.get('version');
   if (version !== null && !/^\d+\.\d+\.\d+$/.test(version)) {
     return new Response('Invalid release version', { status: 400 });
   }
-  let upstreamUrl = kind === 'setup' ? LATEST_RELEASE_URL : PORTABLE_LATEST_URL;
-  let filename = 'chatgpt-installer.exe';
+  let upstreamUrl = (kind === 'setup' || kind === 'setup-arm64')
+    ? LATEST_RELEASE_URL
+    : kind === 'portable-arm64'
+    ? PORTABLE_ARM64_LATEST_URL
+    : PORTABLE_LATEST_URL;
+  let filename = kind === 'portable-arm64' ? 'chatgpt-installer-arm64.exe' : 'chatgpt-installer.exe';
 
   const range = request.headers.get('range');
   const ifRange = range && request.headers.get('if-range');
@@ -36,12 +50,16 @@ async function handle(request) {
     if (kind === 'checksums') {
       upstreamUrl = CHECKSUMS_LATEST_URL;
       filename = 'SHA256SUMS.txt';
-    } else if (kind === 'setup') {
+    } else if (kind === 'signature') {
+      upstreamUrl = SIGNATURE_LATEST_URL;
+      filename = 'SHA256SUMS.sig';
+    } else if (kind === 'setup' || kind === 'setup-arm64') {
       const ver = version || (await fetchInstallerRelease(request.signal))?.version;
       if (!ver) {
         return fallback();
       }
-      filename = `chatgpt-installer_${ver}_x64-setup.exe`;
+      const archTag = kind === 'setup-arm64' ? 'arm64' : 'x64';
+      filename = `chatgpt-installer_${ver}_${archTag}-setup.exe`;
       upstreamUrl = `https://github.com/${REPO}/releases/download/v${ver}/${filename}`;
     }
 
@@ -101,9 +119,9 @@ async function handle(request) {
     }
 
     const headers = new Headers();
-    if (kind === 'checksums') {
+    if (kind === 'checksums' || kind === 'signature') {
       headers.set('Content-Type', 'text/plain; charset=utf-8');
-      headers.set('Content-Disposition', 'inline; filename="SHA256SUMS.txt"');
+      headers.set('Content-Disposition', `inline; filename="${filename}"`);
     } else {
       headers.set('Content-Type', 'application/octet-stream');
       headers.set('Content-Disposition', `attachment; filename="${filename}"`);

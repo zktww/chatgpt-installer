@@ -14,8 +14,11 @@ const SECURITY_HEADERS = {
 
 const ROOT_DL_REDIRECTS = {
   '/chatgpt-installer.exe': '/dl/chatgpt-installer.exe',
+  '/chatgpt-installer-arm64.exe': '/dl/chatgpt-installer-arm64.exe',
   '/chatgpt-installer-setup.exe': '/dl/chatgpt-installer-setup.exe',
+  '/chatgpt-installer-arm64-setup.exe': '/dl/chatgpt-installer-arm64-setup.exe',
   '/SHA256SUMS.txt': '/dl/SHA256SUMS.txt',
+  '/SHA256SUMS.sig': '/dl/SHA256SUMS.sig',
 };
 
 const DL_ROUTES = {
@@ -25,17 +28,35 @@ const DL_ROUTES = {
     assetName: () => 'chatgpt-installer.exe',
     disposition: () => 'attachment; filename="chatgpt-installer.exe"',
   },
+  '/dl/chatgpt-installer-arm64.exe': {
+    kind: 'portable-arm64',
+    contentType: 'application/octet-stream',
+    assetName: () => 'chatgpt-installer-arm64.exe',
+    disposition: () => 'attachment; filename="chatgpt-installer-arm64.exe"',
+  },
   '/dl/chatgpt-installer-setup.exe': {
     kind: 'setup',
     contentType: 'application/octet-stream',
     assetName: (ver) => `chatgpt-installer_${ver}_x64-setup.exe`,
     disposition: (ver) => `attachment; filename="chatgpt-installer_${ver}_x64-setup.exe"`,
   },
+  '/dl/chatgpt-installer-arm64-setup.exe': {
+    kind: 'setup-arm64',
+    contentType: 'application/octet-stream',
+    assetName: (ver) => `chatgpt-installer_${ver}_arm64-setup.exe`,
+    disposition: (ver) => `attachment; filename="chatgpt-installer_${ver}_arm64-setup.exe"`,
+  },
   '/dl/SHA256SUMS.txt': {
     kind: 'checksums',
     contentType: 'text/plain; charset=utf-8',
     assetName: () => 'SHA256SUMS.txt',
     disposition: () => 'inline; filename="SHA256SUMS.txt"',
+  },
+  '/dl/SHA256SUMS.sig': {
+    kind: 'signature',
+    contentType: 'text/plain; charset=utf-8',
+    assetName: () => 'SHA256SUMS.sig',
+    disposition: () => 'inline; filename="SHA256SUMS.sig"',
   },
 };
 

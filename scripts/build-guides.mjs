@@ -155,8 +155,75 @@ output('llms.txt', read('llms.txt').replace(/^- Current Version: v[\d.]+/m, `- C
   guides.map(g => `- [${g.zh.label}](${base}${path('zh', g.slug)}) · [${g.en.label}](${base}${path('en', g.slug)})`).join('\n') + '\n');
 
 const ver = published.version;
+const [maj, min] = ver.split('.').map(Number);
+const hasArm64 = maj > 1 || (maj === 1 && min >= 11);
 const setupFile = `chatgpt-installer_${ver}_x64-setup.exe`;
+const arm64SetupFile = `chatgpt-installer_${ver}_arm64-setup.exe`;
 const pinQuery = [{ type: 'query', key: 'version', value: ver }];
+const pinnedRewrites = [
+  { source: '/dl/chatgpt-installer.exe', has: pinQuery, destination: `/_dl/v${ver}/chatgpt-installer.exe` },
+  ...(hasArm64 ? [{ source: '/dl/chatgpt-installer-arm64.exe', has: pinQuery, destination: `/_dl/v${ver}/chatgpt-installer-arm64.exe` }] : []),
+  { source: '/dl/chatgpt-installer-setup.exe', has: pinQuery, destination: `/_dl/v${ver}/${setupFile}` },
+  ...(hasArm64 ? [{ source: '/dl/chatgpt-installer-arm64-setup.exe', has: pinQuery, destination: `/_dl/v${ver}/${arm64SetupFile}` }] : []),
+  { source: '/dl/SHA256SUMS.txt', has: pinQuery, destination: `/_dl/v${ver}/SHA256SUMS.txt` },
+  ...(hasArm64 ? [{ source: '/dl/SHA256SUMS.sig', has: pinQuery, destination: `/_dl/v${ver}/SHA256SUMS.sig` }] : []),
+];
+const pinnedHeaders = [
+  {
+    source: '/dl/chatgpt-installer.exe',
+    has: pinQuery,
+    headers: [
+      { key: 'Content-Type', value: 'application/octet-stream' },
+      { key: 'Content-Disposition', value: 'attachment; filename="chatgpt-installer.exe"' },
+      { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+    ],
+  },
+  ...(hasArm64 ? [{
+    source: '/dl/chatgpt-installer-arm64.exe',
+    has: pinQuery,
+    headers: [
+      { key: 'Content-Type', value: 'application/octet-stream' },
+      { key: 'Content-Disposition', value: 'attachment; filename="chatgpt-installer-arm64.exe"' },
+      { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+    ],
+  }] : []),
+  {
+    source: '/dl/chatgpt-installer-setup.exe',
+    has: pinQuery,
+    headers: [
+      { key: 'Content-Type', value: 'application/octet-stream' },
+      { key: 'Content-Disposition', value: `attachment; filename="${setupFile}"` },
+      { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+    ],
+  },
+  ...(hasArm64 ? [{
+    source: '/dl/chatgpt-installer-arm64-setup.exe',
+    has: pinQuery,
+    headers: [
+      { key: 'Content-Type', value: 'application/octet-stream' },
+      { key: 'Content-Disposition', value: `attachment; filename="${arm64SetupFile}"` },
+      { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+    ],
+  }] : []),
+  {
+    source: '/dl/SHA256SUMS.txt',
+    has: pinQuery,
+    headers: [
+      { key: 'Content-Type', value: 'text/plain; charset=utf-8' },
+      { key: 'Content-Disposition', value: 'inline; filename="SHA256SUMS.txt"' },
+      { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+    ],
+  },
+  ...(hasArm64 ? [{
+    source: '/dl/SHA256SUMS.sig',
+    has: pinQuery,
+    headers: [
+      { key: 'Content-Type', value: 'text/plain; charset=utf-8' },
+      { key: 'Content-Disposition', value: 'inline; filename="SHA256SUMS.sig"' },
+      { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+    ],
+  }] : []),
+];
 output('vercel.json', JSON.stringify({
   $schema: 'https://openapi.vercel.sh/vercel.json',
   buildCommand: 'node ../scripts/stage-website-dl.mjs',
@@ -164,12 +231,13 @@ output('vercel.json', JSON.stringify({
   regions: ['hkg1'],
   rewrites: [
     { source: '/:key([a-f0-9]{32}).txt', destination: '/api/indexnow?key=:key' },
-    { source: '/dl/chatgpt-installer.exe', has: pinQuery, destination: `/_dl/v${ver}/chatgpt-installer.exe` },
-    { source: '/dl/chatgpt-installer-setup.exe', has: pinQuery, destination: `/_dl/v${ver}/${setupFile}` },
-    { source: '/dl/SHA256SUMS.txt', has: pinQuery, destination: `/_dl/v${ver}/SHA256SUMS.txt` },
+    ...pinnedRewrites,
     { source: '/dl/chatgpt-installer.exe', destination: '/api/download?kind=portable' },
+    { source: '/dl/chatgpt-installer-arm64.exe', destination: '/api/download?kind=portable-arm64' },
     { source: '/dl/chatgpt-installer-setup.exe', destination: '/api/download?kind=setup' },
+    { source: '/dl/chatgpt-installer-arm64-setup.exe', destination: '/api/download?kind=setup-arm64' },
     { source: '/dl/SHA256SUMS.txt', destination: '/api/download?kind=checksums' },
+    { source: '/dl/SHA256SUMS.sig', destination: '/api/download?kind=signature' },
     { source: '/favicon.ico', destination: '/assets/favicon.ico' },
   ],
   headers: [
@@ -183,33 +251,7 @@ output('vercel.json', JSON.stringify({
         { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
       ],
     },
-    {
-      source: '/dl/chatgpt-installer.exe',
-      has: pinQuery,
-      headers: [
-        { key: 'Content-Type', value: 'application/octet-stream' },
-        { key: 'Content-Disposition', value: 'attachment; filename="chatgpt-installer.exe"' },
-        { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
-      ],
-    },
-    {
-      source: '/dl/chatgpt-installer-setup.exe',
-      has: pinQuery,
-      headers: [
-        { key: 'Content-Type', value: 'application/octet-stream' },
-        { key: 'Content-Disposition', value: `attachment; filename="${setupFile}"` },
-        { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
-      ],
-    },
-    {
-      source: '/dl/SHA256SUMS.txt',
-      has: pinQuery,
-      headers: [
-        { key: 'Content-Type', value: 'text/plain; charset=utf-8' },
-        { key: 'Content-Disposition', value: 'inline; filename="SHA256SUMS.txt"' },
-        { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
-      ],
-    },
+    ...pinnedHeaders,
     {
       source: '/_dl/(.*)',
       headers: [

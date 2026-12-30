@@ -1125,8 +1125,8 @@ test('scope survives repair and process-close prompts and the result reflects na
   }
 });
 
-test('only an eligible signed portable build can request the checked in-place update', async () => {
-  for (const kind of ['setup', 'portable', 'signed', 'unknown'] as const) {
+test('only standard-privilege portable, setup or signed builds can request the checked in-place update', async () => {
+  for (const kind of ['setup', 'portable', 'signed', 'scheduled', 'unknown'] as const) {
     for (const admin of [false, true]) {
       const { installer, calls } = createMockHarness({
         check_self_update: () => ({ enabled: true, current_version: '1.8.1', latest_version: '1.8.2',
@@ -1139,8 +1139,9 @@ test('only an eligible signed portable build can request the checked in-place up
       await installer.updateInstaller('1.8.2');
       await installer.toggleSelfUpdateCheck(false);
       await installer.updateInstaller('1.8.2');
+      const allowed = !admin && (kind === 'signed' || kind === 'portable' || kind === 'setup');
       assert.deepEqual(calls.filter(c => c.name === 'update_installer').map(c => c.args),
-        !admin && kind === 'signed' ? [{ version: '1.8.2' }] : []);
+        allowed ? [{ version: '1.8.2' }] : []);
     }
   }
 });

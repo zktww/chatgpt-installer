@@ -19,17 +19,21 @@ pub(super) fn run_single_download_once(
         Some(plan) => {
             saved.tag.as_deref() == Some(&plan.checkpoint_prefix()) && saved.prefix < plan.size
         }
-        None => saved.source() == Some(crate::store::PackageSource::OpenAi),
+        None => {
+            saved.source() == Some(crate::store::PackageSource::OpenAi)
+                && saved.openai_version() == target.pinned_openai_version()
+        }
     };
     let mut downloaded = if compatible { saved.prefix } else { 0 };
-    let stored_etag = saved.tag;
+    let stored_wire_etag = saved.wire_etag().map(str::to_owned);
+    let stored_tag = saved.tag;
     if hooks.state.cancel.load(Ordering::SeqCst) {
         return Err(AttemptFailure::Terminal(interrupted(hooks.state)));
     }
     let mut req = client.get(target.url());
     if downloaded > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={downloaded}-"));
-        if let Some(etag) = stored_etag.as_deref().filter(|_| !target.is_store()) {
+        if let Some(etag) = stored_wire_etag.as_deref().filter(|_| !target.is_store()) {
             req = req.header("If-Range", etag);
         }
     }
@@ -47,7 +51,7 @@ pub(super) fn run_single_download_once(
                 None => resp
                     .headers()
                     .get(reqwest::header::ETAG)
-                    .is_none_or(|v| v.to_str().ok() == stored_etag.as_deref()),
+                    .is_none_or(|v| v.to_str().ok() == stored_wire_etag.as_deref()),
             }
     });
     if downloaded > 0 && (matches!(status, 412 | 416) || (status == 206 && range_total.is_none())) {
@@ -148,8 +152,17 @@ pub(super) fn run_single_download_once(
             ))
         })?;
     if downloaded == 0 {
-        let store_tag = target.store_plan().map(|plan| plan.checkpoint_prefix());
-        let tag = store_tag
+        let computed_tag = target
+            .store_plan()
+            .map(|plan| plan.checkpoint_prefix())
+            .or_else(|| {
+                response_etag
+                    .as_ref()
+                    .and_then(|hdr| hdr.to_str().ok())
+                    .filter(|s| !s.is_empty())
+                    .map(|wire| target.openai_checkpoint_tag(wire))
+            });
+        let tag = computed_tag
             .as_deref()
             .map(str::as_bytes)
             .or_else(|| response_etag.as_ref().map(|header| header.as_bytes()));
@@ -171,7 +184,7 @@ pub(super) fn run_single_download_once(
         if sparse {
             // The checkpoint may be newer than the tag file after a crash.
             // Persist the validated tag before dropping the segment map.
-            if let Some(tag) = &stored_etag {
+            if let Some(tag) = &stored_tag {
                 save_part_tag(open_part_tag(&etag_file)?, tag.as_bytes())?;
             }
             file.set_len(downloaded).map_err(io_failure)?;
