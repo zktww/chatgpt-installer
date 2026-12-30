@@ -577,6 +577,14 @@ test('Cloudflare Worker serves APIs, staged and dynamic downloads, IndexNow, red
   assert.equal(postRes.headers.get('allow'), 'GET, HEAD');
   assert.equal(postRes.headers.get('x-content-type-options'), 'nosniff');
 
+  // Plain HTTP always upgrades before any route runs, keeping path and query.
+  for (const method of ['GET', 'HEAD', 'POST']) {
+    const insecure = await worker.fetch(new Request('http://example.test/dl/chatgpt-installer.exe?version=1.9.1', { method }), {});
+    assert.equal(insecure.status, 301);
+    assert.equal(insecure.headers.get('location'), 'https://example.test/dl/chatgpt-installer.exe?version=1.9.1');
+    assert.equal(insecure.headers.get('strict-transport-security'), 'max-age=63072000; includeSubDomains; preload');
+  }
+
   // 2. Analytics script shim (GET & HEAD)
   const shimGet = await worker.fetch(request('/_vercel/insights/script.js'), {});
   assert.equal(shimGet.status, 200);

@@ -178,6 +178,15 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
+    // HSTS only protects browsers that have already visited over HTTPS.
+    if (url.protocol === 'http:') {
+      url.protocol = 'https:';
+      return withSecurityHeaders(new Response(null, {
+        status: 301,
+        headers: { Location: url.href, 'Cache-Control': 'public, max-age=86400' },
+      }));
+    }
+
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return withSecurityHeaders(new Response('Method Not Allowed', {
         status: 405,
