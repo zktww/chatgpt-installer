@@ -622,7 +622,45 @@ pub(crate) fn resume_space(
     required
 }
 
+pub(crate) fn refresh_versioned_resume_metadata(openai_url: &str, dest: &Path) {
+    let Some(ver) = checkpoint(dest)
+        .ok()
+        .and_then(|c| c.openai_version().map(str::to_owned))
+    else {
+        return;
+    };
+    if let Some(ver_url) = crate::constants::versioned_openai_url(openai_url, &ver) {
+        let _ = tauri::async_runtime::block_on(crate::cdn::probe(&ver_url, true));
+    }
+}
+
 pub(crate) fn download_space_for_arch(arch: &str, openai_url: &str, dest: &Path) -> u64 {
+    if let Ok(saved) = checkpoint(dest) {
+        if let Some(ver) = saved.openai_version() {
+            let ver_meta = crate::constants::versioned_openai_url(openai_url, ver)
+                .and_then(|u| crate::cdn::cached_metadata(&u))
+                .map(|mut m| {
+                    if m.version.is_none() {
+                        m.version = Some(ver.to_owned());
+                    }
+                    m
+                });
+            if let Some(meta) = ver_meta.filter(|m| {
+                m.success() && m.length >= MIN_PARALLEL_BYTES && saved.bytes * 2 >= m.length
+            }) {
+                return download_space(dest, Some(&meta));
+            }
+            if saved.segments.is_some()
+                && saved.file_len >= MIN_PARALLEL_BYTES
+                && saved.bytes * 2 >= saved.file_len
+            {
+                return saved
+                    .file_len
+                    .saturating_sub(saved.bytes)
+                    .saturating_add(64 * 1024 * 1024);
+            }
+        }
+    }
     if let Some(store) = selected_store_entry(arch, dest) {
         let synthetic = crate::cdn::Metadata {
             status: 200,

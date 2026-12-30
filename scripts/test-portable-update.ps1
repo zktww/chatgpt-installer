@@ -66,11 +66,31 @@ try {
     }
     Write-Host 'Portable update file replacement and rollback checks passed.'
 
+    # Verify Invoke-PortableUpdate removes ChatGPT-Installer-backup-* once the new portable app is ready.
+    $portableBackupDir = Join-Path $directory 'ChatGPT-Installer-backup-clean'
+    $null = New-Item -ItemType Directory -Path $portableBackupDir
+    $stagedPortableNew = Join-Path $portableBackupDir 'update.exe'
+    [IO.File]::WriteAllText($old, 'old')
+    [IO.File]::WriteAllText($stagedPortableNew, 'new')
+    $case = 'ed25519-ready'
+    $env:CG_UPDATE_REQUIRE_SIGNED = 'no'
+    $env:CG_UPDATE_ORIGINAL_HASH = (Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash
+    $env:CG_UPDATE_HASH = (Get-FileHash -LiteralPath $stagedPortableNew -Algorithm SHA256).Hash
+    $env:CG_UPDATE_OLD = $old
+    $env:CG_UPDATE_NEW = $stagedPortableNew
+    $env:CG_UPDATE_APPLY = 'yes'
+    $env:CG_UPDATE_PID = '0'
+    Invoke-PortableUpdate
+    if (Test-Path -LiteralPath $portableBackupDir) {
+        throw 'Invoke-PortableUpdate left ChatGPT-Installer-backup-* behind after successful readiness'
+    }
+
     # Exercise setup upgrade wrapper: silent /UPDATE install, rollback relaunch, logging, and temp dir cleanup.
     . (Join-Path $PSScriptRoot '../src-tauri/windows/setup-update.ps1')
     $setupInstallDir = Join-Path $directory 'setup-install'
     $null = New-Item -ItemType Directory -Path $setupInstallDir
     $installedExe = Join-Path $setupInstallDir 'chatgpt-installer.exe'
+    $installedUninstaller = Join-Path $setupInstallDir 'uninstall.exe'
     $logFile = Join-Path $directory 'installer.log'
     $oldLog = $env:CG_UPDATE_LOG
     $env:CG_UPDATE_LOG = $logFile
@@ -83,9 +103,11 @@ try {
         if ($installDir -ne $setupInstallDir) { throw 'Unexpected setup target directory' }
         if ($setupCase -eq 'setup-exit-nonzero') {
             [IO.File]::WriteAllText($installedExe, 'partial-broken')
+            [IO.File]::WriteAllText($installedUninstaller, 'partial-uninstaller')
             return 2
         }
         [IO.File]::WriteAllText($installedExe, 'upgraded-setup-exe')
+        [IO.File]::WriteAllText($installedUninstaller, 'upgraded-uninstaller')
         return 0
     }
     function Start-UpgradedSetupApp([string]$path) {
@@ -100,19 +122,23 @@ try {
     }
 
     try {
-        foreach ($setupCase in @('setup-ready', 'setup-ed25519-ready', 'setup-exit-nonzero', 'setup-early-exit', 'setup-changed-download', 'setup-tampered-backup')) {
+        foreach ($setupCase in @('setup-ready', 'setup-ed25519-ready', 'setup-exit-nonzero', 'setup-early-exit', 'setup-changed-download', 'setup-changed-original', 'setup-tampered-backup')) {
             $script:restarted = $false
             $old = $installedExe
             $stageDir = Join-Path $directory ('stage-' + $setupCase)
             $null = New-Item -ItemType Directory -Path $stageDir
             $setupPkg = Join-Path $stageDir 'chatgpt-installer_1.11.0_x64-setup.exe'
             [IO.File]::WriteAllText($installedExe, 'old')
+            [IO.File]::WriteAllText($installedUninstaller, 'old-uninstaller')
             [IO.File]::WriteAllText($setupPkg, 'verified-setup-pkg')
             $env:CG_UPDATE_REQUIRE_SIGNED = if ($setupCase -eq 'setup-ed25519-ready') { 'no' } else { 'yes' }
             $env:CG_UPDATE_ORIGINAL_HASH = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash
             $env:CG_UPDATE_HASH = (Get-FileHash -LiteralPath $setupPkg -Algorithm SHA256).Hash
             if ($setupCase -eq 'setup-changed-download') {
                 [IO.File]::WriteAllText($setupPkg, 'tampered-pkg')
+            }
+            if ($setupCase -eq 'setup-changed-original') {
+                [IO.File]::WriteAllText($installedExe, 'changed')
             }
             $setupFailed = $false
             try {
@@ -122,23 +148,34 @@ try {
             }
             $expectSuccess = $setupCase -in @('setup-ready', 'setup-ed25519-ready')
             if ($setupFailed -eq $expectSuccess) { throw "Unexpected setup outcome for $setupCase" }
-            $expectRollbackRestart = $setupCase -in @('setup-exit-nonzero', 'setup-early-exit')
+            $expectRollbackRestart = $setupCase -in @('setup-exit-nonzero', 'setup-early-exit', 'setup-changed-download')
             if ($script:restarted -ne $expectRollbackRestart) { throw "Unexpected setup rollback restart for $setupCase" }
-            $expectedInstalled = if ($expectSuccess) { 'upgraded-setup-exe' } elseif ($setupCase -eq 'setup-tampered-backup') { 'upgraded-setup-exe' } else { 'old' }
+            $expectedInstalled = switch ($setupCase) {
+                'setup-ready' { 'upgraded-setup-exe' }
+                'setup-ed25519-ready' { 'upgraded-setup-exe' }
+                'setup-tampered-backup' { 'upgraded-setup-exe' }
+                'setup-changed-original' { 'changed' }
+                default { 'old' }
+            }
             if ([IO.File]::ReadAllText($installedExe) -ne $expectedInstalled) {
                 throw "Incorrect installed setup binary after $setupCase"
+            }
+            if ($setupCase -in @('setup-exit-nonzero', 'setup-early-exit') -and
+                [IO.File]::ReadAllText($installedUninstaller) -ne 'old-uninstaller') {
+                throw "Uninstaller was not restored after $setupCase"
             }
             if (Test-Path -LiteralPath $stageDir) {
                 throw "Temporary setup stage directory was not cleaned up for $setupCase"
             }
         }
         $logged = Get-Content -LiteralPath $logFile -Raw -Encoding UTF8
-        if ($logged -notmatch '\[setup-update\].*restoring verified backup') {
+        if ($logged -notmatch '\[setup-update\].*recovering previous helper') {
             throw 'Expected failure log entry from setup-update.ps1'
         }
         Write-Host 'Setup silent upgrade, rollback relaunch, logging and cleanup checks passed.'
     } finally {
         $env:CG_UPDATE_LOG = $oldLog
+        Remove-Item Env:CG_UPDATE_OLD, Env:CG_UPDATE_NEW, Env:CG_UPDATE_APPLY, Env:CG_UPDATE_PID -ErrorAction SilentlyContinue
     }
 } finally {
     $env:CG_UPDATE_ORIGINAL_HASH = $originalHash

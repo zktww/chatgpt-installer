@@ -424,7 +424,10 @@ fn check_disk(app: &AppHandle, lang: Lang, download_arch: Option<&str>) -> EnvIt
                     &dest,
                     dl_free,
                     || crate::download::download_space_for_arch(arch, &url, &dest),
-                    |source| crate::store::refresh_resume_metadata(arch, source),
+                    |source| {
+                        crate::store::refresh_resume_metadata(arch, source);
+                        crate::download::refresh_versioned_resume_metadata(&url, &dest);
+                    },
                 )
             });
         let mib = required.div_ceil(1024 * 1024);

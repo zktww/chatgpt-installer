@@ -83,4 +83,8 @@ function Invoke-PortableUpdate {
     $parentApp = Get-Process -Id ([int]$env:CG_UPDATE_PID) -ErrorAction SilentlyContinue
     if ($parentApp -and !$parentApp.WaitForExit(30000)) { throw 'Installer is still running' }
     Install-Replacement $old $new
+    $backupDir = Split-Path -Parent $new
+    if ($backupDir -and (Split-Path -Leaf $backupDir) -like 'ChatGPT-Installer-backup-*') {
+        Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }

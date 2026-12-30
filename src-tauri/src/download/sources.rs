@@ -101,7 +101,12 @@ impl Sources<'_> {
         let Some(saved_ver) = progress.openai_version() else {
             return Ok(None);
         };
-        if progress.file_len < MIN_PARALLEL_BYTES || progress.bytes * 2 < progress.file_len {
+        if progress.bytes < MIN_PARALLEL_BYTES / 2 {
+            return Ok(None);
+        }
+        if progress.segments.is_some()
+            && (progress.file_len < MIN_PARALLEL_BYTES || progress.bytes * 2 < progress.file_len)
+        {
             return Ok(None);
         }
         let oa_newer = report
@@ -126,15 +131,36 @@ impl Sources<'_> {
         if !upgrades_local {
             return Ok(None);
         }
-        let st_copy = report.store.as_ref().ok().cloned();
-        let selected = self.probe_versioned_openai(saved_ver, st_copy)?;
-        if selected.is_some() {
-            (self.hooks.on_log)(&format!(
-                "[download] preserving >=50% checkpoint ({} / {} bytes) for v{saved_ver}",
-                progress.bytes, progress.file_len
-            ));
+        let Some(ver_url) = versioned_openai_url(self.openai_url, saved_ver) else {
+            return Ok(None);
+        };
+        let probed = interruptible(crate::cdn::probe(&ver_url, true), self.hooks.state, None)?;
+        let Ok(meta) = probed else {
+            return Ok(None);
+        };
+        let valid_len = meta.success()
+            && meta.length >= MIN_PARALLEL_BYTES
+            && progress.bytes < meta.length
+            && progress.bytes * 2 >= meta.length
+            && (progress.segments.is_none() || progress.file_len == meta.length);
+        if !valid_len {
+            return Ok(None);
         }
-        Ok(selected)
+        (self.hooks.on_log)(&format!(
+            "[download] preserving >=50% checkpoint ({} / {} bytes) for v{saved_ver}",
+            progress.bytes, meta.length
+        ));
+        Ok(Some(SelectedRemote::Versioned {
+            source: PackageSource::OpenAi,
+            version: saved_ver.to_owned(),
+            degraded: None,
+            store_entry: report.store.as_ref().ok().cloned(),
+            openai_info: Some(crate::store::OpenAiSourceInfo {
+                version: Some(saved_ver.to_owned()),
+                etag: meta.etag,
+                latency_ms: meta.latency_ms,
+            }),
+        }))
     }
 
     fn select(

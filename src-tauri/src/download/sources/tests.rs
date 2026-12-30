@@ -1082,4 +1082,45 @@ fn halfway_versioned_checkpoint_finishes_across_upstream_rollout_unless_already_
         .unwrap();
     assert_eq!(bytes, total);
     server.join().unwrap();
+
+    // Single-stream .part with 9 MiB out of 24 MiB (<50%, even though file_len == bytes >= 8 MiB)
+    // must NOT be treated as >=50%; it upgrades cleanly to the newer release!
+    let dest_single_under = dir.path().join("single-under-half.msix");
+    let single_under_part = dest_single_under.with_extension("part");
+    let under_bytes = 9 * 1024 * 1024;
+    let f_under = File::create(&single_under_part).unwrap();
+    f_under.set_len(under_bytes).unwrap();
+    drop(f_under);
+    let ver_tag = "openai:26.1218.14179.0:\"ver-tag\"";
+    fs::write(dest_single_under.with_extension("part.etag"), ver_tag).unwrap();
+
+    let (u_base, u_server) = scripted_server(vec![
+        (
+            "head /resume/codex-app-prod/releases/26.1218.14179.0/chatgpt-x64.msix",
+            "200 OK\r\nContent-Length: 25165824\r\nAccept-Ranges: bytes\r\nETag: \"ver-tag\"\r\nConnection: close\r\n\r\n",
+        ),
+        (
+            "head /resume/codex-app-prod/releases/26.1225.9999.0/chatgpt-x64.msix",
+            "200 OK\r\nContent-Length: 6\r\nAccept-Ranges: none\r\nETag: \"new-ver\"\r\nConnection: close\r\n\r\n",
+        ),
+        (
+            "head /resume/codex-app-prod/releases/26.1225.9999.0/chatgpt-x64.msix",
+            NO_HEAD,
+        ),
+        (
+            "get /resume/codex-app-prod/releases/26.1225.9999.0/chatgpt-x64.msix",
+            FULL,
+        ),
+    ]);
+    let u_rolling = format!("{u_base}/codex-app-prod/ChatGPT-x64.msix");
+    let u_got = source_job(&u_rolling, &dest_single_under, &hooks)
+        .run(
+            |_| Ok(report("26.1225.9999.0", &plan)),
+            &|_| panic!("must download newer OpenAI release when single-stream part is <50%"),
+            || Ok(None),
+        )
+        .unwrap();
+    assert_eq!(u_got, 6);
+    assert_eq!(fs::read(&dest_single_under).unwrap(), b"abcdef");
+    u_server.join().unwrap();
 }

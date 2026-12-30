@@ -48,6 +48,10 @@ function Start-UpgradedSetupApp([string]$path) {
 
 function Install-SetupUpgrade([string]$old, [string]$setup, [string]$installDir, [string]$stageDir) {
     $backup = Join-Path $stageDir 'previous.exe'
+    $uninstaller = Join-Path $installDir 'uninstall.exe'
+    $backupUninstaller = Join-Path $stageDir 'previous-uninstall.exe'
+    $uninstallerHash = $null
+    $ranInstaller = $false
     $keepStage = $false
     try {
         Assert-SetupFileDigest $old $env:CG_UPDATE_ORIGINAL_HASH
@@ -59,7 +63,13 @@ function Install-SetupUpgrade([string]$old, [string]$setup, [string]$installDir,
         Assert-SetupFileDigest $setup $env:CG_UPDATE_HASH
         Copy-Item -LiteralPath $old -Destination $backup -Force
         Assert-SetupFileDigest $backup $env:CG_UPDATE_ORIGINAL_HASH
+        if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
+            $uninstallerHash = (Get-FileHash -LiteralPath $uninstaller -Algorithm SHA256).Hash
+            Copy-Item -LiteralPath $uninstaller -Destination $backupUninstaller -Force
+            Assert-SetupFileDigest $backupUninstaller $uninstallerHash
+        }
 
+        $ranInstaller = $true
         $exitCode = Invoke-SetupProcess $setup $installDir
         if ($exitCode -ne 0 -or !(Test-Path -LiteralPath $old -PathType Leaf)) {
             throw "Silent setup upgrade failed (exit $exitCode)"
@@ -73,15 +83,34 @@ function Install-SetupUpgrade([string]$old, [string]$setup, [string]$installDir,
             Write-SetupUpdateLog 'startup unconfirmed after 45s; backup retained in stage dir'
         }
     } catch {
-        Write-SetupUpdateLog "upgrade failed, restoring verified backup: $($_.Exception.Message)"
-        if (Test-Path -LiteralPath $backup -PathType Leaf) {
-            Assert-SetupFileDigest $backup $env:CG_UPDATE_ORIGINAL_HASH
-            if ($env:CG_UPDATE_REQUIRE_SIGNED -ne 'no') {
-                Assert-SetupSigned $backup | Out-Null
+        Write-SetupUpdateLog "upgrade failed, recovering previous helper: $($_.Exception.Message)"
+        if ($ranInstaller) {
+            if (Test-Path -LiteralPath $backup -PathType Leaf) {
+                Assert-SetupFileDigest $backup $env:CG_UPDATE_ORIGINAL_HASH
+                if ($env:CG_UPDATE_REQUIRE_SIGNED -ne 'no') {
+                    Assert-SetupSigned $backup | Out-Null
+                }
+                Copy-Item -LiteralPath $backup -Destination $old -Force
+                Assert-SetupFileDigest $old $env:CG_UPDATE_ORIGINAL_HASH
+                if ($uninstallerHash -and (Test-Path -LiteralPath $backupUninstaller -PathType Leaf)) {
+                    Assert-SetupFileDigest $backupUninstaller $uninstallerHash
+                    Copy-Item -LiteralPath $backupUninstaller -Destination $uninstaller -Force
+                }
+                Start-Process -FilePath $old -ArgumentList '--update-rolled-back'
             }
-            Copy-Item -LiteralPath $backup -Destination $old -Force
-            Assert-SetupFileDigest $old $env:CG_UPDATE_ORIGINAL_HASH
-            Start-Process -FilePath $old -ArgumentList '--update-rolled-back'
+        } elseif (Test-Path -LiteralPath $old -PathType Leaf) {
+            # Pre-install check failed before touching installDir; reopen intact original app.
+            $intact = $false
+            try {
+                Assert-SetupFileDigest $old $env:CG_UPDATE_ORIGINAL_HASH
+                if ($env:CG_UPDATE_REQUIRE_SIGNED -ne 'no') {
+                    Assert-SetupSigned $old | Out-Null
+                }
+                $intact = $true
+            } catch {}
+            if ($intact) {
+                Start-Process -FilePath $old -ArgumentList '--update-rolled-back'
+            }
         }
         throw
     } finally {

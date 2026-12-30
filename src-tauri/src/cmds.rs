@@ -478,7 +478,10 @@ pub fn show_window(app: AppHandle, styled: Option<bool>) {
             static READY: std::sync::Once = std::sync::Once::new();
             READY.call_once(move || {
                 crate::self_update::signal_ready();
-                std::thread::spawn(move || crate::autoupdate::refresh_on_startup(&app));
+                std::thread::spawn(move || {
+                    crate::self_update::cleanup_stale_update_dirs(&app);
+                    crate::autoupdate::refresh_on_startup(&app);
+                });
             });
         }
     }

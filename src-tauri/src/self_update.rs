@@ -420,6 +420,62 @@ fn ready_event(token: &str) -> Option<Vec<u16>> {
     })
 }
 
+#[cfg(any(windows, test))]
+const STALE_UPDATE_DIR_MAX_AGE: Duration = Duration::from_secs(3600);
+
+#[cfg(any(windows, test))]
+fn sweep_stale_dirs_in(dir: &Path, prefix: &str, now: std::time::SystemTime, max_age: Duration) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with(prefix) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let is_stale = meta
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age >= max_age);
+        if is_stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn cleanup_stale_update_dirs(app: &AppHandle) {
+    let now = std::time::SystemTime::now();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            sweep_stale_dirs_in(
+                parent,
+                "ChatGPT-Installer-backup-",
+                now,
+                STALE_UPDATE_DIR_MAX_AGE,
+            );
+        }
+    }
+    if let Ok(data_dir) = crate::settings::default_data_dir(app) {
+        sweep_stale_dirs_in(
+            &data_dir,
+            "ChatGPT-Installer-setup-update-",
+            now,
+            STALE_UPDATE_DIR_MAX_AGE,
+        );
+    }
+}
+
 /// The updater watches a private, per-launch event, never a path provided by the caller.
 #[cfg(windows)]
 pub(crate) fn signal_ready() {
@@ -966,7 +1022,7 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     let current_prof = profile(app);
     let require_authenticode = if current_prof.signature_status == "valid" {
         "yes"
-    } else if current_prof.signature_status == "unsigned" {
+    } else if current_prof.signature_status == "unsigned" || is_setup {
         "no"
     } else {
         return Err(blocked());
@@ -1333,6 +1389,41 @@ mod tests {
         for hex in super::RELEASE_SIGNING_PUBLIC_KEYS_HEX {
             assert!(super::decode_hex_fixed::<32>(hex).is_some());
         }
+    }
+
+    #[test]
+    fn stale_update_backup_and_stage_dirs_are_swept_without_touching_fresh_or_unrelated_items() {
+        let root = tempfile::tempdir().unwrap();
+        let stale_backup = root.path().join("ChatGPT-Installer-backup-old");
+        let fresh_backup = root.path().join("ChatGPT-Installer-backup-fresh");
+        let stale_setup = root.path().join("ChatGPT-Installer-setup-update-old");
+        let unrelated = root.path().join("UserFolder");
+        for dir in [&stale_backup, &fresh_backup, &stale_setup, &unrelated] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(dir.join("file.bin"), b"x").unwrap();
+        }
+        let now = std::time::SystemTime::now();
+        // Age >= 0s sweeps matching prefix only
+        super::sweep_stale_dirs_in(
+            root.path(),
+            "ChatGPT-Installer-setup-update-",
+            now + Duration::from_secs(10),
+            Duration::from_secs(5),
+        );
+        assert!(!stale_setup.exists());
+        assert!(stale_backup.exists());
+        assert!(unrelated.exists());
+
+        // Age < threshold (1 hour in the future threshold) keeps fresh backup dir untouched
+        super::sweep_stale_dirs_in(
+            root.path(),
+            "ChatGPT-Installer-backup-",
+            now,
+            super::STALE_UPDATE_DIR_MAX_AGE,
+        );
+        assert!(stale_backup.exists());
+        assert!(fresh_backup.exists());
+        assert!(unrelated.exists());
     }
 
     #[test]
