@@ -80,11 +80,16 @@ impl Metadata {
 type Cache = Mutex<Option<(String, Instant, Metadata)>>;
 static X64: Cache = Mutex::const_new(None);
 static ARM64: Cache = Mutex::const_new(None);
+static VER_X64: Cache = Mutex::const_new(None);
+static VER_ARM64: Cache = Mutex::const_new(None);
 
 fn cache_for(url: &str) -> Option<&'static Cache> {
+    const REL_PREFIX: &str = "https://persistent.oaistatic.com/codex-app-prod/releases/";
     match url {
         crate::constants::X64_URL => Some(&X64),
         crate::constants::ARM64_URL => Some(&ARM64),
+        u if u.starts_with(REL_PREFIX) && u.ends_with("/ChatGPT-x64.msix") => Some(&VER_X64),
+        u if u.starts_with(REL_PREFIX) && u.ends_with("/ChatGPT-arm64.msix") => Some(&VER_ARM64),
         _ => None,
     }
 }

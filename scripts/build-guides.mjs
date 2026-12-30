@@ -1,6 +1,6 @@
 // Generate static pages for the existing Vercel site, without a runtime or a build service.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { published, pinHome } from './published-release.mjs';
+import { published, pinHome, releaseHasArm64 } from './published-release.mjs';
 import { guides } from './guide-content.mjs';
 
 const root = new URL('../website/', import.meta.url);
@@ -155,8 +155,7 @@ output('llms.txt', read('llms.txt').replace(/^- Current Version: v[\d.]+/m, `- C
   guides.map(g => `- [${g.zh.label}](${base}${path('zh', g.slug)}) · [${g.en.label}](${base}${path('en', g.slug)})`).join('\n') + '\n');
 
 const ver = published.version;
-const [maj, min] = ver.split('.').map(Number);
-const hasArm64 = maj > 1 || (maj === 1 && min >= 11);
+const hasArm64 = releaseHasArm64(ver);
 const setupFile = `chatgpt-installer_${ver}_x64-setup.exe`;
 const arm64SetupFile = `chatgpt-installer_${ver}_arm64-setup.exe`;
 const pinQuery = [{ type: 'query', key: 'version', value: ver }];

@@ -50,17 +50,11 @@ impl Sources<'_> {
         Ok(())
     }
 
-    fn probe_pinned_openai_release(
+    fn probe_versioned_openai(
         &self,
         want: &str,
-        oa_version: Option<&str>,
         store_entry: Option<StoreCatalogEntry>,
     ) -> Result<Option<SelectedRemote>, AppError> {
-        let same_ver = |v: &str| cmp_versions(v, want).is_some_and(|o| o.is_eq());
-        let st_matches = store_entry.as_ref().is_some_and(|s| same_ver(&s.version));
-        if oa_version.is_some_and(same_ver) || st_matches {
-            return Ok(None);
-        }
         let Some(ver_url) = crate::constants::versioned_openai_url(self.openai_url, want) else {
             return Ok(None);
         };
@@ -84,10 +78,70 @@ impl Sources<'_> {
         }))
     }
 
+    fn probe_pinned_openai_release(
+        &self,
+        want: &str,
+        oa_version: Option<&str>,
+        store_entry: Option<StoreCatalogEntry>,
+    ) -> Result<Option<SelectedRemote>, AppError> {
+        let same_ver = |v: &str| cmp_versions(v, want).is_some_and(|o| o.is_eq());
+        let st_matches = store_entry.as_ref().is_some_and(|s| same_ver(&s.version));
+        if oa_version.is_some_and(same_ver) || st_matches {
+            return Ok(None);
+        }
+        self.probe_versioned_openai(want, store_entry)
+    }
+
+    fn preserve_halfway_checkpoint(
+        &self,
+        progress: &Checkpoint,
+        report: &DualSourceReport,
+        installed: &mut dyn FnMut() -> Result<Option<String>, AppError>,
+    ) -> Result<Option<SelectedRemote>, AppError> {
+        let Some(saved_ver) = progress.openai_version() else {
+            return Ok(None);
+        };
+        if progress.file_len < MIN_PARALLEL_BYTES || progress.bytes * 2 < progress.file_len {
+            return Ok(None);
+        }
+        let oa_newer = report
+            .openai
+            .as_ref()
+            .ok()
+            .and_then(|i| i.version.as_deref())
+            .is_some_and(|v| cmp_versions(v, saved_ver).is_some_and(|o| o.is_gt()));
+        let st_newer = report
+            .store
+            .as_ref()
+            .ok()
+            .is_some_and(|s| cmp_versions(&s.version, saved_ver).is_some_and(|o| o.is_gt()));
+        if !oa_newer && !st_newer {
+            return Ok(None);
+        }
+        let upgrades_local = match installed() {
+            Ok(None) => true,
+            Ok(Some(local)) => cmp_versions(saved_ver, &local).is_some_and(|o| o.is_gt()),
+            Err(_) => false,
+        };
+        if !upgrades_local {
+            return Ok(None);
+        }
+        let st_copy = report.store.as_ref().ok().cloned();
+        let selected = self.probe_versioned_openai(saved_ver, st_copy)?;
+        if selected.is_some() {
+            (self.hooks.on_log)(&format!(
+                "[download] preserving >=50% checkpoint ({} / {} bytes) for v{saved_ver}",
+                progress.bytes, progress.file_len
+            ));
+        }
+        Ok(selected)
+    }
+
     fn select(
         &self,
         mut probe: impl FnMut(ProbeMode) -> Result<DualSourceReport, AppError>,
-    ) -> Result<SelectedRemote, AppError> {
+        installed: &mut dyn FnMut() -> Result<Option<String>, AppError>,
+    ) -> Result<(SelectedRemote, bool), AppError> {
         let progress = checkpoint(self.dest)?;
         let saved = progress.source();
         for attempt in 0..=2 {
@@ -145,8 +199,12 @@ impl Sources<'_> {
             if let Some(want) = self.exact_version {
                 let st_copy = report.store.as_ref().ok().cloned();
                 if let Some(pinned) = self.probe_pinned_openai_release(want, oa_version, st_copy)? {
-                    return Ok(pinned);
+                    return Ok((pinned, true));
                 }
+            } else if let Some(kept) =
+                self.preserve_halfway_checkpoint(&progress, &report, installed)?
+            {
+                return Ok((kept, true));
             }
             let resumable = progress
                 .resumable_source(oa_version, etag)
@@ -155,7 +213,7 @@ impl Sources<'_> {
                         || self.exact_version.is_none()
                         || progress.openai_version().is_some()
                 });
-            return Ok(select_for_download(&report, current_lang(), resumable));
+            return Ok((select_for_download(&report, current_lang(), resumable), false));
         }
         Err(AppError::new(
             "NETWORK_ERROR",
@@ -174,9 +232,9 @@ impl Sources<'_> {
         &self,
         mut probe: impl FnMut(ProbeMode) -> Result<DualSourceReport, AppError>,
         resolve: &ResolvePlan<'_>,
-        installed: impl FnOnce() -> Result<Option<String>, AppError>,
+        mut installed: impl FnMut() -> Result<Option<String>, AppError>,
     ) -> Result<u64, AppError> {
-        let selected = self.select(&mut probe)?;
+        let (selected, ver_probed) = self.select(&mut probe, &mut installed)?;
         if self.probe_mode == ProbeMode::Interactive && self.exact_version.is_none() {
             if let Some(bytes) = self.reuse_current_package(&selected)? {
                 return Ok(bytes);
@@ -199,7 +257,7 @@ impl Sources<'_> {
                     version: &version,
                     cached: false,
                 });
-                self.openai_or_store(Some(&version), store_entry, probe, resolve)
+                self.openai_or_store(Some(&version), ver_probed, store_entry, probe, resolve)
             }
             SelectedRemote::Versioned {
                 source: PackageSource::Store,
@@ -253,14 +311,16 @@ impl Sources<'_> {
                     version: &candidate,
                     cached: cached.is_some(),
                 });
-                cached.map_or_else(|| self.openai(Some(&candidate)), Ok)
+                cached.map_or_else(|| self.openai(Some(&candidate), false), Ok)
             }
             _ if self.exact_version.is_some() => Err(AppError::network(pick(
                 "无法确认指定版本",
                 "Cannot confirm the requested version",
             ))),
-            SelectedRemote::EtagOnly { .. } => self.openai_or_store(None, None, probe, resolve),
-            SelectedRemote::Unavailable { .. } => self.openai(None),
+            SelectedRemote::EtagOnly { .. } => {
+                self.openai_or_store(None, false, None, probe, resolve)
+            }
+            SelectedRemote::Unavailable { .. } => self.openai(None, false),
         }
     }
 
@@ -293,11 +353,12 @@ impl Sources<'_> {
     fn openai_or_store(
         &self,
         version: Option<&str>,
+        ver_probed: bool,
         store_entry: Option<StoreCatalogEntry>,
         mut probe: impl FnMut(ProbeMode) -> Result<DualSourceReport, AppError>,
         resolve: &ResolvePlan<'_>,
     ) -> Result<u64, AppError> {
-        let err = match self.openai(version) {
+        let err = match self.openai(version, ver_probed) {
             Ok(bytes) => return Ok(bytes),
             Err(err) => err,
         };
@@ -341,7 +402,11 @@ impl Sources<'_> {
         self.store(plan, resolve)
     }
 
-    fn try_versioned_openai(&self, version: Option<&str>) -> Result<Option<u64>, AppError> {
+    fn try_versioned_openai(
+        &self,
+        version: Option<&str>,
+        already_probed: bool,
+    ) -> Result<Option<u64>, AppError> {
         let Some(ver) = version else {
             return Ok(None);
         };
@@ -355,7 +420,7 @@ impl Sources<'_> {
         let cfg = ParallelConfig::default();
         let hooks = self.hooks;
         let run = || run_openai_download_inner(&ver_url, Some(ver), self.dest, hooks, cfg);
-        if saved.openai_version() == Some(ver) {
+        if already_probed || saved.openai_version() == Some(ver) {
             return run().map(Some);
         }
         let probed = interruptible(crate::cdn::probe(&ver_url, true), hooks.state, None)?;
@@ -378,8 +443,8 @@ impl Sources<'_> {
         }
     }
 
-    fn openai(&self, version: Option<&str>) -> Result<u64, AppError> {
-        if let Some(bytes) = self.try_versioned_openai(version)? {
+    fn openai(&self, version: Option<&str>, ver_probed: bool) -> Result<u64, AppError> {
+        if let Some(bytes) = self.try_versioned_openai(version, ver_probed)? {
             return Ok(bytes);
         }
         run_download_inner(

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { published } from './published-release.mjs';
+import { published, releaseHasArm64 } from './published-release.mjs';
 import { verifyChecksumsSignature } from './sign-release.mjs';
 
 const REPO = 'zktww/chatgpt-installer';
@@ -90,10 +90,9 @@ export async function stageRelease({
 
   const sumsBytes = await fetchWithRetry(`${baseUrl}/${sumsName}`, fetchImpl, 3, retryDelayMs);
   const sumsText = sumsBytes.toString('utf8');
-  const initial = parseChecksums(sumsText, [portable, setup]);
-  const hasArm64 = initial.has(arm64Portable) || initial.has(arm64Setup);
+  const hasArm64 = releaseHasArm64(version);
   const binaries = hasArm64 ? [portable, arm64Portable, setup, arm64Setup] : [portable, setup];
-  const expected = hasArm64 ? parseChecksums(sumsText, binaries) : initial;
+  const expected = parseChecksums(sumsText, binaries);
 
   const sigPromise = hasArm64
     ? fetchWithRetry(`${baseUrl}/${sigName}`, fetchImpl, 3, retryDelayMs)

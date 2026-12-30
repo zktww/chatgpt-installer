@@ -65,6 +65,81 @@ try {
         if ($case -in @('ready','ed25519-ready','timeout','invalid-backup') -and [IO.File]::ReadAllText($backup) -ne 'old') { throw 'Missing original' }
     }
     Write-Host 'Portable update file replacement and rollback checks passed.'
+
+    # Exercise setup upgrade wrapper: silent /UPDATE install, rollback relaunch, logging, and temp dir cleanup.
+    . (Join-Path $PSScriptRoot '../src-tauri/windows/setup-update.ps1')
+    $setupInstallDir = Join-Path $directory 'setup-install'
+    $null = New-Item -ItemType Directory -Path $setupInstallDir
+    $installedExe = Join-Path $setupInstallDir 'chatgpt-installer.exe'
+    $logFile = Join-Path $directory 'installer.log'
+    $oldLog = $env:CG_UPDATE_LOG
+    $env:CG_UPDATE_LOG = $logFile
+
+    function Assert-SetupSigned([string]$path) {
+        if ($env:CG_UPDATE_REQUIRE_SIGNED -eq 'no') { throw 'Assert-SetupSigned must not run in Ed25519 unsigned mode' }
+        return 'test signer'
+    }
+    function Invoke-SetupProcess([string]$setupPath, [string]$installDir) {
+        if ($installDir -ne $setupInstallDir) { throw 'Unexpected setup target directory' }
+        if ($setupCase -eq 'setup-exit-nonzero') {
+            [IO.File]::WriteAllText($installedExe, 'partial-broken')
+            return 2
+        }
+        [IO.File]::WriteAllText($installedExe, 'upgraded-setup-exe')
+        return 0
+    }
+    function Start-UpgradedSetupApp([string]$path) {
+        if ($path -ne $installedExe -or [IO.File]::ReadAllText($path) -ne 'upgraded-setup-exe') {
+            throw 'Unexpected upgraded setup launch target'
+        }
+        if ($setupCase -in @('setup-ready', 'setup-ed25519-ready')) { return }
+        if ($setupCase -eq 'setup-tampered-backup') {
+            [IO.File]::WriteAllText((Join-Path $stageDir 'previous.exe'), 'corrupt-backup')
+        }
+        throw 'Exited before readiness'
+    }
+
+    try {
+        foreach ($setupCase in @('setup-ready', 'setup-ed25519-ready', 'setup-exit-nonzero', 'setup-early-exit', 'setup-changed-download', 'setup-tampered-backup')) {
+            $script:restarted = $false
+            $old = $installedExe
+            $stageDir = Join-Path $directory ('stage-' + $setupCase)
+            $null = New-Item -ItemType Directory -Path $stageDir
+            $setupPkg = Join-Path $stageDir 'chatgpt-installer_1.11.0_x64-setup.exe'
+            [IO.File]::WriteAllText($installedExe, 'old')
+            [IO.File]::WriteAllText($setupPkg, 'verified-setup-pkg')
+            $env:CG_UPDATE_REQUIRE_SIGNED = if ($setupCase -eq 'setup-ed25519-ready') { 'no' } else { 'yes' }
+            $env:CG_UPDATE_ORIGINAL_HASH = (Get-FileHash -LiteralPath $installedExe -Algorithm SHA256).Hash
+            $env:CG_UPDATE_HASH = (Get-FileHash -LiteralPath $setupPkg -Algorithm SHA256).Hash
+            if ($setupCase -eq 'setup-changed-download') {
+                [IO.File]::WriteAllText($setupPkg, 'tampered-pkg')
+            }
+            $setupFailed = $false
+            try {
+                Install-SetupUpgrade $installedExe $setupPkg $setupInstallDir $stageDir
+            } catch {
+                $setupFailed = $true
+            }
+            $expectSuccess = $setupCase -in @('setup-ready', 'setup-ed25519-ready')
+            if ($setupFailed -eq $expectSuccess) { throw "Unexpected setup outcome for $setupCase" }
+            $expectRollbackRestart = $setupCase -in @('setup-exit-nonzero', 'setup-early-exit')
+            if ($script:restarted -ne $expectRollbackRestart) { throw "Unexpected setup rollback restart for $setupCase" }
+            $expectedInstalled = if ($expectSuccess) { 'upgraded-setup-exe' } elseif ($setupCase -eq 'setup-tampered-backup') { 'upgraded-setup-exe' } else { 'old' }
+            if ([IO.File]::ReadAllText($installedExe) -ne $expectedInstalled) {
+                throw "Incorrect installed setup binary after $setupCase"
+            }
+            if (Test-Path -LiteralPath $stageDir) {
+                throw "Temporary setup stage directory was not cleaned up for $setupCase"
+            }
+        }
+        $logged = Get-Content -LiteralPath $logFile -Raw -Encoding UTF8
+        if ($logged -notmatch '\[setup-update\].*restoring verified backup') {
+            throw 'Expected failure log entry from setup-update.ps1'
+        }
+        Write-Host 'Setup silent upgrade, rollback relaunch, logging and cleanup checks passed.'
+    } finally {
+        $env:CG_UPDATE_LOG = $oldLog
+    }
 } finally {
     $env:CG_UPDATE_ORIGINAL_HASH = $originalHash
     $env:CG_UPDATE_HASH = $updateHash

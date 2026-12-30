@@ -230,12 +230,11 @@ jobs:
     needs: [check, build-windows]
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}
     permissions:
       contents: read
       attestations: write
       id-token: write
-    outputs:
-      official-manifest-signed: ${{ steps.sign-manifest.outputs.official_key }}
     steps:
       - name: Checkout manifest signer
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -358,20 +357,17 @@ jobs:
           }
 
       - name: Sign release manifest (Ed25519)
-        id: sign-manifest
         shell: pwsh
         env:
           UPDATER_SIGNING_KEY: ${{ secrets.UPDATER_SIGNING_KEY }}
           REF_NAME: ${{ github.ref_name }}
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
-          $hasOfficialKey = -not [string]::IsNullOrWhiteSpace($env:UPDATER_SIGNING_KEY)
-          "official_key=$($hasOfficialKey.ToString().ToLower())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           if ($env:IS_TAG -eq 'true') {
             node scripts/sign-release.mjs --tag $env:REF_NAME --dir dist-release
           } else {
             $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
-            node scripts/sign-release.mjs --tag "v$ver" --dir dist-release --allow-ephemeral
+            node scripts/sign-release.mjs --tag "v$ver" --dir dist-release --ephemeral
           }
 
       - name: Upload verified release artifacts
@@ -391,8 +387,16 @@ jobs:
 
   verify-windows:
     needs: sign-and-attest
-    runs-on: windows-latest
-    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -401,6 +405,11 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
 
       - name: Download final Windows artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -411,18 +420,17 @@ jobs:
       - name: Verify EXE checksums and Ed25519 signature before execution
         shell: pwsh
         env:
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/') }}
-          HAS_OFFICIAL_SIGNATURE: ${{ needs.sign-and-attest.outputs.official-manifest-signed }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
-          if ($env:IS_TAG -eq 'true' -or $env:HAS_OFFICIAL_SIGNATURE -eq 'true') {
+          if ($env:IS_TAG -eq 'true') {
             node scripts/publish-release.mjs --verify-only
           } else {
             node scripts/publish-release.mjs --verify-checksums-only
           }
 
-      - name: Exercise final portable app and setup lifecycle
+      - name: Exercise final portable app and setup lifecycle (${{ matrix.arch }})
         shell: pwsh
-        run: ./scripts/windows-final.ps1
+        run: ./scripts/windows-final.ps1 -Architecture ${{ matrix.arch }}
 
   release:
     needs: verify-windows

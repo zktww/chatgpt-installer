@@ -7,6 +7,15 @@ if (!/^\d+\.\d+\.\d+$/.test(version) || !['signed', 'unsigned', 'unknown'].inclu
   throw new Error('Invalid published release metadata');
 }
 
+// Native Windows ARM64 binaries and Ed25519 SHA256SUMS.sig ship starting in v1.11.0.
+export function releaseHasArm64(ver) {
+  const match = String(ver || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.\d+$/);
+  if (!match) return false;
+  const maj = Number(match[1]);
+  const min = Number(match[2]);
+  return maj > 1 || (maj === 1 && min >= 11);
+}
+
 export const signing = {
   unsigned: { zh: `v${version} 的两个助手 EXE 均未附带 Windows 发布者签名。`, en: `Both v${version} helper EXEs are unsigned.` },
   signed: { zh: `v${version} 的两个助手 EXE 均已签名，请核对发布者。`, en: `Both v${version} helper EXEs are signed. Verify the publisher.` },

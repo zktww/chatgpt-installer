@@ -6,8 +6,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const RELEASE_SIGNING_PUBLIC_KEY_HEX =
-  '5241dce30b2d7135bf3686a869cc944a6c86ecc90fdc0ab3d0f93a9419ee9515';
+export const RELEASE_SIGNING_PUBLIC_KEYS_HEX = Object.freeze([
+  '39e0af8878ffd3b63757b70ed601b475d6aa957ea80a499d0fac014c585c9923',
+]);
+export const RELEASE_SIGNING_PUBLIC_KEY_HEX = RELEASE_SIGNING_PUBLIC_KEYS_HEX[0];
 
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
@@ -55,21 +57,31 @@ export function verifyChecksumsSignature({
   tag,
   sumsText,
   sigText,
-  publicKeyHex = RELEASE_SIGNING_PUBLIC_KEY_HEX,
+  publicKeyHex,
+  publicKeysHex = RELEASE_SIGNING_PUBLIC_KEYS_HEX,
 }) {
-  if (typeof publicKeyHex !== 'string' || !/^[0-9a-fA-F]{64}$/.test(publicKeyHex)) {
-    return false;
-  }
+  const keys = publicKeyHex !== undefined ? [publicKeyHex] : publicKeysHex;
+  if (!Array.isArray(keys) || keys.length === 0) return false;
   const sigHex = parseSignatureHex(sigText);
   if (!sigHex) return false;
+  let message;
   try {
-    const message = buildSignedMessage(tag, sumsText);
-    const spki = Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(publicKeyHex, 'hex')]);
-    const pubKey = createPublicKey({ key: spki, format: 'der', type: 'spki' });
-    return verify(null, message, pubKey, Buffer.from(sigHex, 'hex'));
+    message = buildSignedMessage(tag, sumsText);
   } catch {
     return false;
   }
+  const sigBuf = Buffer.from(sigHex, 'hex');
+  for (const hex of keys) {
+    if (typeof hex !== 'string' || !/^[0-9a-fA-F]{64}$/.test(hex)) continue;
+    try {
+      const spki = Buffer.concat([ED25519_SPKI_PREFIX, Buffer.from(hex, 'hex')]);
+      const pubKey = createPublicKey({ key: spki, format: 'der', type: 'spki' });
+      if (verify(null, message, pubKey, sigBuf)) return true;
+    } catch {
+      // Try next trusted key in rotation list.
+    }
+  }
+  return false;
 }
 
 export function generateEphemeralTestKeyPair() {
@@ -89,7 +101,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   };
   const tag = getFlag('--tag', process.env.RELEASE_TAG);
   const dir = getFlag('--dir', 'dist-release');
-  const allowEphemeral = args.includes('--allow-ephemeral');
+  const forceEphemeral = args.includes('--ephemeral');
   if (!tag || !/^v\d+\.\d+\.\d+$/.test(tag)) {
     throw new Error('Specify --tag vX.Y.Z (or set RELEASE_TAG)');
   }
@@ -97,20 +109,23 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const sigPath = join(dir, 'SHA256SUMS.sig');
   const sumsText = readFileSync(sumsPath, 'utf8');
 
-  let privateKeyPem = (process.env.UPDATER_SIGNING_KEY || '').trim();
-  let expectedPubHex = RELEASE_SIGNING_PUBLIC_KEY_HEX;
-  if (!privateKeyPem) {
-    if (!allowEphemeral) {
-      throw new Error('Missing UPDATER_SIGNING_KEY secret required to sign official release manifest.');
-    }
+  let privateKeyPem;
+  let verifyOpts;
+  if (forceEphemeral) {
     const ephemeral = generateEphemeralTestKeyPair();
     privateKeyPem = ephemeral.privateKeyPem;
-    expectedPubHex = ephemeral.publicKeyHex;
-    console.log('Notice: UPDATER_SIGNING_KEY not set; generated ephemeral CI self-test signature.');
+    verifyOpts = { publicKeyHex: ephemeral.publicKeyHex };
+    console.log('Notice: non-tag CI run (--ephemeral); signed with disposable keypair.');
+  } else {
+    privateKeyPem = (process.env.UPDATER_SIGNING_KEY || '').trim();
+    if (!privateKeyPem) {
+      throw new Error('Missing UPDATER_SIGNING_KEY secret required to sign official release manifest.');
+    }
+    verifyOpts = { publicKeysHex: RELEASE_SIGNING_PUBLIC_KEYS_HEX };
   }
 
   const sigText = signChecksums({ tag, sumsText, privateKeyPem });
-  if (!verifyChecksumsSignature({ tag, sumsText, sigText, publicKeyHex: expectedPubHex })) {
+  if (!verifyChecksumsSignature({ tag, sumsText, sigText, ...verifyOpts })) {
     throw new Error('Ed25519 signature verification failed against expected public key (check UPDATER_SIGNING_KEY).');
   }
   writeFileSync(sigPath, sigText, 'utf8');

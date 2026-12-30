@@ -993,4 +993,94 @@ fn versioned_openai_release_url_resumes_across_distinct_etags_and_falls_back_on_
     assert_eq!(got, 6);
     assert_eq!(fs::read(&dest_fallback).unwrap(), b"abcdef");
     fb_server.join().unwrap();
+
+    // 3. Pinned fresh download (0 bytes saved) does NOT send a duplicate HEAD probe in try_versioned_openai
+    let dest_fresh = dir.path().join("fresh-pinned.msix");
+    let (fresh_base, fresh_server) = scripted_server(vec![
+        (
+            "head /resume/codex-app-prod/releases/26.1218.14179.0/chatgpt-x64.msix",
+            "200 OK\r\nContent-Length: 6\r\nAccept-Ranges: none\r\nETag: \"ver-tag\"\r\nConnection: close\r\n\r\n",
+        ),
+        (
+            "head /resume/codex-app-prod/releases/26.1218.14179.0/chatgpt-x64.msix",
+            NO_HEAD,
+        ),
+        (
+            "get /resume/codex-app-prod/releases/26.1218.14179.0/chatgpt-x64.msix",
+            FULL,
+        ),
+    ]);
+    let fresh_rolling = format!("{fresh_base}/codex-app-prod/ChatGPT-x64.msix");
+    let mut fresh_job = source_job(&fresh_rolling, &dest_fresh, &hooks);
+    fresh_job.exact_version = Some("26.1218.14179.0");
+    let fresh_bytes = fresh_job
+        .run(
+            |_| {
+                Ok(DualSourceReport {
+                    openai: Ok(OpenAiSourceInfo {
+                        version: Some("26.1225.9999.0".into()),
+                        etag: Some("\"newer-tag\"".into()),
+                        latency_ms: 1,
+                    }),
+                    store: Ok(plan.catalog.clone()),
+                    store_latency_ms: 1,
+                })
+            },
+            &|_| panic!("must not use Store"),
+            || Ok(None),
+        )
+        .unwrap();
+    assert_eq!(fresh_bytes, 6);
+    fresh_server.join().unwrap();
+}
+
+#[test]
+fn halfway_versioned_checkpoint_finishes_across_upstream_rollout_unless_already_installed() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("halfway.msix");
+    let total = MIN_PARALLEL_BYTES;
+    let done = total - 3;
+    let part_path = dest.with_extension("part");
+    let f = File::create(&part_path).unwrap();
+    f.set_len(total).unwrap();
+    drop(f);
+    let meta = SegmentsMeta {
+        total,
+        etag: String::from("openai:26.1218.14179.0:\"ver-tag\""),
+        segments: vec![SegmentRecord {
+            start: 0,
+            cursor: done,
+            end: total,
+        }],
+    };
+    let meta_json = serde_json::to_vec(&meta).unwrap();
+    fs::write(segments_meta_path(&dest), meta_json).unwrap();
+
+    let (base, server) = scripted_server(vec![
+        (
+            "head /resume/codex-app-prod/releases/26.1218.14179.0/chatgpt-x64.msix",
+            "200 OK\r\nContent-Length: 16777216\r\nAccept-Ranges: bytes\r\nETag: \"ver-tag\"\r\nConnection: close\r\n\r\n",
+        ),
+        (
+            "head /resume/codex-app-prod/releases/26.1218.14179.0/chatgpt-x64.msix",
+            NO_HEAD,
+        ),
+        (
+            "range: bytes=16777213-",
+            "206 Partial Content\r\nContent-Range: bytes 16777213-16777215/16777216\r\nContent-Length: 3\r\nETag: \"ver-tag\"\r\nConnection: close\r\n\r\nxyz",
+        ),
+    ]);
+    let rolling_url = format!("{base}/codex-app-prod/ChatGPT-x64.msix");
+    let plan = make_store_plan(String::new(), "26.1225.9999.0", b"abcdef");
+    let state = DownloadState::default();
+    let hooks = quiet(&state);
+    let bytes = source_job(&rolling_url, &dest, &hooks)
+        .run(
+            |_| Ok(report("26.1225.9999.0", &plan)),
+            &|_| panic!("must preserve >=50% checkpoint via versioned OpenAI URL"),
+            || Ok(Some(String::from("26.1210.1.0"))),
+        )
+        .unwrap();
+    assert_eq!(bytes, total);
+    server.join().unwrap();
 }

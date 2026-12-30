@@ -499,7 +499,7 @@ test('versioned 200 downloads are immutable and stage-website-dl verifies SHA-25
   const portableBuf = Buffer.from('verified-portable-exe');
   const setupBuf = Buffer.from('verified-setup-exe');
   const sha = buf => createHash('sha256').update(buf).digest('hex');
-  const sums = `${sha(setupBuf)}  chatgpt-installer_2.4.0_x64-setup.exe\n${sha(portableBuf)}  chatgpt-installer.exe\n`;
+  const sums = `${sha(setupBuf)}  chatgpt-installer_1.10.2_x64-setup.exe\n${sha(portableBuf)}  chatgpt-installer.exe\n`;
 
   let transient = true;
   const mockFetch = async url => {
@@ -511,9 +511,19 @@ test('versioned 200 downloads are immutable and stage-website-dl verifies SHA-25
     if (url.endsWith('/chatgpt-installer.exe')) return new Response(portableBuf, { status: 200 });
     return new Response(setupBuf, { status: 200 });
   };
-  const staged = await stageRelease({ version: '2.4.0', baseDir: work, fetchImpl: mockFetch, retryDelayMs: 0 });
+  const staged = await stageRelease({ version: '1.10.2', baseDir: work, fetchImpl: mockFetch, retryDelayMs: 0 });
   assert.deepEqual(readFileSync(join(staged.targetDir, 'chatgpt-installer.exe')), portableBuf);
-  assert.deepEqual(readFileSync(join(staged.targetDir, 'chatgpt-installer_2.4.0_x64-setup.exe')), setupBuf);
+  assert.deepEqual(readFileSync(join(staged.targetDir, 'chatgpt-installer_1.10.2_x64-setup.exe')), setupBuf);
+
+  await assert.rejects(
+    () => stageRelease({
+      version: '2.4.0',
+      baseDir: work,
+      retryDelayMs: 0,
+      fetchImpl: async () => new Response(sums, { status: 200 }),
+    }),
+    /Missing chatgpt-installer-arm64\.exe/,
+  );
 
   const arm64PortableBuf = Buffer.from('verified-arm64-portable-exe');
   const arm64SetupBuf = Buffer.from('verified-arm64-setup-exe');
@@ -545,7 +555,7 @@ test('versioned 200 downloads are immutable and stage-website-dl verifies SHA-25
 
   await assert.rejects(
     () => stageRelease({
-      version: '2.4.0',
+      version: '1.10.2',
       baseDir: work,
       retryDelayMs: 0,
       fetchImpl: async url => url.endsWith('/SHA256SUMS.txt')

@@ -22,11 +22,11 @@ const PARALLEL_WORKERS: usize = 6;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(15);
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Compiled-in Ed25519 release-signing public key (32 bytes, hex).
-/// Private key lives exclusively in GitHub Actions Secret `UPDATER_SIGNING_KEY`.
-#[cfg(any(windows, test))]
-const RELEASE_SIGNING_PUBLIC_KEY_HEX: &str =
-    "5241dce30b2d7135bf3686a869cc944a6c86ecc90fdc0ab3d0f93a9419ee9515";
+/// Compiled-in Ed25519 release-signing public keys (32 bytes each, hex).
+/// Listed as an array so future key rotations can retain a retiring key during transition.
+/// Active signing private key lives exclusively in the `release` GitHub Environment (`v*` tags).
+const RELEASE_SIGNING_PUBLIC_KEYS_HEX: &[&str] =
+    &["39e0af8878ffd3b63757b70ed601b475d6aa957ea80a499d0fac014c585c9923"];
 
 static SELF_DOWNLOADING: AtomicBool = AtomicBool::new(false);
 static LAST_VERIFIED_FILE: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -154,7 +154,6 @@ fn checksum_mirror_urls(version: &str) -> [String; 2] {
     ]
 }
 
-#[cfg(windows)]
 fn signature_mirror_urls(version: &str) -> [String; 2] {
     [
         format!(
@@ -168,7 +167,6 @@ fn signature_mirror_urls(version: &str) -> [String; 2] {
     ]
 }
 
-#[cfg(any(windows, test))]
 fn decode_hex_fixed<const N: usize>(hex: &str) -> Option<[u8; N]> {
     if hex.len() != N * 2 {
         return None;
@@ -183,7 +181,6 @@ fn decode_hex_fixed<const N: usize>(hex: &str) -> Option<[u8; N]> {
     Some(out)
 }
 
-#[cfg(any(windows, test))]
 fn parse_ed25519_sig_file(sig_text: &str) -> Option<[u8; 64]> {
     if sig_text.is_empty() || sig_text.len() > 2048 {
         return None;
@@ -203,35 +200,39 @@ fn parse_ed25519_sig_file(sig_text: &str) -> Option<[u8; 64]> {
     parsed
 }
 
-#[cfg(any(windows, test))]
-fn verify_release_manifest_signature_with_key(
+fn verify_release_manifest_signature_with_keys(
     version: &str,
     sums_text: &str,
     sig_text: &str,
-    pubkey_hex: &str,
+    pubkey_hexes: &[&str],
 ) -> bool {
-    if !release_version(version) || sums_text.is_empty() || sums_text.len() > 8192 {
+    if !release_version(version)
+        || sums_text.is_empty()
+        || sums_text.len() > 8192
+        || pubkey_hexes.is_empty()
+    {
         return false;
     }
-    let Some(pubkey_bytes) = decode_hex_fixed::<32>(pubkey_hex) else {
-        return false;
-    };
     let Some(sig_bytes) = parse_ed25519_sig_file(sig_text) else {
         return false;
     };
     let normalized = sums_text.replace("\r\n", "\n");
     let message = format!("chatgpt-installer-release-v1\nv{version}\n{normalized}");
-    let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &pubkey_bytes);
-    key.verify(message.as_bytes(), &sig_bytes).is_ok()
+    pubkey_hexes.iter().any(|pubkey_hex| {
+        let Some(pubkey_bytes) = decode_hex_fixed::<32>(pubkey_hex) else {
+            return false;
+        };
+        let key = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &pubkey_bytes);
+        key.verify(message.as_bytes(), &sig_bytes).is_ok()
+    })
 }
 
-#[cfg(windows)]
 fn verify_release_manifest_signature(version: &str, sums_text: &str, sig_text: &str) -> bool {
-    verify_release_manifest_signature_with_key(
+    verify_release_manifest_signature_with_keys(
         version,
         sums_text,
         sig_text,
-        RELEASE_SIGNING_PUBLIC_KEY_HEX,
+        RELEASE_SIGNING_PUBLIC_KEYS_HEX,
     )
 }
 
@@ -453,7 +454,6 @@ fn blocked() -> AppError {
     )
 }
 
-#[cfg(windows)]
 fn signature_invalid() -> AppError {
     AppError::new(
         "UPDATE_SIGNATURE_INVALID",
@@ -823,6 +823,7 @@ fn fetch_text_from_mirrors(urls: &[String], max_bytes: u64) -> Result<String, Ap
     Err(last_err.unwrap_or_else(blocked))
 }
 
+#[cfg(test)]
 fn fetch_expected_checksum(
     checksum_urls: &[String],
     expected_filename: &str,
@@ -831,7 +832,6 @@ fn fetch_expected_checksum(
     checksum_for(&list, expected_filename).ok_or_else(blocked)
 }
 
-#[cfg(windows)]
 fn fetch_signed_expected_checksum(
     version: &str,
     expected_filename: &str,
@@ -963,6 +963,15 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
     let host_arch = AssetArch::for_host();
     let is_setup = parent.join("uninstall.exe").is_file();
     let emit_progress = make_progress_emitter(app);
+    let current_prof = profile(app);
+    let require_authenticode = if current_prof.signature_status == "valid" {
+        "yes"
+    } else if current_prof.signature_status == "unsigned" {
+        "no"
+    } else {
+        return Err(blocked());
+    };
+    let original = maintenance::sha256(&exe)?;
 
     if is_setup {
         if tempfile::NamedTempFile::new_in(parent).is_err() {
@@ -985,27 +994,24 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
             CHUNK_TIMEOUT,
             &emit_progress,
         )?;
-        let setup_script = r#"$ErrorActionPreference = 'Stop'
-$parentApp = Get-Process -Id ([int]$env:CG_UPDATE_PID) -ErrorAction SilentlyContinue
-if ($parentApp -and !$parentApp.WaitForExit(30000)) { throw 'Installer is still running' }
-if ((Get-FileHash -LiteralPath $env:CG_UPDATE_NEW -Algorithm SHA256).Hash -ne $env:CG_UPDATE_HASH) {
-    throw 'Hash mismatch'
-}
-$proc = Start-Process -FilePath $env:CG_UPDATE_NEW -ArgumentList ('/S /D=' + $env:CG_UPDATE_DIR) -Wait -PassThru
-if ($proc.ExitCode -ne 0 -or !(Test-Path -LiteralPath $env:CG_UPDATE_OLD -PathType Leaf)) {
-    throw 'Silent setup upgrade failed'
-}
-Start-Process -FilePath $env:CG_UPDATE_OLD
-Remove-Item -LiteralPath $env:CG_UPDATE_STAGE_DIR -Recurse -Force -ErrorAction SilentlyContinue"#;
+        let setup_script = concat!(
+            include_str!("../windows/setup-update.ps1"),
+            "\nInvoke-SetupUpdate"
+        );
         let stage_dir = dir.keep();
+        let log_path = data_dir.join("installer.log");
         let mut cmd = Command::new(ps::powershell_exe());
         cmd.env_remove("PSModulePath")
+            .env_remove("CG_INSTALLER_READY")
             .env("CG_UPDATE_PID", std::process::id().to_string())
+            .env("CG_UPDATE_REQUIRE_SIGNED", require_authenticode)
+            .env("CG_UPDATE_ORIGINAL_HASH", &original)
             .env("CG_UPDATE_NEW", &setup_exe)
             .env("CG_UPDATE_HASH", &expected)
             .env("CG_UPDATE_DIR", parent)
             .env("CG_UPDATE_OLD", &exe)
             .env("CG_UPDATE_STAGE_DIR", &stage_dir)
+            .env("CG_UPDATE_LOG", &log_path)
             .args(["-NoProfile", "-NonInteractive", "-Command", setup_script])
             .creation_flags(ps::NO_WINDOW)
             .spawn()
@@ -1018,20 +1024,10 @@ Remove-Item -LiteralPath $env:CG_UPDATE_STAGE_DIR -Recurse -Force -ErrorAction S
         return Ok(());
     }
 
-    let current_prof = profile(app);
-    let require_authenticode = if current_prof.signature_status == "valid" {
-        "yes"
-    } else if current_prof.signature_status == "unsigned" {
-        "no"
-    } else {
-        return Err(blocked());
-    };
-
     let script = concat!(
         include_str!("../windows/portable-update.ps1"),
         "\nInvoke-PortableUpdate"
     );
-    let original = maintenance::sha256(&exe)?;
     let make_command = || {
         let mut cmd = Command::new(ps::powershell_exe());
         cmd.env_remove("PSModulePath")
@@ -1132,7 +1128,7 @@ pub async fn download_self_update(
         let host_arch = AssetArch::for_host();
         let asset_kind = AssetKind::parse(&kind).ok_or_else(blocked)?;
         let upstream_name = asset_kind.upstream_filename_for(&version, host_arch);
-        let expected = fetch_expected_checksum(&checksum_mirror_urls(&version), &upstream_name)?;
+        let expected = fetch_signed_expected_checksum(&version, &upstream_name)?;
         let dir = resolve_self_update_dir(&app)?;
         let filename = asset_kind.saved_filename_for(&version, host_arch);
         let dest = dir.join(&filename);
@@ -1297,29 +1293,46 @@ mod tests {
             "untrusted comment: chatgpt-installer release signature v1.11.0\ned25519:{sig_hex}\n"
         );
 
-        assert!(super::verify_release_manifest_signature_with_key(
-            "1.11.0", &sums, &sig_file, pubkey
+        assert!(super::verify_release_manifest_signature_with_keys(
+            "1.11.0",
+            &sums,
+            &sig_file,
+            &[pubkey]
+        ));
+        // Multi-key rotation array accepts signature matching a secondary retiring key
+        let other_key = "0000000000000000000000000000000000000000000000000000000000000000";
+        assert!(super::verify_release_manifest_signature_with_keys(
+            "1.11.0",
+            &sums,
+            &sig_file,
+            &[other_key, pubkey]
         ));
         // CRLF line endings normalize cleanly
-        assert!(super::verify_release_manifest_signature_with_key(
+        assert!(super::verify_release_manifest_signature_with_keys(
             "1.11.0",
             &sums.replace('\n', "\r\n"),
             &sig_file,
-            pubkey
+            &[pubkey]
         ));
         // Version downgrade / cross-version replay must fail
-        assert!(!super::verify_release_manifest_signature_with_key(
-            "1.11.1", &sums, &sig_file, pubkey
+        assert!(!super::verify_release_manifest_signature_with_keys(
+            "1.11.1",
+            &sums,
+            &sig_file,
+            &[pubkey]
         ));
         // Tampered checksum must fail
-        assert!(!super::verify_release_manifest_signature_with_key(
+        assert!(!super::verify_release_manifest_signature_with_keys(
             "1.11.0",
             &sums.replace('a', "c"),
             &sig_file,
-            pubkey
+            &[pubkey]
         ));
-        // Production public key must decode to 32 valid bytes
-        assert!(super::decode_hex_fixed::<32>(super::RELEASE_SIGNING_PUBLIC_KEY_HEX).is_some());
+        // All production public keys must decode to 32 valid bytes
+        assert!(!super::RELEASE_SIGNING_PUBLIC_KEYS_HEX.is_empty());
+        for hex in super::RELEASE_SIGNING_PUBLIC_KEYS_HEX {
+            assert!(super::decode_hex_fixed::<32>(hex).is_some());
+        }
     }
 
     #[test]

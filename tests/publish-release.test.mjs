@@ -8,6 +8,7 @@ import { basename, join } from 'node:path';
 import test from 'node:test';
 import { publish, verifyBundle } from '../scripts/publish-release.mjs';
 import {
+  RELEASE_SIGNING_PUBLIC_KEYS_HEX,
   RELEASE_SIGNING_PUBLIC_KEY_HEX,
   generateEphemeralTestKeyPair,
   signChecksums,
@@ -139,6 +140,24 @@ test('local mismatches, malformed lists, forged signatures and duplicate entries
   const signed = signChecksums({ tag: 'v1.11.0', sumsText, privateKeyPem: testKeys.privateKeyPem });
   assert.equal(verifyChecksumsSignature({ tag: 'v1.11.0', sumsText, sigText: signed, publicKeyHex: testKeys.publicKeyHex }), true);
   assert.equal(verifyChecksumsSignature({ tag: 'v1.11.1', sumsText, sigText: signed, publicKeyHex: testKeys.publicKeyHex }), false);
+  const rotatedKeys = generateEphemeralTestKeyPair();
+  assert.equal(verifyChecksumsSignature({
+    tag: 'v1.11.0',
+    sumsText,
+    sigText: signed,
+    publicKeysHex: [rotatedKeys.publicKeyHex, testKeys.publicKeyHex],
+  }), true);
+});
+
+test('Rust self-updater, JS release signer and SECURITY.md keep identical Ed25519 public keys', () => {
+  const rustSrc = readFileSync(new URL('../src-tauri/src/self_update.rs', import.meta.url), 'utf8');
+  const block = rustSrc.match(/const RELEASE_SIGNING_PUBLIC_KEYS_HEX:\s*&\[&str\]\s*=\s*&\[([\s\S]*?)\];/);
+  assert.ok(block, 'Missing RELEASE_SIGNING_PUBLIC_KEYS_HEX in src-tauri/src/self_update.rs');
+  const rustKeys = [...block[1].matchAll(/"([0-9a-f]{64})"/g)].map(m => m[1]);
+  assert.ok(rustKeys.length >= 1);
+  assert.deepEqual(rustKeys, [...RELEASE_SIGNING_PUBLIC_KEYS_HEX]);
+  const securityDoc = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
+  assert.ok(securityDoc.includes(RELEASE_SIGNING_PUBLIC_KEY_HEX), 'Document active public key in SECURITY.md');
 });
 
 test('network errors and ambiguous release state never trigger writes', t => {
