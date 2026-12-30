@@ -80,7 +80,8 @@ function Invoke-PortableUpdate {
     }
     Assert-Update $old $new
     if ($env:CG_UPDATE_APPLY -ne 'yes') { return }
-    $parentApp = Get-Process -Id ([int]$env:CG_UPDATE_PID) -ErrorAction SilentlyContinue
+    $pidNum = [int]$env:CG_UPDATE_PID
+    $parentApp = if ($pidNum -gt 4) { Get-Process -Id $pidNum -ErrorAction SilentlyContinue } else { $null }
     if ($parentApp -and !$parentApp.WaitForExit(30000)) { throw 'Installer is still running' }
     Install-Replacement $old $new
     $backupDir = Split-Path -Parent $new

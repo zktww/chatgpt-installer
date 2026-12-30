@@ -79,7 +79,7 @@ try {
     $env:CG_UPDATE_OLD = $old
     $env:CG_UPDATE_NEW = $stagedPortableNew
     $env:CG_UPDATE_APPLY = 'yes'
-    $env:CG_UPDATE_PID = '0'
+    $env:CG_UPDATE_PID = '99999999'
     Invoke-PortableUpdate
     if (Test-Path -LiteralPath $portableBackupDir) {
         throw 'Invoke-PortableUpdate left ChatGPT-Installer-backup-* behind after successful readiness'
