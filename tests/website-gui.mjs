@@ -32,8 +32,7 @@ export async function checkWebsite(browser) {
     // Never send requests outside the fixture or write to the system clipboard.
     const serveFixture = route => {
       const url = new URL(route.request().url());
-      if (delayAnalytics && (url.pathname === '/_vercel/insights/script.js' ||
-        url.hostname === 'www.googletagmanager.com')) {
+      if (delayAnalytics && url.hostname === 'www.googletagmanager.com') {
         pausedScripts.push(route);
         return;
       }
@@ -163,8 +162,7 @@ export async function checkWebsite(browser) {
         ];
         assert.deepEqual(await page.evaluate(() => window.dataLayer.filter(e => e[0] === 'event')
           .map(e => [e[1], e[2]])), events);
-        assert.equal(await page.evaluate(() => window.vaq?.length ?? 0), 0);
-        assert.equal(pausedScripts.length, 2);
+        assert.equal(pausedScripts.length, 1);
         await Promise.all(pausedScripts.splice(0).map(route => route.abort()));
         await page.waitForLoadState('load');
 

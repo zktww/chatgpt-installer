@@ -80,7 +80,6 @@ ${alternate(slug).map(a => '  <link ' + a + '>').join('\n')}
     gtag('config', 'G-EZ3T142P8H');
   </script>
   <script src="/app.js" defer></script>
-  <script async fetchpriority="low" src="/_vercel/insights/script.js"></script>
   <script async fetchpriority="low" src="https://www.googletagmanager.com/gtag/js?id=G-EZ3T142P8H"></script>
 </head>
 <body class="guide-page">

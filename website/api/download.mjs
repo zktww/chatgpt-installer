@@ -57,7 +57,7 @@ async function handle(request) {
         ...(partial && range && { Range: range }),
         ...(partial && ifRange && { 'If-Range': ifRange }),
       },
-      ...(!(partial && range) && {
+      ...((version || !(partial && range)) && {
         cf: {
           cacheEverything: true,
           cacheTtlByStatus: { '200-299': version ? 31536000 : 300, '404': 60, '500-599': 0 },

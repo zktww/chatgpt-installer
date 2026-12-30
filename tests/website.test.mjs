@@ -45,6 +45,8 @@ test('versioned proxies use the same release and preserve range headers', async 
     assert.equal(url, 'https://github.com/zktww/chatgpt-installer/releases/download/v2.3.4/' + name);
     assert.equal(init.headers.Range, 'bytes=1-2');
     assert.equal(init.headers['If-Range'], '"tag"');
+    assert.equal(init.cf?.cacheEverything, true);
+    assert.equal(init.cf?.cacheTtlByStatus?.['200-299'], 31536000);
     assert.equal(response.headers.get('content-range'), 'bytes 1-2/3');
     assert.equal(response.headers.get('cache-control'), 'no-store');
   }
@@ -324,11 +326,13 @@ test('both site translations keep release sync markers without claiming live dat
     assert.deepEqual(labels.map(m => m[1]), ['v' + version, 'v' + version]);
     assert.doesNotMatch(html, /data-official-ver>v\d/);
     assert.match(html, /class="live-dot"[^>]* hidden>/);
-    assert.match(html, /src="\/_vercel\/insights\/script\.js"/);
+    assert.doesNotMatch(html, /src="\/_vercel\/insights\/script\.js"/);
+    assert.match(html, /Invoke-RestMethod 'https:\/\/installer\.zktww\.cn\/api\/latest\?installer=1'/);
 
     assert.match(faq.mainEntity[0].acceptedAnswer.text, /Google Analytics/);
-    assert.match(faq.mainEntity[0].acceptedAnswer.text, /Vercel Web Analytics/);
-    assert.match(html, /<p>[^<]*Google Analytics[^<]*Vercel Web Analytics/);
+    assert.doesNotMatch(faq.mainEntity[0].acceptedAnswer.text, /Vercel Web Analytics/);
+    assert.match(html, /<p>[^<]*Google Analytics/);
+    assert.doesNotMatch(html, /Vercel Web Analytics/);
   }
 });
 
@@ -683,7 +687,11 @@ test('Cloudflare Worker serves APIs, staged and dynamic downloads, IndexNow, red
   const unversionedDl = await worker.fetch(request('/dl/chatgpt-installer.exe'), {});
   assert.equal(unversionedDl.status, 200);
   assert.equal(unversionedDl.headers.get('cache-control'), 'public, max-age=0, s-maxage=300, must-revalidate');
+  assert.equal(unversionedDl.headers.get('cloudflare-cdn-cache-control'), 'max-age=300, stale-while-revalidate=3600');
   assert.equal(await unversionedDl.text(), 'portable-exe');
+
+  const wranglerCfg = JSON.parse(readFileSync(new URL('../website/wrangler.jsonc', import.meta.url), 'utf8'));
+  assert.equal(wranglerCfg.assets, undefined, 'Keep wrangler.jsonc script-only so main HTML pushes auto-sync');
 
   // Unversioned setup download falls back to published-release.json when redirect lookup is throttled
   t.mock.method(globalThis, 'fetch', async url => {

@@ -53,7 +53,6 @@
 
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
-  <script async fetchpriority="low" src="/_vercel/insights/script.js"></script>
   <script async fetchpriority="low" src="https://www.googletagmanager.com/gtag/js?id=G-EZ3T142P8H"></script>
 
   <script type="application/ld+json">
@@ -96,7 +95,7 @@
             "name": "Is this an official OpenAI tool? Does it collect data?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It compares OpenAI CDN and Microsoft Store to download the newer official ChatGPT MSIX directly and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile links use a common source label. We count guide clicks, sharing actions, link opens and download clicks without recording recipients or message contents."
+              "text": "This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It compares OpenAI CDN and Microsoft Store to download the newer official ChatGPT MSIX directly and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile links use a common source label. We count guide clicks, sharing actions, link opens and download clicks without recording recipients or message contents."
             }
           },
           {
@@ -533,8 +532,8 @@
         <div class="cmd">
           <div class="cmd-row">
             <span class="cmd-label">PowerShell</span>
-            <code>$v=(Invoke-RestMethod 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest').tag_name; if($v -notmatch '^v\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b="https://github.com/zktww/chatgpt-installer/releases/download/$v"; $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL "$b/chatgpt-installer.exe" -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL "$b/SHA256SUMS.txt"; if($LASTEXITCODE -eq 0 -and $s -contains "$((Get-FileHash $f).Hash)  chatgpt-installer.exe"){Start-Process $f}else{throw 'SHA-256 verification failed'}</code>
-            <button type="button" class="copy-btn" data-copy="$v=(Invoke-RestMethod 'https://api.github.com/repos/zktww/chatgpt-installer/releases/latest').tag_name; if($v -notmatch '^v\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b=&quot;https://github.com/zktww/chatgpt-installer/releases/download/$v&quot;; $f=&quot;$env:TEMP\chatgpt-installer.exe&quot;; curl.exe -fL &quot;$b/chatgpt-installer.exe&quot; -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL &quot;$b/SHA256SUMS.txt&quot;; if($LASTEXITCODE -eq 0 -and $s -contains &quot;$((Get-FileHash $f).Hash)  chatgpt-installer.exe&quot;){Start-Process $f}else{throw 'SHA-256 verification failed'}" data-done="Copied" data-toast="Copied SHA-256 verified PowerShell command">Copy</button>
+            <code>$v=(Invoke-RestMethod 'https://installer.zktww.cn/api/latest?installer=1').version; if($v -notmatch '^\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b='https://installer.zktww.cn/dl'; $f="$env:TEMP\chatgpt-installer.exe"; curl.exe -fL "$b/chatgpt-installer.exe?version=$v" -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL "$b/SHA256SUMS.txt?version=$v"; if($LASTEXITCODE -eq 0 -and $s -contains "$((Get-FileHash $f).Hash)  chatgpt-installer.exe"){Start-Process $f}else{throw 'SHA-256 verification failed'}</code>
+            <button type="button" class="copy-btn" data-copy="$v=(Invoke-RestMethod 'https://installer.zktww.cn/api/latest?installer=1').version; if($v -notmatch '^\d+\.\d+\.\d+$'){throw 'Release unavailable'}; $b='https://installer.zktww.cn/dl'; $f=&quot;$env:TEMP\chatgpt-installer.exe&quot;; curl.exe -fL &quot;$b/chatgpt-installer.exe?version=$v&quot; -o $f; if($LASTEXITCODE -ne 0){throw 'Download failed'}; $s=curl.exe -fsSL &quot;$b/SHA256SUMS.txt?version=$v&quot;; if($LASTEXITCODE -eq 0 -and $s -contains &quot;$((Get-FileHash $f).Hash)  chatgpt-installer.exe&quot;){Start-Process $f}else{throw 'SHA-256 verification failed'}" data-done="Copied" data-toast="Copied SHA-256 verified PowerShell command">Copy</button>
           </div>
           <div class="cmd-row">
             <span class="cmd-label">WinGet</span>
@@ -557,7 +556,7 @@
         <div class="faq">
           <details open>
             <summary>Is this an official OpenAI tool? Does it collect data?</summary>
-            <p>This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It compares OpenAI CDN and Microsoft Store to download the newer official ChatGPT MSIX directly and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics and Vercel Web Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile links use a common source label. We count guide clicks, sharing actions, link opens and download clicks without recording recipients or message contents.</p>
+            <p>This independent MIT-licensed project is unaffiliated with OpenAI. The desktop installer has no telemetry. It compares OpenAI CDN and Microsoft Store to download the newer official ChatGPT MSIX directly and verifies the package locally. Optional installer update checks contact installer.zktww.cn with GitHub Releases as a fallback. This website uses Google Analytics to measure visits. Google Analytics also records download clicks, language changes and copy actions, including successful copies and manual fallbacks. Copy events exclude clipboard contents. Mobile links use a common source label. We count guide clicks, sharing actions, link opens and download clicks without recording recipients or message contents.</p>
           </details>
           <details>
             <summary>Which download should I choose? Can I use it on ARM64?</summary>

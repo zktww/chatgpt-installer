@@ -244,7 +244,10 @@ export default {
           ? await handleDownloadHead(proxiedReq)
           : await handleDownloadGet(proxiedReq);
         const extraHeaders = dlRoute && requestedVersion === null && res.status === 200 && !request.headers.get('range')
-          ? { 'Cache-Control': 'public, max-age=0, s-maxage=300, must-revalidate' }
+          ? {
+            'Cache-Control': 'public, max-age=0, s-maxage=300, must-revalidate',
+            'Cloudflare-CDN-Cache-Control': 'max-age=300, stale-while-revalidate=3600',
+          }
           : null;
         return withSecurityHeaders(res, extraHeaders);
       }

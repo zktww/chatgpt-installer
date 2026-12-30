@@ -2,7 +2,7 @@
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "chatgpt-installer-site",
   "main": "./worker.mjs",
-  "compatibility_date": "2026-12-29",
+  "compatibility_date": "2026-12-30",
   "compatibility_flags": ["nodejs_compat"],
   "cache": {
     "enabled": true
@@ -13,17 +13,6 @@
       "custom_domain": true
     }
   ],
-  "assets": {
-    "directory": ".",
-    "binding": "ASSETS",
-    "html_handling": "auto-trailing-slash",
-    "not_found_handling": "none",
-    "run_worker_first": [
-      "/api/*",
-      "/dl/*",
-      "/_vercel/*"
-    ]
-  },
   "observability": {
     "enabled": true,
     "logs": {
