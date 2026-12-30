@@ -57,12 +57,11 @@ fn only_unpinned_downloads_without_checkpoints_use_a_grace_period() {
     ] {
         job.probe_mode = initial;
         job.exact_version = pinned;
-        let err = job
-            .select(|mode| {
-                assert_eq!(mode, expected);
-                Err(AppError::network("test"))
-            })
-            .unwrap_err();
+        let probe = |mode| {
+            assert_eq!(mode, expected);
+            Err(AppError::network("test"))
+        };
+        let err = job.select(probe, &mut || Ok(None)).unwrap_err();
         assert_eq!(err.code, "NETWORK_ERROR");
     }
 }
