@@ -213,7 +213,10 @@ impl Sources<'_> {
                         || self.exact_version.is_none()
                         || progress.openai_version().is_some()
                 });
-            return Ok((select_for_download(&report, current_lang(), resumable), false));
+            return Ok((
+                select_for_download(&report, current_lang(), resumable),
+                false,
+            ));
         }
         Err(AppError::new(
             "NETWORK_ERROR",
