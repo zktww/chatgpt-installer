@@ -972,10 +972,7 @@ async fn fetch_sfs_plan_once(
             sel_resp.status().as_u16()
         )));
     }
-    let sel_body = sel_resp
-        .text()
-        .await
-        .map_err(|e| AppError::request(&e))?;
+    let sel_body = sel_resp.text().await.map_err(|e| AppError::request(&e))?;
     let sfs_ver = parse_sfs_select_version(&sel_body)?;
 
     let files_url = format!(
@@ -995,10 +992,7 @@ async fn fetch_sfs_plan_once(
             files_resp.status().as_u16()
         )));
     }
-    let files_body = files_resp
-        .text()
-        .await
-        .map_err(|e| AppError::request(&e))?;
+    let files_body = files_resp.text().await.map_err(|e| AppError::request(&e))?;
     match_sfs_download_plan(&files_body, catalog)
 }
 
@@ -1551,8 +1545,16 @@ mod tests {
             ),
         ];
         for (detail, want_zh, want_en) in cases {
-            assert_eq!(concise_error_reason(&zh(detail), Lang::Zh), want_zh, "{detail}");
-            assert_eq!(concise_error_reason(&en(detail), Lang::En), want_en, "{detail}");
+            assert_eq!(
+                concise_error_reason(&zh(detail), Lang::Zh),
+                want_zh,
+                "{detail}"
+            );
+            assert_eq!(
+                concise_error_reason(&en(detail), Lang::En),
+                want_en,
+                "{detail}"
+            );
         }
         assert_eq!(
             concise_error_reason("微软商店目录中未找到匹配的正式版安装包 x64", Lang::Zh),

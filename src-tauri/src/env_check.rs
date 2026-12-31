@@ -880,9 +880,15 @@ mod tests {
         let zh = evaluate_dual_network(Lang::Zh, &oa_only).detail;
         assert!(zh.contains("Microsoft Store 连接超时"), "{zh}");
         let en = evaluate_dual_network(Lang::En, &st_only).detail;
-        assert!(en.contains("OpenAI CDN HTTP 503, using Microsoft Store"), "{en}");
+        assert!(
+            en.contains("OpenAI CDN HTTP 503, using Microsoft Store"),
+            "{en}"
+        );
         let down = evaluate_dual_network(Lang::Zh, &neither).detail;
-        assert!(down.contains("OpenAI CDN HTTP 503；Microsoft Store 连接超时"), "{down}");
+        assert!(
+            down.contains("OpenAI CDN HTTP 503；Microsoft Store 连接超时"),
+            "{down}"
+        );
     }
 
     #[test]
