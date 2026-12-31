@@ -1062,6 +1062,7 @@ fn stage(app: &AppHandle, version: &str) -> Result<(), AppError> {
             .env("CG_UPDATE_PID", std::process::id().to_string())
             .env("CG_UPDATE_REQUIRE_SIGNED", require_authenticode)
             .env("CG_UPDATE_ORIGINAL_HASH", &original)
+            .env("CG_UPDATE_OLD_VERSION", env!("CARGO_PKG_VERSION"))
             .env("CG_UPDATE_NEW", &setup_exe)
             .env("CG_UPDATE_HASH", &expected)
             .env("CG_UPDATE_DIR", parent)

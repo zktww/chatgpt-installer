@@ -70,6 +70,16 @@ if ($setupResult.ExitCode -ne 0 -or !(Test-Path -LiteralPath $installed -PathTyp
 }
 try {
     Test-InstallerApp $installed 'setup'
+    if ($Architecture -eq 'x64') {
+        $sameArchUpgrade = Start-Process -FilePath $activeSetup -ArgumentList "/UPDATE /S /D=$target" -Wait -PassThru
+        if ($sameArchUpgrade.ExitCode -ne 0 -or !(Test-Path -LiteralPath $installed -PathType Leaf) -or
+            !(Test-Path -LiteralPath $uninstaller -PathType Leaf) -or
+            (Get-PeMachine $installed) -ne 0x8664) {
+            throw 'In-place x64 -> x64 NSIS /UPDATE upgrade failed'
+        }
+        Test-InstallerApp $installed 'setup'
+        Write-Host 'Verified x64 -> x64 in-place NSIS /UPDATE upgrade.'
+    }
 } finally {
     $removed = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
     if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $installed)) {

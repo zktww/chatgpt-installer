@@ -1073,7 +1073,13 @@ fn halfway_versioned_checkpoint_finishes_across_upstream_rollout_unless_already_
     let plan = make_store_plan(String::new(), "26.1225.9999.0", b"abcdef");
     let state = DownloadState::default();
     let hooks = quiet(&state);
-    let bytes = source_job(&rolling_url, &dest, &hooks)
+    let reported_newer = Mutex::new(None);
+    let mut halfway_job = source_job(&rolling_url, &dest, &hooks);
+    let capture = |src: DownloadSource<'_>| {
+        *reported_newer.lock().unwrap() = src.newer_available.map(str::to_owned);
+    };
+    halfway_job.on_source = &capture;
+    let bytes = halfway_job
         .run(
             |_| Ok(report("26.1225.9999.0", &plan)),
             &|_| panic!("must preserve >=50% checkpoint via versioned OpenAI URL"),
@@ -1081,6 +1087,10 @@ fn halfway_versioned_checkpoint_finishes_across_upstream_rollout_unless_already_
         )
         .unwrap();
     assert_eq!(bytes, total);
+    assert_eq!(
+        reported_newer.lock().unwrap().as_deref(),
+        Some("26.1225.9999.0")
+    );
     server.join().unwrap();
 
     // Single-stream .part with 9 MiB out of 24 MiB (<50%, even though file_len == bytes >= 8 MiB)

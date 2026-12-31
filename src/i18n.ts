@@ -165,6 +165,8 @@ const zh = {
     retryNote: '连接中断，正在自动恢复。你也可以暂停，稍后继续。',
     restartNote: '安装包版本、文件范围或分片记录无法匹配。为避免拼错文件，将从头下载。',
     fallbackNote: '单连接下载只能复用从文件开头连续保存的数据。',
+    preservingNote: (savedVer: string, newerVer: string) =>
+      `已保留过半下载进度，先完成 v${savedVer} 安装，之后可再更新至 v${newerVer}。`,
     progressAria: '安装包下载进度',
     etaSec: (s: number) => `剩余约 ${s} 秒`,
     etaMin: (m: number) => `剩余约 ${m} 分钟`,
@@ -343,6 +345,7 @@ const zh = {
 
   notices: {
     updateRestored: '新版安装助手未能启动，已恢复旧版。可以继续使用，稍后再到发布页查看更新。',
+    updateAborted: '更新包校验未通过，已取消升级，当前版本未做任何改动。',
     dirSaved: '下载目录已保存',
     autoOffSaved: '已关闭定时检查',
     autoOnSaved: '已保存自动更新设置',
@@ -507,6 +510,8 @@ const en: Messages = {
     retryNote: 'Connection interrupted. Recovery is automatic. You can also pause and resume later.',
     restartNote: 'The version, byte range or checkpoint did not match. Restarting avoids mixing incompatible data.',
     fallbackNote: 'A single connection can reuse only the continuous data from the start of the file.',
+    preservingNote: (savedVer: string, newerVer: string) =>
+      `Finishing your >50% saved download (v${savedVer}) first; you can update to v${newerVer} once installed.`,
     progressAria: 'Package download progress',
     etaSec: (s: number) => `~${s}s left`,
     etaMin: (m: number) => `~${m}m left`,
@@ -685,6 +690,7 @@ const en: Messages = {
 
   notices: {
     updateRestored: 'The new installer failed to start. The previous version was restored. You can keep using it and check Releases later.',
+    updateAborted: 'Update verification failed. Upgrade was cancelled and your current version was not modified.',
     dirSaved: 'Download folder saved',
     autoOffSaved: 'Scheduled check disabled',
     autoOnSaved: 'Auto-update preference saved',

@@ -1359,3 +1359,23 @@ test('in-app self-update download tracks progress, guards permissions and reveal
   assert.equal(await adminHarness.installer.downloadSelfUpdate('1.9.1', 'portable'), null);
   assert.ok(!adminHarness.calls.some((c) => c.name === 'download_self_update'));
 });
+
+test('update_aborted shows non-destructive cancellation notice and download-source carries newer_available', async () => {
+  const { installer, emit } = createMockHarness({
+    start_download: () => new Promise(() => {}),
+  }, { update_aborted: true, effective_lang: 'zh' });
+  await installer.start();
+  await tick();
+  assert.match(installer.getSnapshot().notice?.text ?? '', /当前版本未做任何改动/);
+
+  await installer.checkEnvironment();
+  installer.enterDownload();
+  await tick();
+  emit('download-source', {
+    source: 'openai',
+    version: '26.1218.14179.0',
+    cached: false,
+    newer_available: '26.1225.9999.0',
+  });
+  assert.equal(installer.getSnapshot().download.newer_available, '26.1225.9999.0');
+});

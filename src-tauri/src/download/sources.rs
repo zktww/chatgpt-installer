@@ -27,6 +27,15 @@ pub(super) struct DownloadSource<'a> {
     pub source: PackageSource,
     pub version: &'a str,
     pub cached: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newer_available: Option<&'a str>,
+}
+
+#[derive(Debug)]
+pub(super) struct SelectOutcome {
+    pub remote: SelectedRemote,
+    pub ver_probed: bool,
+    pub newer_available: Option<String>,
 }
 
 fn can_switch(error: &AppError, dest: &Path, failed: PackageSource) -> Result<bool, AppError> {
@@ -97,7 +106,7 @@ impl Sources<'_> {
         progress: &Checkpoint,
         report: &DualSourceReport,
         installed: &mut dyn FnMut() -> Result<Option<String>, AppError>,
-    ) -> Result<Option<SelectedRemote>, AppError> {
+    ) -> Result<Option<(SelectedRemote, String)>, AppError> {
         let Some(saved_ver) = progress.openai_version() else {
             return Ok(None);
         };
@@ -114,15 +123,25 @@ impl Sources<'_> {
             .as_ref()
             .ok()
             .and_then(|i| i.version.as_deref())
-            .is_some_and(|v| cmp_versions(v, saved_ver).is_some_and(|o| o.is_gt()));
+            .filter(|v| cmp_versions(v, saved_ver).is_some_and(|o| o.is_gt()));
         let st_newer = report
             .store
             .as_ref()
             .ok()
-            .is_some_and(|s| cmp_versions(&s.version, saved_ver).is_some_and(|o| o.is_gt()));
-        if !oa_newer && !st_newer {
-            return Ok(None);
-        }
+            .map(|s| s.version.as_str())
+            .filter(|v| cmp_versions(v, saved_ver).is_some_and(|o| o.is_gt()));
+        let newest = match (oa_newer, st_newer) {
+            (Some(oa), Some(st)) => {
+                if cmp_versions(st, oa).is_some_and(|o| o.is_gt()) {
+                    st
+                } else {
+                    oa
+                }
+            }
+            (Some(oa), None) => oa,
+            (None, Some(st)) => st,
+            (None, None) => return Ok(None),
+        };
         let upgrades_local = match installed() {
             Ok(None) => true,
             Ok(Some(local)) => cmp_versions(saved_ver, &local).is_some_and(|o| o.is_gt()),
@@ -147,10 +166,10 @@ impl Sources<'_> {
             return Ok(None);
         }
         (self.hooks.on_log)(&format!(
-            "[download] preserving >=50% checkpoint ({} / {} bytes) for v{saved_ver}",
+            "[download] preserving >=50% checkpoint ({} / {} bytes) for v{saved_ver} (latest v{newest})",
             progress.bytes, meta.length
         ));
-        Ok(Some(SelectedRemote::Versioned {
+        let remote = SelectedRemote::Versioned {
             source: PackageSource::OpenAi,
             version: saved_ver.to_owned(),
             degraded: None,
@@ -160,14 +179,15 @@ impl Sources<'_> {
                 etag: meta.etag,
                 latency_ms: meta.latency_ms,
             }),
-        }))
+        };
+        Ok(Some((remote, newest.to_owned())))
     }
 
     fn select(
         &self,
         mut probe: impl FnMut(ProbeMode) -> Result<DualSourceReport, AppError>,
         installed: &mut dyn FnMut() -> Result<Option<String>, AppError>,
-    ) -> Result<(SelectedRemote, bool), AppError> {
+    ) -> Result<SelectOutcome, AppError> {
         let progress = checkpoint(self.dest)?;
         let saved = progress.source();
         for attempt in 0..=2 {
@@ -225,12 +245,20 @@ impl Sources<'_> {
             if let Some(want) = self.exact_version {
                 let st_copy = report.store.as_ref().ok().cloned();
                 if let Some(pinned) = self.probe_pinned_openai_release(want, oa_version, st_copy)? {
-                    return Ok((pinned, true));
+                    return Ok(SelectOutcome {
+                        remote: pinned,
+                        ver_probed: true,
+                        newer_available: None,
+                    });
                 }
-            } else if let Some(kept) =
+            } else if let Some((kept, newest)) =
                 self.preserve_halfway_checkpoint(&progress, &report, installed)?
             {
-                return Ok((kept, true));
+                return Ok(SelectOutcome {
+                    remote: kept,
+                    ver_probed: true,
+                    newer_available: Some(newest),
+                });
             }
             let resumable = progress
                 .resumable_source(oa_version, etag)
@@ -239,10 +267,11 @@ impl Sources<'_> {
                         || self.exact_version.is_none()
                         || progress.openai_version().is_some()
                 });
-            return Ok((
-                select_for_download(&report, current_lang(), resumable),
-                false,
-            ));
+            return Ok(SelectOutcome {
+                remote: select_for_download(&report, current_lang(), resumable),
+                ver_probed: false,
+                newer_available: None,
+            });
         }
         Err(AppError::new(
             "NETWORK_ERROR",
@@ -263,7 +292,11 @@ impl Sources<'_> {
         resolve: &ResolvePlan<'_>,
         mut installed: impl FnMut() -> Result<Option<String>, AppError>,
     ) -> Result<u64, AppError> {
-        let (selected, ver_probed) = self.select(&mut probe, &mut installed)?;
+        let SelectOutcome {
+            remote: selected,
+            ver_probed,
+            newer_available,
+        } = self.select(&mut probe, &mut installed)?;
         if self.probe_mode == ProbeMode::Interactive && self.exact_version.is_none() {
             if let Some(bytes) = self.reuse_current_package(&selected)? {
                 return Ok(bytes);
@@ -285,6 +318,7 @@ impl Sources<'_> {
                     source: PackageSource::OpenAi,
                     version: &version,
                     cached: false,
+                    newer_available: newer_available.as_deref(),
                 });
                 self.openai_or_store(Some(&version), ver_probed, store_entry, probe, resolve)
             }
@@ -339,6 +373,7 @@ impl Sources<'_> {
                     source: PackageSource::OpenAi,
                     version: &candidate,
                     cached: cached.is_some(),
+                    newer_available: None,
                 });
                 cached.map_or_else(|| self.openai(Some(&candidate), false), Ok)
             }
@@ -375,6 +410,7 @@ impl Sources<'_> {
             source,
             version: "",
             cached: true,
+            newer_available: None,
         });
         Ok(Some(bytes))
     }
@@ -492,6 +528,7 @@ impl Sources<'_> {
                 source: PackageSource::Store,
                 version: &plan.catalog.version,
                 cached: false,
+                newer_available: None,
             });
             Ok(())
         };

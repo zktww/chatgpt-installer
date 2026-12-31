@@ -48,6 +48,7 @@ export type DownloadState = DownloadProgress & {
   manualReview?: boolean;
   network?: DownloadStatus & { retryAt: number };
   transferNote?: 'fallback' | 'restarting';
+  newer_available?: string;
 };
 
 type UpdateState =
@@ -333,6 +334,9 @@ export class Installer {
       });
       if (app.update_rolled_back) {
         this.notify('info', t(app.effective_lang).notices.updateRestored);
+        this.dismissSelfUpdate();
+      } else if (app.update_aborted) {
+        this.notify('info', t(app.effective_lang).notices.updateAborted);
         this.dismissSelfUpdate();
       }
       void this.refreshDirectory();
@@ -643,7 +647,7 @@ export class Installer {
     if (screen.step !== 'download' || downloading(download) || download.status === 'complete') return;
     const request = ++this.downloadRequest;
     this.samples = [];
-    this.patch({ localPackage: null, verified: null, download: { ...download, status: 'connecting', source: undefined, version: undefined, speed: 0, network: undefined, transferNote: undefined, resumedFrom: 0 } });
+    this.patch({ localPackage: null, verified: null, download: { ...download, status: 'connecting', source: undefined, version: undefined, newer_available: undefined, speed: 0, network: undefined, transferNote: undefined, resumedFrom: 0 } });
     try {
       const info = await this.backend.invoke('start_download', { mode: this.state.mode, arch: this.state.targetArch });
       if (request !== this.downloadRequest || !downloading(this.state.download)) return;

@@ -46,6 +46,20 @@ function Start-UpgradedSetupApp([string]$path) {
     }
 }
 
+function Restore-SetupRegistryVersion([string]$installDir, [string]$uninstaller, [string]$oldVersion) {
+    if (!$oldVersion) { return }
+    try {
+        $roots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')
+        foreach ($entry in (Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue)) {
+            $locMatch = $entry.InstallLocation -and ($entry.InstallLocation.TrimEnd('\') -ieq $installDir.TrimEnd('\'))
+            $uninstMatch = $entry.UninstallString -and $entry.UninstallString.Contains($uninstaller)
+            if ($locMatch -or $uninstMatch) {
+                Set-ItemProperty -LiteralPath $entry.PSPath -Name 'DisplayVersion' -Value $oldVersion -ErrorAction SilentlyContinue
+            }
+        }
+    } catch {}
+}
+
 function Install-SetupUpgrade([string]$old, [string]$setup, [string]$installDir, [string]$stageDir) {
     $backup = Join-Path $stageDir 'previous.exe'
     $uninstaller = Join-Path $installDir 'uninstall.exe'
@@ -96,6 +110,7 @@ function Install-SetupUpgrade([string]$old, [string]$setup, [string]$installDir,
                     Assert-SetupFileDigest $backupUninstaller $uninstallerHash
                     Copy-Item -LiteralPath $backupUninstaller -Destination $uninstaller -Force
                 }
+                Restore-SetupRegistryVersion $installDir $uninstaller $env:CG_UPDATE_OLD_VERSION
                 Start-Process -FilePath $old -ArgumentList '--update-rolled-back'
             }
         } elseif (Test-Path -LiteralPath $old -PathType Leaf) {
@@ -109,7 +124,7 @@ function Install-SetupUpgrade([string]$old, [string]$setup, [string]$installDir,
                 $intact = $true
             } catch {}
             if ($intact) {
-                Start-Process -FilePath $old -ArgumentList '--update-rolled-back'
+                Start-Process -FilePath $old -ArgumentList '--update-aborted'
             }
         }
         throw

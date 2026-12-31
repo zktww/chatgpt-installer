@@ -273,7 +273,9 @@ function DownloadScreen({ state, editDirectory }: { state: InstallerState; editD
   const stalled = stalledAt === data;
   const note = network?.phase === 'retrying' ? msg.retryNote : paused ? msg.footnote
     : data.transferNote === 'fallback' ? msg.fallbackNote
-    : data.transferNote === 'restarting' ? msg.restartNote : msg.footnote;
+    : data.transferNote === 'restarting' ? msg.restartNote
+    : data.newer_available && data.version ? msg.preservingNote(data.version, data.newer_available)
+    : msg.footnote;
   const connecting = data.status === 'connecting';
   const title = complete ? data.cached ? msg.pkgReady : msg.complete
     : paused ? msg.paused : data.status === 'pausing' ? msg.pausing : connecting ? msg.connecting

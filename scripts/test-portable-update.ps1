@@ -31,10 +31,11 @@ function Start-UpdatedInstaller([string]$path) {
     throw 'Exited before readiness'
 }
 function Start-Process([string]$FilePath, [string]$ArgumentList) {
-    if ($FilePath -ne $old -or $ArgumentList -ne '--update-rolled-back' -or [IO.File]::ReadAllText($FilePath) -ne 'old') {
+    if ($FilePath -ne $old -or $ArgumentList -notin @('--update-rolled-back', '--update-aborted') -or [IO.File]::ReadAllText($FilePath) -ne 'old') {
         throw 'Unexpected rollback target'
     }
     $script:restarted = $true
+    $script:restartArg = $ArgumentList
 }
 try {
     foreach ($case in @('ready', 'ed25519-ready', 'ed25519-early-exit', 'early-exit', 'timeout', 'tampered-backup', 'invalid-backup', 'changed-download', 'changed-original', 'existing-backup')) {
@@ -124,6 +125,7 @@ try {
     try {
         foreach ($setupCase in @('setup-ready', 'setup-ed25519-ready', 'setup-exit-nonzero', 'setup-early-exit', 'setup-changed-download', 'setup-changed-original', 'setup-tampered-backup')) {
             $script:restarted = $false
+            $script:restartArg = $null
             $old = $installedExe
             $stageDir = Join-Path $directory ('stage-' + $setupCase)
             $null = New-Item -ItemType Directory -Path $stageDir
@@ -150,6 +152,12 @@ try {
             if ($setupFailed -eq $expectSuccess) { throw "Unexpected setup outcome for $setupCase" }
             $expectRollbackRestart = $setupCase -in @('setup-exit-nonzero', 'setup-early-exit', 'setup-changed-download')
             if ($script:restarted -ne $expectRollbackRestart) { throw "Unexpected setup rollback restart for $setupCase" }
+            if ($setupCase -eq 'setup-changed-download' -and $script:restartArg -ne '--update-aborted') {
+                throw "Pre-install failure must pass --update-aborted, got $($script:restartArg)"
+            }
+            if ($setupCase -in @('setup-exit-nonzero', 'setup-early-exit') -and $script:restartArg -ne '--update-rolled-back') {
+                throw "Mid-install rollback must pass --update-rolled-back, got $($script:restartArg)"
+            }
             $expectedInstalled = switch ($setupCase) {
                 'setup-ready' { 'upgraded-setup-exe' }
                 'setup-ed25519-ready' { 'upgraded-setup-exe' }

@@ -637,27 +637,27 @@ pub(crate) fn refresh_versioned_resume_metadata(openai_url: &str, dest: &Path) {
 pub(crate) fn download_space_for_arch(arch: &str, openai_url: &str, dest: &Path) -> u64 {
     if let Ok(saved) = checkpoint(dest) {
         if let Some(ver) = saved.openai_version() {
-            let ver_meta = crate::constants::versioned_openai_url(openai_url, ver)
-                .and_then(|u| crate::cdn::cached_metadata(&u))
-                .map(|mut m| {
-                    if m.version.is_none() {
-                        m.version = Some(ver.to_owned());
-                    }
-                    m
-                });
-            if let Some(meta) = ver_meta.filter(|m| {
-                m.success() && m.length >= MIN_PARALLEL_BYTES && saved.bytes * 2 >= m.length
-            }) {
-                return download_space(dest, Some(&meta));
-            }
-            if saved.segments.is_some()
-                && saved.file_len >= MIN_PARALLEL_BYTES
-                && saved.bytes * 2 >= saved.file_len
-            {
-                return saved
-                    .file_len
-                    .saturating_sub(saved.bytes)
-                    .saturating_add(64 * 1024 * 1024);
+            let upgrades_local = crate::install::installed_app_version()
+                .ok()
+                .flatten()
+                .is_none_or(|local| cmp_versions(ver, &local).is_some_and(|o| o.is_gt()));
+            if upgrades_local {
+                let ver_meta = crate::constants::versioned_openai_url(openai_url, ver)
+                    .and_then(|u| crate::cdn::cached_metadata(&u))
+                    .map(|mut m| {
+                        if m.version.is_none() {
+                            m.version = Some(ver.to_owned());
+                        }
+                        m
+                    });
+                if let Some(meta) = ver_meta.filter(|m| {
+                    m.success()
+                        && m.length >= MIN_PARALLEL_BYTES
+                        && saved.bytes < m.length
+                        && saved.bytes * 2 >= m.length
+                }) {
+                    return download_space(dest, Some(&meta));
+                }
             }
         }
     }

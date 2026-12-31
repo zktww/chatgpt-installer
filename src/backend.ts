@@ -36,6 +36,7 @@ export type AppInfo = {
   resume_update?: string | null;
   skip_check?: boolean;
   update_rolled_back?: boolean;
+  update_aborted?: boolean;
   pending?: Pending | null;
   version: string;
   arch: string;
@@ -170,7 +171,12 @@ type Commands = {
 };
 
 export type InstallerEvents = {
-  'download-source': { source: PackageSourceId; version: string; cached: boolean };
+  'download-source': {
+    source: PackageSourceId;
+    version: string;
+    cached: boolean;
+    newer_available?: string;
+  };
   'download-status': DownloadStatus;
   'download-progress': DownloadProgress;
   'download-done': { total: number };
