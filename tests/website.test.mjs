@@ -325,7 +325,16 @@ test('both site translations keep release sync markers without claiming live dat
     assert.ok(read('website/llms.txt').includes('- Current Version: v' + version + '\n') ||
       read('website/llms.txt').includes('- Current Version: v' + version + '\r\n'));
     const pins = [...html.matchAll(/\/dl\/([\w.-]+)\?version=([\d.]+)/g)];
-    assert.deepEqual(new Set(pins.map(m => m[1])), new Set(['chatgpt-installer.exe', 'chatgpt-installer-setup.exe', 'SHA256SUMS.txt']));
+    const expectedPins = releaseHasArm64(version)
+      ? new Set([
+        'chatgpt-installer.exe',
+        'chatgpt-installer-arm64.exe',
+        'chatgpt-installer-setup.exe',
+        'chatgpt-installer-arm64-setup.exe',
+        'SHA256SUMS.txt',
+      ])
+      : new Set(['chatgpt-installer.exe', 'chatgpt-installer-setup.exe', 'SHA256SUMS.txt']);
+    assert.deepEqual(new Set(pins.map(m => m[1])), expectedPins);
     assert.ok(pins.every(m => m[2] === version));
     assert.ok(html.includes('/releases/download/v' + version + '/chatgpt-installer.exe'));
     const labels = [...html.matchAll(/<span hidden data-release-tag>(v[\d.]+)<\/span>/g)];

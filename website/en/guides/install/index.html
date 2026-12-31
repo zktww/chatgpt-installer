@@ -52,7 +52,7 @@
         <p class="intro">For a first install, start with the portable helper. The small EXE downloads a separate ChatGPT package for your PC. Allow time for both downloads.</p>
         <section id="step-1">
           <h2><span class="guide-number">01</span>Check your PC</h2>
-          <p>Press Win + R and enter winver. The helper requires Windows 10 build 19041 or later, or Windows 11. Allow 4 GB if you download and install on the system drive. Both helper builds are x64 and need x64 emulation on ARM64 PCs.</p>
+          <p>Press Win + R and enter winver. The helper requires Windows 10 build 19041 or later, or Windows 11. Allow 4 GB if you download and install on the system drive. Native Windows x64 and Windows ARM64 helper builds are both available.</p>
         </section>
         <section id="step-2">
           <h2><span class="guide-number">02</span>Choose portable or setup</h2>
@@ -60,7 +60,7 @@
         </section>
         <section id="step-3">
           <h2><span class="guide-number">03</span>Check the helper file</h2>
-          <p>Find SHA256SUMS.txt for the same release on GitHub. Open PowerShell in the download folder and compare the Hash below with the portable filename entry. For setup, substitute the actual filename. Both v1.10.2 helper EXEs are unsigned. Stop if the source is unknown or the hash differs.</p>
+          <p>Find SHA256SUMS.txt for the same release on GitHub. Open PowerShell in the download folder and compare the Hash below with the portable filename entry. For setup, substitute the actual filename. All four v1.11.0 helper EXEs are unsigned. Stop if the source is unknown or the hash differs.</p>
           <pre><code>Get-FileHash .\chatgpt-installer.exe -Algorithm SHA256</code></pre>
         </section>
         <section id="step-4">

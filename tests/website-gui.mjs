@@ -125,7 +125,8 @@ export async function checkWebsite(browser) {
       const downloads = await page.locator('a').evaluateAll(links =>
         links.filter(link => link.pathname.startsWith('/dl/')).map(link => link.href));
       const query = '?version=' + (pinned ? tag.slice(1) : fallback);
-      for (const name of ['chatgpt-installer.exe', 'chatgpt-installer-setup.exe', 'SHA256SUMS.txt']) {
+      for (const name of ['chatgpt-installer.exe', 'chatgpt-installer-arm64.exe',
+        'chatgpt-installer-setup.exe', 'chatgpt-installer-arm64-setup.exe', 'SHA256SUMS.txt']) {
         assert.ok(downloads.includes(origin + '/dl/' + name + query));
       }
       assert.ok(downloads.every(href => new URL(href).search === query));
@@ -133,10 +134,13 @@ export async function checkWebsite(browser) {
         releases + '/download/' + (pinned ? tag : 'v' + fallback) + '/chatgpt-installer.exe');
       if (width === 390) {
         // The two providers are still loading. Version lookup, downloads and copying must work now.
-        const direct = page.locator('.alt-dl.h5-only a[href*=".exe"]');
+        const direct = page.locator('.alt-dl.h5-only a[href*="/dl/chatgpt-installer.exe"]');
+        const directArm64 = page.locator('.alt-dl.h5-only a[href*="/dl/chatgpt-installer-arm64.exe"]');
         assert.ok(await page.locator('.alt-dl.h5-only a[href*="SHA256SUMS"]').isVisible());
         assert.ok(await direct.isVisible());
+        assert.ok(await directArm64.isVisible());
         assert.equal(await direct.evaluate(link => link.href), origin + '/dl/chatgpt-installer.exe' + query);
+        assert.equal(await directArm64.evaluate(link => link.href), origin + '/dl/chatgpt-installer-arm64.exe' + query);
         await direct.evaluate(link => link.addEventListener('click', e => e.preventDefault(), { once: true }));
         await direct.click();
         await page.locator('[data-copy-portable]').click();

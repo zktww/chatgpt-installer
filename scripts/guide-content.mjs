@@ -23,7 +23,7 @@ export const guides = [
       title: '在 Windows 10 或 11 上安装 ChatGPT',
       intro: '第一次使用，推荐下载便携版助手。它会为当前电脑匹配 ChatGPT 安装包。两次下载大小不同，约 7 MB 的助手只是第一步。',
       sections: [
-        ['检查电脑', '按 Win + R，输入 winver，确认 Windows 10 的内部版本号至少为 19041，或使用 Windows 11。下载和安装都在系统盘时，建议至少留出 4 GB。两种助手 EXE 都是 x64 程序，ARM64 电脑需要能运行 x64 应用。'],
+        ['检查电脑', '按 Win + R，输入 winver，确认 Windows 10 的内部版本号至少为 19041，或使用 Windows 11。下载和安装都在系统盘时，建议至少留出 4 GB。助手提供原生 Windows x64 与 Windows ARM64 双架构版本，可按电脑系统类型直接下载。'],
         ['选择便携版或安装向导', '便携版可以直接打开。需要把助手安装到电脑上、以后从开始菜单启动时，选安装向导。两者都需要另行下载 ChatGPT，向导完成后还要打开助手。'],
         ['核对助手文件', '从项目发布页找到同版本的 SHA256SUMS.txt。在下载目录打开 PowerShell，运行下方命令，将 Hash 与便携版文件名所在行比较。若使用向导，请换成实际文件名。' + signing.zh + '来源不明或摘要不符时请勿运行。', verify],
         ['安装并验证', '在目标账户下打开助手，选择「一键安装」。助手会下载通常超过 700 MB 的官方 MSIX 并在本机验签。想逐项查看结果可选「分步安装」。完成后从开始菜单打开 ChatGPT，用自己的账户登录。']
@@ -35,7 +35,7 @@ export const guides = [
       title: 'How to install ChatGPT on Windows 10 or 11',
       intro: 'For a first install, start with the portable helper. The small EXE downloads a separate ChatGPT package for your PC. Allow time for both downloads.',
       sections: [
-        ['Check your PC', 'Press Win + R and enter winver. The helper requires Windows 10 build 19041 or later, or Windows 11. Allow 4 GB if you download and install on the system drive. Both helper builds are x64 and need x64 emulation on ARM64 PCs.'],
+        ['Check your PC', 'Press Win + R and enter winver. The helper requires Windows 10 build 19041 or later, or Windows 11. Allow 4 GB if you download and install on the system drive. Native Windows x64 and Windows ARM64 helper builds are both available.'],
         ['Choose portable or setup', 'The portable EXE runs directly. Choose the setup wizard to keep the helper in your Start menu. After setup, open the helper to install ChatGPT itself.'],
         ['Check the helper file', 'Find SHA256SUMS.txt for the same release on GitHub. Open PowerShell in the download folder and compare the Hash below with the portable filename entry. For setup, substitute the actual filename. ' + signing.en + ' Stop if the source is unknown or the hash differs.', verify],
         ['Install and check the result', 'Open the helper as the intended Windows user. Choose Install Now to download and verify the official MSIX, typically over 700 MB. Use Step by step to review each stage. Once complete, open ChatGPT from Start and sign in with your own account.']
@@ -166,7 +166,7 @@ export const guides = [
         ['为什么需要重新检查更新？', '下载期间，商店可能已更新了本机应用。如果安装状态发生变化，选择「重新检查更新」。助手会保留安装包并重新查版。如果已是同一版本，可直接退出。'],
         ['只想知道有没有新版', '在便携版目录执行下方命令。退出码 0 表示已确认是最新版本，10 表示有新版或尚未安装，1 表示无法确认或检查失败。结合 installed 字段区分首次安装与升级。', String.raw`.\chatgpt-installer.exe --check --json | ConvertFrom-Json`],
         ['设置定时提醒', '在「设置 → ChatGPT 自动更新」选择仅提醒或自动下载安装，周期可选 1、3、7 天。定时更新默认关闭。担心中断工作时可选仅提醒，在方便的时间手动确认。'],
-        ['升级安装助手', '打开「设置 → 安装助手新版提醒」，对照当前版本和发布页。便携版请下载 chatgpt-installer.exe，安装向导版请选择文件名以 _x64-setup.exe 结尾的程序。核对同版 SHA256SUMS.txt 后退出旧助手，再替换便携版文件或运行安装向导。无需卸载 ChatGPT。']
+        ['升级安装助手', 'v1.11.0 起，普通权限下的便携版与安装向导版均可在「设置 → 安装助手新版提醒」一键校验 Ed25519 发布签名与 SHA-256 并原位升级（若从 v1.10.x 或更早版本升级，请先手动下载同架构新版替换一次）。无需卸载 ChatGPT。']
       ],
       sources: [['助手版本记录与校验清单', releases]]
     },
@@ -179,7 +179,7 @@ export const guides = [
         ['Why check again?', 'The Store may have updated ChatGPT while the package was downloading. If the installation changed, choose Check for updates again. The helper keeps your download and checks the version again. If the versions match, you can exit.'],
         ['Check without installing', 'Run this in the portable helper folder. Exit code 0 means current, 10 means an update or first install is available, and 1 means the check failed or could not confirm the version. Use installed to distinguish a new install from an upgrade.', String.raw`.\chatgpt-installer.exe --check --json | ConvertFrom-Json`],
         ['Schedule reminders', 'Open Settings → ChatGPT Auto-Update. Choose reminders or automatic installation every 1, 3 or 7 days. Scheduling starts off. Choose reminders to control when updates run.'],
-        ['Upgrade the helper separately', 'Check Settings → Installer Update Alerts and find the matching release on GitHub. Choose chatgpt-installer.exe for portable use, or the file ending in _x64-setup.exe for an installed copy. Compare the checksum, close the helper, then replace the portable file or run setup. Leave ChatGPT installed.']
+        ['Upgrade the helper separately', 'Starting in v1.11.0, both standard-privilege portable and setup builds can verify the Ed25519 release signature and SHA-256 checksum and upgrade in-place under Settings → Installer Update Alerts (upgrade manually once from v1.10.x or earlier). Leave ChatGPT installed.']
       ],
       sources: [['Installer releases and checksums', releases]]
     }
@@ -219,7 +219,7 @@ export const guides = [
       intro: '先不要运行文件。SmartScreen 会参考应用信誉等信息。' + signing.zh + '核对下载来源和文件摘要后再决定是否继续。',
       sections: [
         ['核对来源和版本', '从项目官网或 zktww/chatgpt-installer 的 GitHub Releases 下载。找到同一版本的 SHA256SUMS.txt。若安装包来自转发链接，请先在项目发布页核对来源。'],
-        ['计算文件摘要', '在下载目录打开 PowerShell，运行下方命令。若下载的是安装向导，将文件名替换为该版本实际的 _x64-setup.exe 文件名。', verify],
+        ['计算文件摘要', '在下载目录打开 PowerShell，运行下方命令。若下载的是 ARM64 便携版或安装向导，将文件名替换为对应的实际文件名。', verify],
         ['逐项比对', '对照清单中同名文件，核对全部 64 位十六进制字符。摘要一致只能确认文件与该清单匹配，不能代替发布者签名。来源不明、摘要不符或系统明确报告威胁时请停止运行。'],
         ['受管理的电脑', '如果公司策略阻止运行，请将版本号、发布页链接和校验结果交给管理员审核。保留 SmartScreen 和防病毒保护。助手后续对 ChatGPT 的 MSIX 验签属于另一项检查。']
       ],
@@ -231,7 +231,7 @@ export const guides = [
       intro: 'Pause before running the file. SmartScreen considers application reputation. ' + signing.en + ' Check the source and checksum before deciding whether to proceed.',
       sections: [
         ['Find the original release', 'Use the project website or the zktww/chatgpt-installer GitHub Releases page. Find SHA256SUMS.txt for the exact version you downloaded. Check forwarded links against the project release page.'],
-        ['Calculate the checksum', 'Open PowerShell in the download folder. For the setup wizard, substitute the actual filename ending in _x64-setup.exe.', verify],
+        ['Calculate the checksum', 'Open PowerShell in the download folder. For the ARM64 portable build or setup wizard, substitute the matching filename.', verify],
         ['Compare the entire hash', 'Compare all 64 hexadecimal characters with the line for that filename. A match ties the file to that checksum list. It does not authenticate the publisher. Stop if the source is unclear, the hash differs, or Windows reports a threat.'],
         ['On managed PCs', 'If policy blocks the file, give IT the version, release link and checksum for review. Keep SmartScreen and antivirus protection enabled. The helper verifies the ChatGPT MSIX separately.']
       ],

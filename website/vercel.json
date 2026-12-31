@@ -16,10 +16,21 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.10.2"
+          "value": "1.11.0"
         }
       ],
-      "destination": "/_dl/v1.10.2/chatgpt-installer.exe"
+      "destination": "/_dl/v1.11.0/chatgpt-installer.exe"
+    },
+    {
+      "source": "/dl/chatgpt-installer-arm64.exe",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.11.0"
+        }
+      ],
+      "destination": "/_dl/v1.11.0/chatgpt-installer-arm64.exe"
     },
     {
       "source": "/dl/chatgpt-installer-setup.exe",
@@ -27,10 +38,21 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.10.2"
+          "value": "1.11.0"
         }
       ],
-      "destination": "/_dl/v1.10.2/chatgpt-installer_1.10.2_x64-setup.exe"
+      "destination": "/_dl/v1.11.0/chatgpt-installer_1.11.0_x64-setup.exe"
+    },
+    {
+      "source": "/dl/chatgpt-installer-arm64-setup.exe",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.11.0"
+        }
+      ],
+      "destination": "/_dl/v1.11.0/chatgpt-installer_1.11.0_arm64-setup.exe"
     },
     {
       "source": "/dl/SHA256SUMS.txt",
@@ -38,10 +60,21 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.10.2"
+          "value": "1.11.0"
         }
       ],
-      "destination": "/_dl/v1.10.2/SHA256SUMS.txt"
+      "destination": "/_dl/v1.11.0/SHA256SUMS.txt"
+    },
+    {
+      "source": "/dl/SHA256SUMS.sig",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.11.0"
+        }
+      ],
+      "destination": "/_dl/v1.11.0/SHA256SUMS.sig"
     },
     {
       "source": "/dl/chatgpt-installer.exe",
@@ -104,7 +137,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.10.2"
+          "value": "1.11.0"
         }
       ],
       "headers": [
@@ -123,12 +156,12 @@
       ]
     },
     {
-      "source": "/dl/chatgpt-installer-setup.exe",
+      "source": "/dl/chatgpt-installer-arm64.exe",
       "has": [
         {
           "type": "query",
           "key": "version",
-          "value": "1.10.2"
+          "value": "1.11.0"
         }
       ],
       "headers": [
@@ -138,7 +171,55 @@
         },
         {
           "key": "Content-Disposition",
-          "value": "attachment; filename=\"chatgpt-installer_1.10.2_x64-setup.exe\""
+          "value": "attachment; filename=\"chatgpt-installer-arm64.exe\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/dl/chatgpt-installer-setup.exe",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.11.0"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"chatgpt-installer_1.11.0_x64-setup.exe\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/dl/chatgpt-installer-arm64-setup.exe",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.11.0"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/octet-stream"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "attachment; filename=\"chatgpt-installer_1.11.0_arm64-setup.exe\""
         },
         {
           "key": "Cache-Control",
@@ -152,7 +233,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.10.2"
+          "value": "1.11.0"
         }
       ],
       "headers": [
@@ -163,6 +244,30 @@
         {
           "key": "Content-Disposition",
           "value": "inline; filename=\"SHA256SUMS.txt\""
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/dl/SHA256SUMS.sig",
+      "has": [
+        {
+          "type": "query",
+          "key": "version",
+          "value": "1.11.0"
+        }
+      ],
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        },
+        {
+          "key": "Content-Disposition",
+          "value": "inline; filename=\"SHA256SUMS.sig\""
         },
         {
           "key": "Cache-Control",

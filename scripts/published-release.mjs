@@ -16,10 +16,12 @@ export function releaseHasArm64(ver) {
   return maj > 1 || (maj === 1 && min >= 11);
 }
 
+const countZh = releaseHasArm64(version) ? '四个' : '两个';
+const countEn = releaseHasArm64(version) ? 'All four' : 'Both';
 export const signing = {
-  unsigned: { zh: `v${version} 的两个助手 EXE 均未附带 Windows 发布者签名。`, en: `Both v${version} helper EXEs are unsigned.` },
-  signed: { zh: `v${version} 的两个助手 EXE 均已签名，请核对发布者。`, en: `Both v${version} helper EXEs are signed. Verify the publisher.` },
-  unknown: { zh: `请查阅 v${version} 发布说明，核对助手 EXE 的签名状态。`, en: `Check the v${version} release notes for the signing status of both helper EXEs.` },
+  unsigned: { zh: `v${version} 的${countZh}助手 EXE 均未附带 Windows 发布者签名。`, en: `${countEn} v${version} helper EXEs are unsigned.` },
+  signed: { zh: `v${version} 的${countZh}助手 EXE 均已签名，请核对发布者。`, en: `${countEn} v${version} helper EXEs are signed. Verify the publisher.` },
+  unknown: { zh: `请查阅 v${version} 发布说明，核对助手 EXE 的签名状态。`, en: `Check the v${version} release notes for the signing status of the helper EXEs.` },
 }[signature];
 
 export const policySigning = {
@@ -39,8 +41,8 @@ export const policySigning = {
 
 export function pinHome(html, lang) {
   const prefix = lang === 'zh'
-    ? /(?:v[\d.]+ 的两个助手 EXE [^。]+。|请查阅 v[\d.]+ 发布说明，核对助手 EXE 的签名状态。)(?=如遇 SmartScreen)/g
-    : /(?:Both v[\d.]+ helper EXEs are (?:unsigned\.|signed\. Verify the publisher\.)|Check the v[\d.]+ release notes for the signing status of both helper EXEs\.)(?= If SmartScreen)/g;
+    ? /(?:v[\d.]+ 的(?:两个|四个)助手 EXE [^。]+。|请查阅 v[\d.]+ 发布说明，核对助手 EXE 的签名状态。)(?=如遇 SmartScreen)/g
+    : /(?:(?:Both|All four) v[\d.]+ helper EXEs are (?:unsigned\.|signed\. Verify the publisher\.)|Check the v[\d.]+ release notes for the signing status of (?:both|the) helper EXEs\.)(?= If SmartScreen)/g;
   const footerPolicy = lang === 'zh'
     ? /(?<=SignPath Foundation<\/a>)（[^）]*SHA256SUMS\.txt[^）]*）/g
     : /(?<=SignPath Foundation<\/a>) \([^)]*SHA256SUMS\.txt[^)]*\)/g;
