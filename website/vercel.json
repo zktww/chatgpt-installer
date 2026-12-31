@@ -16,10 +16,10 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
-      "destination": "/_dl/v1.11.0/chatgpt-installer.exe"
+      "destination": "/_dl/v1.11.1/chatgpt-installer.exe"
     },
     {
       "source": "/dl/chatgpt-installer-arm64.exe",
@@ -27,10 +27,10 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
-      "destination": "/_dl/v1.11.0/chatgpt-installer-arm64.exe"
+      "destination": "/_dl/v1.11.1/chatgpt-installer-arm64.exe"
     },
     {
       "source": "/dl/chatgpt-installer-setup.exe",
@@ -38,10 +38,10 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
-      "destination": "/_dl/v1.11.0/chatgpt-installer_1.11.0_x64-setup.exe"
+      "destination": "/_dl/v1.11.1/chatgpt-installer_1.11.1_x64-setup.exe"
     },
     {
       "source": "/dl/chatgpt-installer-arm64-setup.exe",
@@ -49,10 +49,10 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
-      "destination": "/_dl/v1.11.0/chatgpt-installer_1.11.0_arm64-setup.exe"
+      "destination": "/_dl/v1.11.1/chatgpt-installer_1.11.1_arm64-setup.exe"
     },
     {
       "source": "/dl/SHA256SUMS.txt",
@@ -60,10 +60,10 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
-      "destination": "/_dl/v1.11.0/SHA256SUMS.txt"
+      "destination": "/_dl/v1.11.1/SHA256SUMS.txt"
     },
     {
       "source": "/dl/SHA256SUMS.sig",
@@ -71,10 +71,10 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
-      "destination": "/_dl/v1.11.0/SHA256SUMS.sig"
+      "destination": "/_dl/v1.11.1/SHA256SUMS.sig"
     },
     {
       "source": "/dl/chatgpt-installer.exe",
@@ -137,7 +137,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
       "headers": [
@@ -161,7 +161,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
       "headers": [
@@ -185,7 +185,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
       "headers": [
@@ -195,7 +195,7 @@
         },
         {
           "key": "Content-Disposition",
-          "value": "attachment; filename=\"chatgpt-installer_1.11.0_x64-setup.exe\""
+          "value": "attachment; filename=\"chatgpt-installer_1.11.1_x64-setup.exe\""
         },
         {
           "key": "Cache-Control",
@@ -209,7 +209,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
       "headers": [
@@ -219,7 +219,7 @@
         },
         {
           "key": "Content-Disposition",
-          "value": "attachment; filename=\"chatgpt-installer_1.11.0_arm64-setup.exe\""
+          "value": "attachment; filename=\"chatgpt-installer_1.11.1_arm64-setup.exe\""
         },
         {
           "key": "Cache-Control",
@@ -233,7 +233,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
       "headers": [
@@ -257,7 +257,7 @@
         {
           "type": "query",
           "key": "version",
-          "value": "1.11.0"
+          "value": "1.11.1"
         }
       ],
       "headers": [
