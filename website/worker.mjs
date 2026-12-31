@@ -81,7 +81,7 @@ const HTML_DIR_RE = /^(?:\/en)?(?:\/guides\/[a-z0-9-]+)?\/$/;
 const HTML_NO_SLASH_RE = /^(?:\/en(?:\/guides\/[a-z0-9-]+)?|\/guides\/[a-z0-9-]+)$/;
 const HTML_INDEX_RE = /^(?:\/en)?(?:\/guides\/[a-z0-9-]+)?\/index\.html$/;
 
-function withSecurityHeaders(response, extraHeaders = null) {
+function withSecurityHeaders(response, extraHeaders = null, varyScheme = true) {
   const headers = new Headers(response.headers);
   for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
     if (!headers.has(key)) headers.set(key, value);
@@ -89,6 +89,14 @@ function withSecurityHeaders(response, extraHeaders = null) {
   if (extraHeaders) {
     for (const [key, value] of Object.entries(extraHeaders)) {
       headers.set(key, value);
+    }
+  }
+  if (varyScheme) {
+    const existingVary = headers.get('Vary');
+    if (!existingVary) {
+      headers.set('Vary', 'X-Forwarded-Proto');
+    } else if (existingVary !== '*' && !/\bx-forwarded-proto\b/i.test(existingVary)) {
+      headers.set('Vary', `${existingVary}, X-Forwarded-Proto`);
     }
   }
   return new Response(response.body, {
@@ -200,12 +208,17 @@ export default {
     const { pathname } = url;
 
     // HSTS only protects browsers that have already visited over HTTPS.
+    // Workers Caching keys by path+query without scheme, so HTTP->HTTPS 301 must never enter shared CDN cache.
     if (url.protocol === 'http:') {
       url.protocol = 'https:';
       return withSecurityHeaders(new Response(null, {
         status: 301,
-        headers: { Location: url.href, 'Cache-Control': 'public, max-age=86400' },
-      }));
+        headers: {
+          Location: url.href,
+          'Cache-Control': 'private, max-age=86400',
+          'Cloudflare-CDN-Cache-Control': 'no-store',
+        },
+      }), null, false);
     }
 
     if (request.method !== 'GET' && request.method !== 'HEAD') {
