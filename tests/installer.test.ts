@@ -1378,4 +1378,10 @@ test('update_aborted shows non-destructive cancellation notice and download-sour
     newer_available: '26.1225.9999.0',
   });
   assert.equal(installer.getSnapshot().download.newer_available, '26.1225.9999.0');
+  emit('download-source', {
+    source: 'openai',
+    version: '26.1225.9999.0',
+    cached: false,
+  });
+  assert.equal(installer.getSnapshot().download.newer_available, undefined);
 });

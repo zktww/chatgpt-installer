@@ -2,11 +2,11 @@
 
 An independent, open-source Windows installer. It compares the latest official ChatGPT desktop release across OpenAI's CDN and Microsoft Store, verifies the package locally on your PC, and installs or updates it without opening the Microsoft Store app. The project is unaffiliated with OpenAI and Microsoft.
 
-[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.10.2-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller?lang=en) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
+[![Website](https://img.shields.io/badge/website-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn/en/) [![Release](https://img.shields.io/badge/release-v1.11.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller?lang=en) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/portable-~6.9MB%20single%20exe-0f8f6e)
 
 [简体中文](README.md) · **English** · [Official Website](https://installer.zktww.cn/en/) · [Installation guides](https://installer.zktww.cn/en/#guides) · [Direct Portable Download (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [Quick Start](#quick-start) · [Common Error Codes](#common-error-codes) · [Issues](../../issues)
 
-**[What's new in v1.10.2](docs/release-notes-v1.10.2.md#english)** · Bounds single-source hang waits during interactive probes to ~3 seconds with slow-source version guards, prompts early (~0.47 s) to close running ChatGPT on confirmed upgrades while pre-warming AppX registration queries, reads user SIDs natively via Win32, and cuts download progress WebView2 CPU usage from ~45% to ~2.3%.
+**[What's new in v1.11.0](docs/release-notes-v1.11.0.md#english)** · Adds immutable OpenAI versioned release URLs with ≥50% checkpoint protection across upstream rollouts, Ed25519-signed one-click in-place self-updates for both portable and setup builds (with 45s UI readiness handshake and automatic rollback), and native Windows ARM64 helper binaries.
 
 ![The home screen offers Step by step, Local .msix, Download only and Install Now](website/assets/screenshot-home-en.png)
 
@@ -17,8 +17,8 @@ An independent, open-source Windows installer. It compares the latest official C
 ## Quick Start
 
 1. Choose one way to get the installer. We recommend the portable version for first-time use.
-   - **[Download the portable installer](https://installer.zktww.cn/dl/chatgpt-installer.exe)** (about 6.9 MB). Run `chatgpt-installer.exe` directly.
-   - **[Download the setup wizard](https://installer.zktww.cn/dl/chatgpt-installer-setup.exe)** (about 2.4 MB). Install the helper to open it from the Start menu.
+   - **[Download Portable (x64)](https://installer.zktww.cn/dl/chatgpt-installer.exe)** (~7.1 MB, for Intel / AMD PCs) · **[Download Portable (ARM64)](https://installer.zktww.cn/dl/chatgpt-installer-arm64.exe)** (~6.4 MB, native for Snapdragon / Surface ARM64 PCs).
+   - **[Download Setup Wizard (x64)](https://installer.zktww.cn/dl/chatgpt-installer-setup.exe)** · **[Download Setup Wizard (ARM64)](https://installer.zktww.cn/dl/chatgpt-installer-arm64-setup.exe)** (~2.4 MB, adds a Start menu shortcut).
    - **WinGet is pending review.** Use the downloads above until the [initial submission](https://github.com/microsoft/winget-pkgs/pull/482214) is approved.
    - **Download, verify the release checksum and launch from PowerShell**
      ```powershell
@@ -33,9 +33,9 @@ An independent, open-source Windows installer. It compares the latest official C
 
 > **Before you run the helper**, check the download source and compare the EXE hash against `SHA256SUMS.txt` in the matching [GitHub release](https://github.com/zktww/chatgpt-installer/releases). Stop if the source is unknown or the hash differs. Only the helper is portable. Windows still registers ChatGPT, and you sign in with your own account.
 >
-> **Architecture** Both helper EXEs are x64 programs. ARM64 PCs need x64 emulation to run the helper, which can download native ARM64 ChatGPT packages.
+> **Architecture** Native **Windows x64** and **Windows ARM64** helper builds are both provided. Either build detects your PC's physical CPU architecture and downloads the matching native x64 or ARM64 ChatGPT package.
 >
-> **To upgrade the helper**, download and SHA-256 verify the latest build directly inside **Settings → Installer updates**, then close the portable app and replace its EXE or run the new setup wizard. You can keep ChatGPT installed. Both v1.10.2 helper EXEs are unsigned, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
+> **To upgrade the helper**, starting in v1.11.0 both standard-privilege portable and setup builds can verify the official Ed25519 release signature (`SHA256SUMS.sig`) and SHA-256 digest and upgrade in-place under **Settings → Installer updates** (upgrade manually once from v1.10.x or earlier to v1.11.0). You can keep ChatGPT installed. All four helper EXEs do not yet carry a Windows Authenticode certificate, so Windows may show “Unknown publisher”. The helper separately checks the signature of the ChatGPT package.
 >
 > [SmartScreen and file checks](https://installer.zktww.cn/en/guides/smartscreen/) · [Upgrade guide](https://installer.zktww.cn/en/guides/update/)
 
@@ -51,7 +51,7 @@ An independent, open-source Windows installer. It compares the latest official C
 ### 2. Adaptive Parallel Range Acceleration + Resumable Checkpoints
 - **Adaptive parallel downloads** use up to eight connections with `8 MiB` dynamic ranges. Transient socket stalls or drops reconnect locally inside that worker without interrupting sibling streams; if severe link instability reduces concurrency, rounds sustaining `≥ 4 MiB` step concurrency back up and reset the sliding retry window. A single stream reuses only the contiguous prefix.
 - **Stall Watchdog & Crash-Safe Resume**: Each connection runs a 25-second read-stall watchdog with exponential backoff auto-retry. Segmented cursors are persisted to `.segments.json` so you can pause, lose Wi-Fi, or close the window and resume from the exact byte offset later.
-- **Cross-Version Splice Guard**: Validates `ETag` / `If-Range` across every segment. If OpenAI publishes a new release while your download is paused, stale segments are discarded automatically so two versions are never spliced together.
+- **Cross-Version Splice Guard & Immutable Release URLs**: OpenAI CDN downloads target immutable `releases/<version>/...` URLs so mid-transfer upstream rollouts never interrupt active downloads; if a new daily build ships while paused at ≥50% of the verified file size (and newer than the installed app), the helper finishes the saved version first instead of discarding hundreds of megabytes, while never splicing two versions together.
 - **Custom Cache Drive & Offline Package Retention**: Move the download folder to `D:\` (with dual-drive free space pre-checks for both the cache drive and `C:\` system unpack space), and optionally toggle **"Keep downloaded `.msix` package after install"** for offline backup or other PCs.
 
 ### 3. Enforced 4-Step Local Security Verification (Plus Local `.msix` Drag-and-Drop)
@@ -95,7 +95,7 @@ Open **Settings → Diagnostics** to see failed checks first, followed by notes.
 - **Preview feedback** is available after a failure or under **Diagnostics**. The default summary omits logs, file paths and detailed error text. Optionally include the current session, recent logs across sessions, or diagnostic JSON. Review and edit the preview before copying. Nothing is submitted automatically.
 - **Packages & Cache** lists x64 and ARM64 packages and partial downloads. Set an aggregate speed limit, reverify, export for offline use or confirm deletion. Export fetches the license online. Only native packages can be installed.
 - **Update History** keeps the latest 30 events locally. Scheduled checks retry an unconfirmed version once and can retry an interrupted download once after a delay.
-- A user-initiated **installer update** checks the release version, SHA-256, product name and matching valid signing certificates on a standard-privilege portable build. The sibling `ChatGPT-Installer-backup-*` folder retains `previous.exe`. If launch fails or the new helper exits before the styled window is ready, the updater checks the original digest and signature before attempting rollback. If the process is still running after 45 seconds without confirmation, the backup is retained and the process is left alone. Use Releases for unsigned builds, certificate changes and setup installations.
+- A user-initiated **installer update** verifies the Ed25519 release signature (`SHA256SUMS.sig`, bound to the release tag and checksum manifest) and binary SHA-256 (plus matching Authenticode signer certificates when signed) on standard-privilege portable and setup builds, automatically selecting native x64 or ARM64 assets. Portable updates confirm a 45-second UI readiness handshake, automatically clean up the temporary backup folder once ready, and roll back to the verified backup on failure; setup updates run silent `/UPDATE /S /D=<installDir>` upgrades with pre-check abort recovery and binary, uninstaller, and registry `DisplayVersion` rollback on failure. Use Releases for elevated sessions or scheduled copies.
 
 ### Headless CLI Mode (Scripts & Enterprise Deployment)
 

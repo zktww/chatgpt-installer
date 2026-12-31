@@ -257,7 +257,16 @@ export class Installer {
         const { download } = this.state;
         if (!downloading(download)) return;
         this.samples = [];
-        this.patch({ download: { ...download, ...source, network: undefined, transferNote: undefined, speed: 0 } });
+        this.patch({
+          download: {
+            ...download,
+            ...source,
+            newer_available: source.newer_available,
+            network: undefined,
+            transferNote: undefined,
+            speed: 0,
+          },
+        });
       }),
       this.backend.listen('download-status', status => this.onDownloadStatus(status)),
       this.backend.listen('download-progress', (progress) => this.onDownloadProgress(progress)),

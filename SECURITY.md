@@ -8,8 +8,8 @@ Only the latest minor release series receives security updates and bug fixes. Be
 
 | Version | Supported |
 | :--- | :--- |
-| `1.10.x` (latest) | Yes |
-| `< 1.10.0` | No — please upgrade to the latest release |
+| `1.11.x` (latest) | Yes |
+| `< 1.11.0` | No — please upgrade to the latest release |
 
 ## Security Architecture & Trust Boundaries
 
@@ -47,8 +47,8 @@ Please include affected version(s), Windows build/architecture, reproduction ste
 
 | 版本范围 | 安全支持 |
 | :--- | :--- |
-| `1.10.x`（当前最新） | 支持 |
-| `< 1.10.0` | 不再维护，请升级至最新版 |
+| `1.11.x`（当前最新） | 支持 |
+| `< 1.11.0` | 不再维护，请升级至最新版 |
 
 ### 安全架构与信任边界
 

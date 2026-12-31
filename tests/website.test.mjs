@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { published, signing, policySigning } from '../scripts/published-release.mjs';
+import { published, signing, policySigning, releaseHasArm64 } from '../scripts/published-release.mjs';
 import { guides } from '../scripts/guide-content.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -403,8 +403,18 @@ test('README links and website images match the release and language', () => {
   const notes = `docs/release-notes-v${version}.md`;
   const parts = bytes(notes).toString().split(/^## English\s*$/m);
   assert.equal(parts.length, 2, 'Missing bilingual release notes');
+  const expectedNotesFiles = releaseHasArm64(version)
+    ? [
+      'chatgpt-installer.exe',
+      'chatgpt-installer-arm64.exe',
+      'chatgpt-installer_' + version + '_x64-setup.exe',
+      'chatgpt-installer_' + version + '_arm64-setup.exe',
+      'SHA256SUMS.txt',
+      'SHA256SUMS.sig',
+    ]
+    : ['chatgpt-installer.exe', 'chatgpt-installer_' + version + '_x64-setup.exe', 'SHA256SUMS.txt'];
   for (const part of parts) {
-    for (const file of ['chatgpt-installer.exe', 'chatgpt-installer_' + version + '_x64-setup.exe', 'SHA256SUMS.txt']) {
+    for (const file of expectedNotesFiles) {
       assert.ok(part.includes('/releases/download/v' + version + '/' + file + ')'), 'Check release link for ' + file);
     }
   }
