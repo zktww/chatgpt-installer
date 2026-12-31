@@ -515,14 +515,10 @@ fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
     let state = DownloadState::default();
     let hooks = quiet(&state);
     let mut job = source_job("", &dest, &hooks);
-    job.on_source = &|DownloadSource {
-                          source,
-                          version,
-                          cached,
-                      }| {
-        assert_eq!(source, PackageSource::OpenAi);
-        assert_eq!(version, VERSION);
-        assert!(cached);
+    job.on_source = &|s| {
+        assert_eq!(s.source, PackageSource::OpenAi);
+        assert_eq!(s.version, VERSION);
+        assert!(s.cached);
     };
     let bytes = job
         .run(
@@ -554,14 +550,10 @@ fn store_failure_reuses_matching_complete_openai_package_without_a_get() {
     delivery.size = MIN_PARALLEL_BYTES;
     delivery.catalog.max_download_bytes = delivery.size;
     let reused = AtomicBool::new(false);
-    let record = |DownloadSource {
-                      source,
-                      version,
-                      cached,
-                  }: DownloadSource<'_>| {
-        if source == PackageSource::OpenAi {
-            assert_eq!(version, VERSION);
-            assert!(cached);
+    let record = |s: DownloadSource<'_>| {
+        if s.source == PackageSource::OpenAi {
+            assert_eq!(s.version, VERSION);
+            assert!(s.cached);
             reused.store(true, Ordering::SeqCst);
         }
     };
