@@ -726,9 +726,12 @@ static STORE_API_CLIENT: LazyLock<Result<Client, AppError>> = LazyLock::new(|| {
     Client::builder()
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(15))
+        // Local proxies often drop idle tunnels silently. Do not reuse one
+        // left over from a check made minutes ago.
+        .pool_idle_timeout(Duration::from_secs(30))
         .user_agent(concat!("chatgpt-installer/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|e| AppError::network(e.to_string()))
+        .map_err(|e| AppError::request(&e))
 });
 
 /// 专用于商店大包下载的客户端：所有重定向均强制校验 HTTPS 与微软交付主机白名单。
@@ -830,6 +833,8 @@ pub fn cached_best_version(arch: &str) -> Option<String> {
 struct CatalogFailure {
     error: AppError,
     timed_out: bool,
+    /// The request itself failed (reset, refused, proxy), not the catalog.
+    transport: bool,
 }
 
 impl From<AppError> for CatalogFailure {
@@ -837,6 +842,7 @@ impl From<AppError> for CatalogFailure {
         Self {
             error,
             timed_out: false,
+            transport: false,
         }
     }
 }
@@ -845,7 +851,8 @@ impl From<reqwest::Error> for CatalogFailure {
     fn from(e: reqwest::Error) -> Self {
         Self {
             timed_out: e.is_timeout(),
-            error: AppError::network(e.to_string()),
+            transport: true,
+            error: AppError::request(&e),
         }
     }
 }
@@ -858,6 +865,11 @@ async fn fetch_display_catalog_uncached(
     let start = Instant::now();
     let mut last_err: Option<CatalogFailure> = None;
     for market in ["CN", "US"] {
+        // A reset connection is often momentary. Give it a moment to recover.
+        if last_err.as_ref().is_some_and(|f| f.transport) {
+            let pause = if cfg!(test) { 10 } else { 400 };
+            tokio::time::sleep(Duration::from_millis(pause)).await;
+        }
         let url = format!("{catalog_base}/{STORE_PRODUCT_ID}?market={market}&languages=en-US");
         match client.get(&url).send().await {
             Ok(resp) if resp.status().is_success() => match resp.text().await {
@@ -953,7 +965,7 @@ async fn fetch_sfs_plan_once(
         .body(r#"{"TargetingAttributes":{}}"#)
         .send()
         .await
-        .map_err(|e| AppError::network(e.to_string()))?;
+        .map_err(|e| AppError::request(&e))?;
     if !sel_resp.status().is_success() {
         return Err(AppError::network(format!(
             "SFS select HTTP {}",
@@ -963,7 +975,7 @@ async fn fetch_sfs_plan_once(
     let sel_body = sel_resp
         .text()
         .await
-        .map_err(|e| AppError::network(e.to_string()))?;
+        .map_err(|e| AppError::request(&e))?;
     let sfs_ver = parse_sfs_select_version(&sel_body)?;
 
     let files_url = format!(
@@ -976,7 +988,7 @@ async fn fetch_sfs_plan_once(
         .body("")
         .send()
         .await
-        .map_err(|e| AppError::network(e.to_string()))?;
+        .map_err(|e| AppError::request(&e))?;
     if !files_resp.status().is_success() {
         return Err(AppError::network(format!(
             "SFS GenerateDownloadInfo HTTP {}",
@@ -986,7 +998,7 @@ async fn fetch_sfs_plan_once(
     let files_body = files_resp
         .text()
         .await
-        .map_err(|e| AppError::network(e.to_string()))?;
+        .map_err(|e| AppError::request(&e))?;
     match_sfs_download_plan(&files_body, catalog)
 }
 
@@ -1042,24 +1054,46 @@ pub async fn resolve_store_download_plan(
 
 /* ---------------- 双源并发探测与版本选择 ---------------- */
 
-fn concise_error_reason(raw: &str, lang: Lang) -> String {
+/// Short reason shown next to a source name. The input is `message hint`
+/// from an `AppError`; request failures carry the stable English kind from
+/// `describe_request_error`. Match only tokens the decorated hint cannot
+/// contain, since it suggests checking "the network or proxy" in English.
+pub(crate) fn concise_error_reason(raw: &str, lang: Lang) -> String {
     let lower = raw.to_ascii_lowercase();
-    if lower.contains("timed out") || lower.contains("timeout") {
-        tr(lang, "连接超时", "timed out").to_string()
+    let has = |needles: &[&str]| needles.iter().any(|n| lower.contains(n));
+    let reason = if has(&["timed out", "timeout", "os error 10060"]) {
+        tr(lang, "连接超时", "timed out")
+    } else if has(&["tunnel", "proxy authentication", "proxy connect"]) {
+        tr(lang, "代理连接失败", "proxy connection failed")
+    } else if has(&["dns error", "failed to lookup", "no such host"]) {
+        tr(lang, "域名解析失败", "DNS lookup failed")
+    } else if has(&["connect failed"]) {
+        tr(lang, "无法建立连接", "connection failed")
     } else if let Some(pos) = raw.find("HTTP ") {
-        raw[pos..]
-            .split_whitespace()
+        return raw[pos..]
+            .split(|c: char| c.is_whitespace() || c == '）' || c == ')')
+            .filter(|part| !part.is_empty())
             .take(2)
             .collect::<Vec<_>>()
-            .join(" ")
+            .join(" ");
     } else if lower.contains("out of sync")
         || raw.contains("暂未同步")
         || raw.contains("哈希不一致")
     {
-        tr(lang, "目录同步中", "catalog syncing").to_string()
+        tr(lang, "目录同步中", "catalog syncing")
+    } else if has(&["response body interrupted"]) {
+        tr(lang, "响应中断", "response interrupted")
+    } else if raw.contains("未找到匹配的正式版") || has(&["no matching official msix"]) {
+        tr(lang, "目录暂无匹配安装包", "no matching package listed")
+    } else if raw.contains("目录响应格式异常")
+        || raw.contains("未返回产品目录")
+        || has(&["invalid microsoft store catalog", "returned no product"])
+    {
+        tr(lang, "目录响应异常", "invalid catalog response")
     } else {
-        tr(lang, "暂不可达", "unreachable").to_string()
-    }
+        tr(lang, "暂不可达", "unreachable")
+    };
+    reason.to_string()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1482,6 +1516,53 @@ mod tests {
     const SAMPLE_ARM64_HASH_B64: &str = "UF0sXTSHLI75hzU/ZmJ56el03Ok7xElLZ5LC3YE2UdA=";
     const SAMPLE_ARM64_HASH_HEX: &str =
         "505d2c5d34872c8ef987353f666279e9e974dce93bc4494b6792c2dd813651d0";
+
+    #[test]
+    fn source_failure_reasons_name_the_cause_in_both_languages() {
+        // Shaped like `message hint` from AppError::network in each language.
+        fn zh(d: &str) -> String {
+            format!("网络连接失败 无法连接到官方下载源（{d}）。请检查网络或代理后重试。助手会复用仍然有效的下载进度。")
+        }
+        fn en(d: &str) -> String {
+            format!("Network connection failed Unable to reach the official CDN ({d}). Check the network or proxy and retry.")
+        }
+        let cases = [
+            ("DisplayCatalog HTTP 503", "HTTP 503", "HTTP 503"),
+            ("timed out: operation timed out", "连接超时", "timed out"),
+            (
+                "connect failed: client error (Connect): tcp connect error (os error 10061)",
+                "无法建立连接",
+                "connection failed",
+            ),
+            (
+                "connect failed: client error (Connect): unsuccessful tunnel",
+                "代理连接失败",
+                "proxy connection failed",
+            ),
+            (
+                "connect failed: client error (Connect): dns error: failed to lookup address information",
+                "域名解析失败",
+                "DNS lookup failed",
+            ),
+            (
+                "request failed: client error (SendRequest): connection closed before message completed",
+                "暂不可达",
+                "unreachable",
+            ),
+        ];
+        for (detail, want_zh, want_en) in cases {
+            assert_eq!(concise_error_reason(&zh(detail), Lang::Zh), want_zh, "{detail}");
+            assert_eq!(concise_error_reason(&en(detail), Lang::En), want_en, "{detail}");
+        }
+        assert_eq!(
+            concise_error_reason("微软商店目录中未找到匹配的正式版安装包 x64", Lang::Zh),
+            "目录暂无匹配安装包"
+        );
+        assert_eq!(
+            concise_error_reason("Invalid Microsoft Store catalog response", Lang::En),
+            "invalid catalog response"
+        );
+    }
 
     fn sample_catalog_json() -> String {
         serde_json::json!({

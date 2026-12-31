@@ -33,8 +33,7 @@ pub(super) fn watched<T>(
 ) -> Result<T, AttemptFailure> {
     let timed = async { tokio::time::timeout(stall_timeout, operation).await };
     match interruptible(timed, state, abort).map_err(AttemptFailure::Terminal)? {
-        Ok(result) => result
-            .map_err(|e| AttemptFailure::Transient(AppError::network(e.without_url().to_string()))),
+        Ok(result) => result.map_err(|e| AttemptFailure::Transient(AppError::request(&e))),
         Err(_) => {
             let secs = stall_timeout.as_secs();
             Err(AttemptFailure::Transient(AppError::network(

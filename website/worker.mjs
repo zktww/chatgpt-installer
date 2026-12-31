@@ -77,6 +77,33 @@ const ROOT_STATIC_CONTENT_TYPES = {
   '/sitemap.xml': 'application/xml; charset=utf-8',
 };
 
+// Links pasted through chat apps can pick up trailing punctuation, or arrive
+// with the query encoded into the path. Only known files and a well-formed
+// version prefix are repaired; anything else keeps its normal response.
+const TRAILING_JUNK_RE = /[\s"'`\u2018\u2019\u201c\u201d\uff09)\]\u3011\u300b>\u3002\uff0c,.;\uff1b:\uff1a!\uff01?\uff1f]+$/u;
+const VERSION_PREFIX_RE = /^\d+\.\d+\.\d+/;
+
+function repairDownloadUrl(url) {
+  if (!url.pathname.startsWith('/dl/')) return null;
+  let raw;
+  try {
+    raw = decodeURIComponent(url.pathname);
+  } catch {
+    return null;
+  }
+  const cut = raw.indexOf('?');
+  const path = (cut >= 0 ? raw.slice(0, cut) : raw).replace(TRAILING_JUNK_RE, '');
+  if (!DL_ROUTES[path]) return null;
+  const params = new URLSearchParams(cut >= 0 ? raw.slice(cut + 1) : url.search);
+  const rawVersion = params.get('version');
+  const version = rawVersion === null ? null : rawVersion.trim().match(VERSION_PREFIX_RE)?.[0] ?? null;
+  if (rawVersion !== null && version === null) return null;
+  if (path === url.pathname && rawVersion === version) return null;
+  const target = new URL(path, url.origin);
+  if (version) target.searchParams.set('version', version);
+  return target.href;
+}
+
 const HTML_DIR_RE = /^(?:\/en)?(?:\/guides\/[a-z0-9-]+)?\/$/;
 const HTML_NO_SLASH_RE = /^(?:\/en(?:\/guides\/[a-z0-9-]+)?|\/guides\/[a-z0-9-]+)$/;
 const HTML_INDEX_RE = /^(?:\/en)?(?:\/guides\/[a-z0-9-]+)?\/index\.html$/;
@@ -250,6 +277,14 @@ export default {
             },
           }),
         );
+      }
+
+      const repaired = repairDownloadUrl(url);
+      if (repaired) {
+        return withSecurityHeaders(new Response(null, {
+          status: 302,
+          headers: { Location: repaired, 'Cache-Control': 'public, max-age=3600' },
+        }));
       }
 
       const dlRoute = DL_ROUTES[pathname];

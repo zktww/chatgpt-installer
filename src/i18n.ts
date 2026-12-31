@@ -108,8 +108,6 @@ const zh = {
     latestPrefix: '最新',
     latestAvailablePrefix: '官方最新',
     notInstalledTail: '支持在线直装或拖入本地 .msix',
-    singleSourceScope: (okSrc: string, failedSrc: string, reason?: string | null) =>
-      `仅核对 ${okSrc}（${failedSrc}${reason ? ` ${reason}` : ' 不可达'}）`,
     readyToInstallDesc: '可直接从官方双源下载安装 Windows 版 ChatGPT，或拖入本地 .msix 离线包。',
     openAppBtn: '打开',
     openAppAria: '启动已安装的 ChatGPT',
@@ -453,8 +451,6 @@ const en: Messages = {
     latestPrefix: 'Latest',
     latestAvailablePrefix: 'Latest official',
     notInstalledTail: 'Install online or drop a local .msix',
-    singleSourceScope: (okSrc: string, failedSrc: string, reason?: string | null) =>
-      `Checked ${okSrc} only (${failedSrc}${reason ? ` ${reason}` : ' unreachable'})`,
     readyToInstallDesc: 'Ready to download from official OpenAI or Microsoft Store sources, or drop a local .msix.',
     openAppBtn: 'Open',
     openAppAria: 'Launch installed ChatGPT',

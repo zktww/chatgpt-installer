@@ -483,49 +483,45 @@ fn evaluate_dual_network(lang: Lang, report: &crate::store::DualSourceReport) ->
             },
             "ok",
         ),
-        (Ok(oa), Err(_)) => item(
-            "net",
-            title,
-            match lang {
+        (Ok(oa), Err(st_err)) => {
+            let reason = crate::store::concise_error_reason(st_err, lang);
+            let detail = match lang {
                 Lang::Zh => format!(
-                    "OpenAI CDN 可达（~{}ms）；Microsoft Store 暂不可达，将使用 OpenAI 源",
+                    "OpenAI CDN 可达（~{}ms）；Microsoft Store {reason}，将使用 OpenAI 源",
                     oa.latency_ms
                 ),
                 Lang::En => format!(
-                    "OpenAI CDN reachable (~{} ms); Microsoft Store unreachable, using OpenAI CDN",
+                    "OpenAI CDN reachable (~{} ms); Microsoft Store {reason}, using OpenAI CDN",
                     oa.latency_ms
                 ),
-            },
-            "warn",
-        ),
-        (Err(_), Ok(_)) => item(
-            "net",
-            title,
-            match lang {
+            };
+            item("net", title, detail, "warn")
+        }
+        (Err(oa_err), Ok(_)) => {
+            let reason = crate::store::concise_error_reason(oa_err, lang);
+            let detail = match lang {
                 Lang::Zh => format!(
-                    "Microsoft Store 可达（~{}ms）；OpenAI CDN 暂不可达，将使用微软商店源",
+                    "Microsoft Store 可达（~{}ms）；OpenAI CDN {reason}，将使用微软商店源",
                     report.store_latency_ms
                 ),
                 Lang::En => format!(
-                    "Microsoft Store reachable (~{} ms); OpenAI CDN unreachable, using Microsoft Store",
+                    "Microsoft Store reachable (~{} ms); OpenAI CDN {reason}, using Microsoft Store",
                     report.store_latency_ms
                 ),
-            },
-            "warn",
-        ),
-        (Err(oa_err), Err(st_err)) => item(
-            "net",
-            title,
-            match lang {
-                Lang::Zh => format!(
-                    "无法连接官方下载源（OpenAI CDN：{oa_err}；Microsoft Store：{st_err}）"
-                ),
-                Lang::En => format!(
-                    "Cannot reach official sources (OpenAI CDN: {oa_err}; Microsoft Store: {st_err})"
-                ),
-            },
-            "fail",
-        ),
+            };
+            item("net", title, detail, "warn")
+        }
+        (Err(oa_err), Err(st_err)) => {
+            let oa = crate::store::concise_error_reason(oa_err, lang);
+            let st = crate::store::concise_error_reason(st_err, lang);
+            let detail = match lang {
+                Lang::Zh => format!("无法连接官方下载源（OpenAI CDN {oa}；Microsoft Store {st}）"),
+                Lang::En => {
+                    format!("Official sources unreachable (OpenAI CDN {oa}; Microsoft Store {st})")
+                }
+            };
+            item("net", title, detail, "fail")
+        }
     }
 }
 
@@ -881,6 +877,12 @@ mod tests {
             assert_eq!(evaluate_dual_network(lang, &st_only).status, "warn");
             assert_eq!(evaluate_dual_network(lang, &neither).status, "fail");
         }
+        let zh = evaluate_dual_network(Lang::Zh, &oa_only).detail;
+        assert!(zh.contains("Microsoft Store 连接超时"), "{zh}");
+        let en = evaluate_dual_network(Lang::En, &st_only).detail;
+        assert!(en.contains("OpenAI CDN HTTP 503, using Microsoft Store"), "{en}");
+        let down = evaluate_dual_network(Lang::Zh, &neither).detail;
+        assert!(down.contains("OpenAI CDN HTTP 503；Microsoft Store 连接超时"), "{down}");
     }
 
     #[test]

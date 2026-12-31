@@ -433,9 +433,9 @@ pub fn download_license(url: &str, dest: &Path) -> Result<(), AppError> {
         .get(url)
         .timeout(Duration::from_secs(30))
         .send()
-        .map_err(|e| AppError::network(e.to_string()))?
+        .map_err(|e| AppError::request(&e))?
         .error_for_status()
-        .map_err(|e| AppError::network(e.to_string()))?;
+        .map_err(|e| AppError::request(&e))?;
     const MAX_LICENSE: usize = 1024 * 1024;
     let mut bytes = Vec::new();
     response

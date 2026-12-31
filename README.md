@@ -2,11 +2,11 @@
 
 独立开源的 Windows 安装助手。自动比对 OpenAI 官方 CDN 与 Microsoft Store 双官方源的最新版 ChatGPT 桌面应用，在本机完成四重数字签名校验后安装或更新，无需打开微软商店客户端。助手与 OpenAI、Microsoft 无隶属关系。
 
-[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.11.0-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
+[![官网](https://img.shields.io/badge/官网-installer.zktww.cn-0f8f6e)](https://installer.zktww.cn) [![Release](https://img.shields.io/badge/release-v1.11.1-0f8f6e)](../../releases) [![Downloads](https://img.shields.io/github/downloads/zktww/chatgpt-installer/total?color=0f8f6e&label=downloads&cacheSeconds=3600)](../../releases) [![WinGet](https://winget.zktww.cn/badge/pkg/zktww.ChatGPTInstaller.svg)](https://winget.zktww.cn/p/zktww.ChatGPTInstaller) ![License](https://img.shields.io/badge/license-MIT-green) ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20(x64%20%26%20ARM64)-blue) ![Size](https://img.shields.io/badge/便携版-~6.9MB%20单文件-0f8f6e)
 
 **简体中文** · [English](README_EN.md) · [官方网站](https://installer.zktww.cn/?lang=zh) · [安装指南](https://installer.zktww.cn/?lang=zh#guides) · [高速下载便携版 (.exe)](https://installer.zktww.cn/dl/chatgpt-installer.exe) · [GitHub Releases](../../releases) · [快速开始](#快速开始普通用户) · [常见错误码](#常见错误码速查) · [问题反馈](../../issues)
 
-**[v1.11.0 更新说明](docs/release-notes-v1.11.0.md)** · 新增 OpenAI 固定版本直链下载与 ≥50% 大包断点跨版本续传保护、基于 Ed25519 公钥签名的应用内一键原位自更新（同时支持便携版与安装向导版，具备 45 秒就绪握手与失败自动回滚），并正式推出原生 Windows ARM64 便携版与安装向导版。
+**[v1.11.1 更新说明](docs/release-notes-v1.11.1.md)** · 稳定性小版本：主页版本卡片不再显示冗余的单源提示，官方源失败时给出具体原因（超时、代理、DNS、HTTP 状态）并写入诊断日志，微软商店目录查询更稳。v1.11.0 起支持 Ed25519 签名的应用内一键原位自更新与原生 ARM64 助手（[v1.11.0 更新说明](docs/release-notes-v1.11.0.md)）。
 
 ![安装助手首页，提供分步安装、安装本地包、仅下载和一键安装](website/assets/screenshot-home.png)
 

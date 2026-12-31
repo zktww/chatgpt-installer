@@ -705,6 +705,21 @@ test('Cloudflare Worker serves APIs, staged and dynamic downloads, IndexNow, red
     assert.equal(redir.headers.get('location'), to);
   }
 
+  // Links copied from chat apps keep working despite punctuation or an encoded query.
+  for (const [from, to] of [
+    ['/dl/chatgpt-installer.exe%E2%80%99', 'https://example.test/dl/chatgpt-installer.exe'],
+    ['/dl/chatgpt-installer-setup.exe%3Fversion%3D1.10.2', 'https://example.test/dl/chatgpt-installer-setup.exe?version=1.10.2'],
+    ['/dl/SHA256SUMS.txt?version=1.11.0%E3%80%82', 'https://example.test/dl/SHA256SUMS.txt?version=1.11.0'],
+    ['/dl/chatgpt-installer-arm64.exe%EF%BC%89', 'https://example.test/dl/chatgpt-installer-arm64.exe'],
+  ]) {
+    const repaired = await worker.fetch(request(from), {});
+    assert.equal(repaired.status, 302, from);
+    assert.equal(repaired.headers.get('location'), to);
+  }
+  for (const unknown of ['/dl/chatgpt-installer.ex', '/dl/chatgpt-installer.exe%3Fversion%3Dlatest', '/dl/%E0%A4%A']) {
+    assert.equal((await worker.fetch(request(unknown), {})).status, 404, unknown);
+  }
+
   const noSlash = await worker.fetch(request('/en?lang=en'), {});
   assert.equal(noSlash.status, 308);
   assert.equal(noSlash.headers.get('location'), 'https://example.test/en/?lang=en');

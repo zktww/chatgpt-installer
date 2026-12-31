@@ -570,7 +570,7 @@ fn open_watched_get(
         let mut resp = match req.send() {
             Ok(r) => r,
             Err(e) => {
-                let _ = hdr_tx.send(Err(AppError::network(e.to_string())));
+                let _ = hdr_tx.send(Err(AppError::request(&e)));
                 return;
             }
         };

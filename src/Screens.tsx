@@ -93,20 +93,12 @@ function UpdateCard({ state, installer }: { state: InstallerState; installer: In
                     <span className="version-pair">{msg.localPrefix} <span className="digits">v{checked.installed_version}</span></span>
                     <span className="version-divider" aria-hidden="true" />
                     <span className="version-pair">{msg.latestPrefix} <strong className="digits">v{checked.latest_version}</strong>{checked.source_label ? ` · ${checked.source_label}` : ''}</span>
-                    {checked.degraded_source && (
-                      <>
-                        <span className="version-divider" aria-hidden="true" />
-                        <span>{msg.singleSourceScope(checked.source_label ?? 'OpenAI CDN', checked.degraded_source, checked.degraded_reason)}</span>
-                      </>
-                    )}
                   </>
                 ) : !checked?.installed && checked?.latest_version ? (
                   <>
                     <span className="version-pair">{msg.latestAvailablePrefix} <strong className="digits">v{checked.latest_version}</strong>{checked.source_label ? ` · ${checked.source_label}` : ''}</span>
                     <span className="version-divider" aria-hidden="true" />
-                    <span>{checked.degraded_source
-                      ? msg.singleSourceScope(checked.source_label ?? 'OpenAI CDN', checked.degraded_source, checked.degraded_reason)
-                      : msg.notInstalledTail}</span>
+                    <span>{msg.notInstalledTail}</span>
                   </>
                 ) : checked?.installed ? checked.note : msg.readyToInstallDesc}
             </p>

@@ -306,11 +306,54 @@ impl AppError {
         }
     }
 
+    /// A network error that keeps the reason. `reqwest::Error` itself only
+    /// prints "error sending request", hiding timeouts, refused connections
+    /// and proxy failures behind one message.
+    pub fn request(e: &reqwest::Error) -> Self {
+        Self::network(describe_request_error(e))
+    }
+
     /// 该错误是否暗示“换管理员身份重试可能成功”。
     /// 注意：已提权仍报此类错误时，应直接返回原始错误，避免提权死循环。
     pub fn is_elevation_error(&self) -> bool {
         matches!(self.code.as_str(), "0x80073D28" | "0x80070005")
     }
+}
+
+/// Short English description of a failed request: a stable leading kind
+/// (`timed out`, `connect failed`, `HTTP 503`, ...) followed by the source
+/// chain. URLs are never included, so signed query strings cannot leak.
+pub fn describe_request_error(e: &reqwest::Error) -> String {
+    use std::error::Error as _;
+    if let Some(status) = e.status() {
+        return format!("HTTP {}", status.as_u16());
+    }
+    let kind = if e.is_timeout() {
+        "timed out"
+    } else if e.is_connect() {
+        "connect failed"
+    } else if e.is_body() {
+        "response body interrupted"
+    } else if e.is_decode() {
+        "invalid response"
+    } else if e.is_redirect() {
+        "redirect rejected"
+    } else {
+        "request failed"
+    };
+    let mut out = String::from(kind);
+    let mut source = e.source();
+    for _ in 0..6 {
+        let Some(err) = source else { break };
+        let text = err.to_string();
+        let text = text.trim();
+        if !text.is_empty() && !out.contains(text) {
+            out.push_str(": ");
+            out.push_str(text);
+        }
+        source = err.source();
+    }
+    out.chars().take(240).collect()
 }
 
 impl std::fmt::Display for AppError {
@@ -398,6 +441,47 @@ mod tests {
         assert!(AppError::from_deploy_output("0x80073D28").is_elevation_error());
         assert!(AppError::from_deploy_output("0x80070005").is_elevation_error());
         assert!(!AppError::from_deploy_output("0x80073D02").is_elevation_error());
+    }
+
+    fn blocking_client(timeout: std::time::Duration) -> reqwest::blocking::Client {
+        reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(timeout)
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn request_errors_keep_the_failure_kind_without_the_url() {
+        // A port nobody listens on: the connection is refused.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = closed.local_addr().unwrap();
+        drop(closed);
+        let refused = blocking_client(std::time::Duration::from_secs(10))
+            .get(format!("http://{addr}/pkg?P4=secret"))
+            .send()
+            .unwrap_err();
+        let text = describe_request_error(&refused);
+        assert!(text.starts_with("connect failed"), "{text}");
+        assert!(!text.contains("secret") && !text.contains("/pkg"));
+
+        // A server that accepts but never answers: the request times out.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = silent.local_addr().unwrap();
+        let held = std::thread::spawn(move || {
+            let conn = silent.accept();
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            drop(conn);
+        });
+        let slow = blocking_client(std::time::Duration::from_millis(150))
+            .get(format!("http://{addr}/pkg"))
+            .send()
+            .unwrap_err();
+        let err = AppError::request(&slow);
+        assert_eq!(err.code, "NETWORK_ERROR");
+        assert!(describe_request_error(&slow).starts_with("timed out"));
+        assert!(err.hint.contains("timed out"));
+        held.join().unwrap();
     }
 
     #[test]

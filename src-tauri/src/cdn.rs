@@ -141,7 +141,7 @@ async fn cached_probe(
         .timeout(Duration::from_secs(15))
         .send()
         .await
-        .map_err(|e| AppError::network(e.without_url().to_string()))?;
+        .map_err(|e| AppError::request(&e))?;
     // A GET-only proxy can still validate the source before we select it.
     // The transfer's own HEAD can fall straight through to its real Range GET.
     if allow_range_probe && matches!(resp.status().as_u16(), 405 | 501) {
@@ -151,7 +151,7 @@ async fn cached_probe(
             .timeout(Duration::from_secs(15))
             .send()
             .await
-            .map_err(|e| AppError::network(e.without_url().to_string()))?;
+            .map_err(|e| AppError::request(&e))?;
     }
     let header = |name: &str| {
         resp.headers()

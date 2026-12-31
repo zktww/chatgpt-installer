@@ -559,12 +559,28 @@ fn check_for_installation(
     let record = installed_version
         .as_ref()
         .and_then(|_| crate::settings::load_install_record(app));
+    log_unavailable_sources(app, &report);
     Ok(evaluate_dual_update_check(
         installed_version,
         record,
         &report,
         current_lang(),
     ))
+}
+
+/// The home screen shows only a short reason. Keep the underlying error in
+/// the log so a report can tell a timeout from a blocked proxy.
+fn log_unavailable_sources(app: &AppHandle, report: &crate::store::DualSourceReport) {
+    let failures = [
+        ("OpenAI CDN", report.openai.as_ref().err()),
+        ("Microsoft Store", report.store.as_ref().err()),
+    ];
+    for (label, error) in failures {
+        let Some(error) = error else { continue };
+        let reason = crate::store::concise_error_reason(error, Lang::En);
+        let detail: String = error.chars().take(300).collect();
+        push_log(app, &format!("[check] {label} {reason}: {detail}"));
+    }
 }
 
 /* ---------------- 定时自动更新 ---------------- */
